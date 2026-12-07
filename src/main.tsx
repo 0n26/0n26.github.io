@@ -12,7 +12,13 @@ window.addEventListener('pageshow', (event) => {
   if (event.persisted) window.location.reload();
 });
 
-const session = restoreSession();
+const restoringSession = restoreSession();
+const initialUrl = location.href;
+const session = restoringSession.then((state) => {
+  // Async OAuth callbacks replace the hash after HashRouter starts listening.
+  if (location.href !== initialUrl) window.dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
+  return state;
+});
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

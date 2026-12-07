@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { beginLogin, logout, openLocalSession, readApi, restoreSession } from '../src/api';
+import { beginLogin, logout, readApi, restoreSession } from '../src/api';
 
 const site = 'https://0n26.github.io';
 const gateway = 'https://gateway.pyw0w.workers.dev';
@@ -16,6 +16,8 @@ const authorize = new URL('https://shikimori.io/oauth/authorize');
 authorize.search = new URLSearchParams({
   state: oauthState, redirect_uri: `${site}/auth/callback`,
 }).toString();
+const discordAuthorize = new URL('https://discord.com/oauth2/authorize');
+discordAuthorize.search = authorize.search;
 const profile = { id: 42, nickname: 'tester', avatar: null, tester: true };
 const storage = new Map<string, string>();
 const fetcher = vi.fn<typeof fetch>();
@@ -62,14 +64,46 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('only saves a token returned by passkey login after verifying the site session', async () => {
-  fetcher.mockResolvedValueOnce(new Response(null, { status: 401 }));
-  await expect(openLocalSession({ token })).rejects.toThrow();
-  expect(storage.has(tokenKey)).toBe(false);
-  fetcher.mockResolvedValueOnce(Response.json(profile));
-  await openLocalSession({ token });
-  expect(storage.get(tokenKey)).toBe(token);
+it('binds a Discord registration to the same tab without putting the invitation in the OAuth URL', async () => {
+  const invite = 'ef'.repeat(32);
+  fetcher.mockResolvedValueOnce(Response.json({ state: oauthState, url: discordAuthorize.href }));
+  await beginLogin('register', { invite, nickname: 'Tester' });
+  const attempt = JSON.parse(storage.get(attemptKey)!);
+  expect(attempt).toMatchObject({ state: oauthState, returnTo: '/#/', discord: true });
+  expect(fetcher).toHaveBeenCalledWith(`${gateway}/auth/account/discord-start`, expect.objectContaining({
+    body: JSON.stringify({ invite, nickname: 'Tester', mode: 'register', returnTo: '/#/',
+      challenge: createHash('sha256').update(attempt.verifier).digest('hex') }),
+  }));
+  expect(location.assign).toHaveBeenCalledExactlyOnceWith(discordAuthorize.href);
+  expect(storage.get(attemptKey)).not.toContain(invite);
 });
+
+it.each([200, 409])('upgrades a legacy session through Discord or preserves it on conflict (%s)', async status => {
+  directCallback(`code=discord-code&state=${oauthState}&iss=https%3A%2F%2Fdiscord.com`);
+  const legacyToken = 'legacy-session';
+  storage.set(tokenKey, legacyToken);
+  storage.set(attemptKey, JSON.stringify({ state: oauthState, verifier, returnTo: '/#/profile', discord: true, upgrade: true }));
+  fetcher.mockImplementationOnce(async (_url, init) => {
+    expect(location.href).toBe(`${site}/`);
+    expect(init?.headers).toMatchObject({ Authorization: `Bearer ${legacyToken}` });
+    return Response.json({ token, returnTo: '/#/profile' }, { status });
+  }).mockResolvedValueOnce(Response.json(profile));
+  expect(await restoreSession()).toBe('signed-in');
+  expect(fetcher).toHaveBeenNthCalledWith(1, `${gateway}/auth/account/discord-complete`, expect.objectContaining({
+    body: JSON.stringify({ code: 'discord-code', state: oauthState, verifier }),
+  }));
+  expect(storage.get(tokenKey)).toBe(status === 200 ? token : legacyToken);
+  expect(location.href).toBe(`${site}/#/profile${status === 200 ? '' : '?connection=discord-failed'}`);
+});
+
+it.each(['', '&iss=https%3A%2F%2Fshikimori.io', '&iss=https%3A%2F%2Fdiscord.com&iss=https%3A%2F%2Fdiscord.com'])
+  ('does not exchange a Discord code with a missing or invalid issuer (%s)', async issuer => {
+    directCallback(`code=discord-code&state=${oauthState}${issuer}`);
+    storage.set(attemptKey, JSON.stringify({ state: oauthState, verifier, returnTo, discord: true }));
+    expect(await restoreSession()).toBe('invalid');
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(location.href).toBe(`${site}${returnTo}`);
+  });
 
 it.each([200, 409])('completes Shikimori linking without replacing the site session (%s)', async status => {
   directCallback(`code=provider-code&state=${oauthState}`);
@@ -82,12 +116,12 @@ it.each([200, 409])('completes Shikimori linking without replacing the site sess
   }).mockResolvedValueOnce(Response.json(profile));
 
   expect(await restoreSession()).toBe('signed-in');
-  expect(fetcher).toHaveBeenNthCalledWith(1, `${gateway}/auth/account/link-complete`, expect.objectContaining({
-    body: JSON.stringify({ state: oauthState, code: 'provider-code', verifier }),
-  }));
+  const [url, init] = fetcher.mock.calls[0];
+  expect(url).toBe(`${gateway}/auth/account/link-complete`);
+  expect(JSON.parse(String(init?.body))).toEqual({ state: oauthState, code: 'provider-code', verifier });
   expect(storage.get(tokenKey)).toBe(token);
   expect(storage.has(attemptKey)).toBe(false);
-  expect(location.href).toBe(`${site}/#/profile?connection=${status === 200 ? 'linked' : 'failed'}`);
+  expect(location.href).toBe(`${site}/#/profile${status === 200 ? '' : '?connection=failed'}`);
 });
 
 describe('Gateway session', () => {
