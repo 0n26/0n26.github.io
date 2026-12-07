@@ -1,11 +1,11 @@
 import { Alert, Button, Group, Stack, Text, Title } from '@mantine/core';
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { accountRequest, beginLogin } from '../../api';
 
 export function AccountSettings() {
   const [params, setParams] = useSearchParams();
-  const [connection, setConnection] = useState<{ local: boolean; shikimoriId: number | null }>();
+  const [connection, setConnection] = useState<{ local: boolean; shikimoriId: number | null; admin?: boolean }>();
   const [loadError, setLoadError] = useState(false);
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState<{ error?: boolean; text: string }>();
@@ -53,12 +53,15 @@ export function AccountSettings() {
           {connection.shikimoriId ? (
             <Button variant="default" disabled={pending} onClick={() => void run(async () => {
               await accountRequest('unlink');
-              setConnection({ local: true, shikimoriId: null });
+              setConnection({ ...connection, shikimoriId: null });
               setParams({}, { replace: true });
               setNotice({ text: 'Shikimori отвязан.' });
             })}>Отвязать Shikimori</Button>
           ) : <Button disabled={pending} onClick={() => void run(() => beginLogin('link'))}>Привязать Shikimori</Button>}
         </Group>
+      )}
+      {connection?.admin === true && (
+        <Button component={Link} to="/admin/invitations" variant="light" w="fit-content" mih={44}>Управлять приглашениями</Button>
       )}
     </Stack>
   );
