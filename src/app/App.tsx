@@ -17,6 +17,7 @@ const SchedulePage = lazy(() => import('../pages/schedule').then(m => ({ default
 const ChangelogPage = lazy(() => import('../pages/changelog').then(m => ({ default: m.ChangelogPage })));
 const AboutPage = lazy(() => import('../pages/about').then(m => ({ default: m.AboutPage })));
 const ProfilePage = lazy(() => import('../pages/profile').then(m => ({ default: m.ProfilePage })));
+const InvitationsPage = lazy(() => import('../pages/invitations').then(m => ({ default: m.InvitationsPage })));
 
 interface InstallPromptEvent extends Event {
   prompt(): Promise<unknown>;
@@ -94,6 +95,7 @@ export function App({ initialSession }: { initialSession: Promise<SessionState> 
               <Route path="changelog" element={<ChangelogPage />} />
               <Route path="about" element={<AboutPage onInstall={installPrompt ? install : undefined} />} />
               <Route path="profile/:id?" element={<ProfilePage onLogout={signOut} />} />
+              <Route path="admin/invitations" element={<InvitationsPage />} />
               <Route path="*" element={
                 <Stack align="flex-start">
                   <Title order={1}>Страница не найдена</Title>

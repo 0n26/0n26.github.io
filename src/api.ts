@@ -22,7 +22,8 @@ function postAuth(path: string, body: object) {
   });
 }
 
-type AccountAction = 'discord-start' | 'discord-complete' | 'connections' | 'link-start' | 'link-complete' | 'unlink';
+type AccountAction = 'discord-start' | 'discord-complete' | 'connections' | 'link-start' | 'link-complete' | 'unlink'
+  | 'invite-list' | 'invite-create' | 'invite-revoke';
 
 function postAccount(action: AccountAction, body: Record<string, string>, signal: AbortSignal) {
   const token = sessionStorage.getItem(tokenKey);
@@ -37,8 +38,12 @@ function postAccount(action: AccountAction, body: Record<string, string>, signal
 export async function accountRequest(action: AccountAction, body: Record<string, string> = {}, signal = timeout()): Promise<unknown> {
   const response = await postAccount(action, body, signal);
   if (!response.ok) {
-    if (response.status === 429) throw new Error('Слишком много попыток. Попробуйте позже.');
-    if (response.status === 409) throw new Error('Этот аккаунт уже привязан.');
+    if (response.status === 429) throw new Error(action === 'invite-create'
+      ? 'Лимит приглашений достигнут. Отзовите неиспользованное приглашение или попробуйте позже.'
+      : 'Слишком много попыток. Попробуйте позже.');
+    if (response.status === 409) throw new Error(action === 'invite-revoke'
+      ? 'Приглашение больше не действует. Обновите список.'
+      : 'Этот аккаунт уже привязан.');
     if (response.status === 403) throw new Error('Действие недоступно для этого аккаунта или приглашения.');
     if (response.status === 400 || response.status === 401) throw new Error('Не удалось подтвердить запрос. Проверьте приглашение или войдите заново.');
     throw new Error('Сервис аккаунтов недоступен. Попробуйте позже.');
