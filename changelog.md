@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.4.0](https://github.com/0n26/0n26.github.io/compare/v1.3.0...v1.4.0) (2026-12-07)
+
+### Возможности
+
+* заменить ключи доступа входом через Discord ([#78](https://github.com/0n26/0n26.github.io/pull/78))
+
+  Discord OAuth вместо passkeys, регистрация по приглашению, перенос
+  старого профиля и отдельная привязка Shikimori.
+
 ## [1.3.0](https://github.com/0n26/0n26.github.io/compare/v1.2.2...v1.3.0) (2026-11-26)
 
 ### Возможности
