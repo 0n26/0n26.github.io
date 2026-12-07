@@ -22,32 +22,28 @@ function postAuth(path: string, body: object) {
   });
 }
 
-type PasskeyAction = 'register' | 'login' | 'recover' | 'upgrade' | 'add';
-type AccountAction = `${PasskeyAction}-${'start' | 'finish'}` | 'connections' | 'link-start' | 'link-complete' | 'unlink';
+type AccountAction = 'discord-start' | 'discord-complete' | 'connections' | 'link-start' | 'link-complete' | 'unlink';
 
-export async function accountRequest(action: AccountAction, body: Record<string, unknown> = {}, signal = timeout()): Promise<unknown> {
+function postAccount(action: AccountAction, body: Record<string, string>, signal: AbortSignal) {
   const token = sessionStorage.getItem(tokenKey);
-  const response = await gatewayFetch(`/auth/account/${action}`, {
+  return gatewayFetch(`/auth/account/${action}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(isBearer(token) ? bearer(token) : {}) },
     body: JSON.stringify(body),
     signal: AbortSignal.any([signal, timeout()]),
   });
+}
+
+export async function accountRequest(action: AccountAction, body: Record<string, string> = {}, signal = timeout()): Promise<unknown> {
+  const response = await postAccount(action, body, signal);
   if (!response.ok) {
     if (response.status === 429) throw new Error('Слишком много попыток. Попробуйте позже.');
-    if (response.status === 409) throw new Error('Этот ключ или аккаунт уже используется.');
+    if (response.status === 409) throw new Error('Этот аккаунт уже привязан.');
     if (response.status === 403) throw new Error('Действие недоступно для этого аккаунта или приглашения.');
-    if (response.status === 400 || response.status === 401) throw new Error('Не удалось подтвердить ключ или код. Начните заново.');
+    if (response.status === 400 || response.status === 401) throw new Error('Не удалось подтвердить запрос. Проверьте приглашение или войдите заново.');
     throw new Error('Сервис аккаунтов недоступен. Попробуйте позже.');
   }
   return response.json();
-}
-
-export async function openLocalSession(result: unknown) {
-  const token = (result as { token?: unknown } | null)?.token;
-  if (!isBearer(token) || await verifySession(token) !== 'signed-in') {
-    throw new Error('Не удалось подтвердить сессию.');
-  }
 }
 
 function isCredential(value: unknown): value is string {
@@ -74,23 +70,34 @@ function hex(bytes: Uint8Array) {
   return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-export async function beginLogin(link = false) {
+export async function beginLogin(intent: 'legacy' | 'link' | 'login' | 'register' | 'upgrade' = 'legacy', registration?: { invite: string; nickname: string }) {
   const verifier = hex(crypto.getRandomValues(new Uint8Array(32)));
   const challenge = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
   const hashPath = `/${location.hash}`;
-  const returnTo = link ? '/#/profile' : isReturnPath(hashPath) ? hashPath : '/#/';
-  const response = link ? null : await postAuth('/auth/start', { returnTo, challenge });
-  if (response && !response.ok) throw new Error('Не удалось начать вход через Shikimori.');
-  const data = (response ? await response.json() : await accountRequest('link-start', { challenge })) as { url?: unknown };
+  const link = intent === 'link';
+  const upgrade = intent === 'upgrade';
+  const discord = intent !== 'legacy' && !link;
+  const returnTo = link || upgrade ? '/#/profile'
+    : intent === 'register' ? '/#/'
+      : isReturnPath(hashPath) ? hashPath : '/#/';
+  const data = (discord ? await accountRequest('discord-start', { ...registration, mode: intent, returnTo, challenge })
+    : link ? await accountRequest('link-start', { challenge })
+      : await postAuth('/auth/start', { returnTo, challenge }).then(async response => {
+        if (!response.ok) throw new Error('Не удалось начать вход через Shikimori.');
+        return response.json();
+      })) as { url?: unknown; state?: unknown } | null;
   if (typeof data?.url !== 'string') throw new Error('Invalid authorization URL');
   const url = new URL(data.url);
   const [state, ...extraStates] = url.searchParams.getAll('state');
   const [redirect, ...extraRedirects] = url.searchParams.getAll('redirect_uri');
-  if (url.origin !== 'https://shikimori.io' || url.pathname !== '/oauth/authorize' || url.username || url.password
-    || redirect !== callbackUrl || extraRedirects.length || !isCredential(state) || extraStates.length) {
+  const provider = discord ? 'https://discord.com/oauth2/authorize' : 'https://shikimori.io/oauth/authorize';
+  if (`${url.origin}${url.pathname}` !== provider || url.username || url.password
+    || redirect !== callbackUrl || extraRedirects.length || !isCredential(state) || extraStates.length
+    || (discord && data.state !== state)) {
     throw new Error('Invalid authorization URL');
   }
-  sessionStorage.setItem(attemptKey, JSON.stringify({ state, verifier, returnTo, ...(link && { link: true }) }));
+  sessionStorage.setItem(attemptKey, JSON.stringify({ state, verifier, returnTo,
+    ...(link && { link: true }), ...(discord && { discord: true }), ...(upgrade && { upgrade: true }) }));
   location.assign(url.href);
 }
 
@@ -101,7 +108,8 @@ function consumeAttempt() {
   try {
     const attempt = JSON.parse(saved);
     if (isCredential(attempt?.state) && isCredential(attempt.verifier) && isReturnPath(attempt.returnTo)) {
-      return { state: attempt.state, verifier: attempt.verifier, returnTo: attempt.returnTo, link: attempt.link === true };
+      return { state: attempt.state, verifier: attempt.verifier, returnTo: attempt.returnTo,
+        link: attempt.link === true, discord: attempt.discord === true, upgrade: attempt.upgrade === true };
     }
   } catch {
     // An unreadable attempt cannot authenticate this tab.
@@ -112,39 +120,51 @@ function consumeAttempt() {
 async function completeCallback(url: URL): Promise<SessionState> {
   history.replaceState(history.state, '', '/');
   const attempt = consumeAttempt();
-  if (attempt?.link) {
-    const token = sessionStorage.getItem(tokenKey);
-    const state = url.searchParams.getAll('state');
-    const code = url.searchParams.getAll('code');
-    let linked = false;
-    if (isBearer(token) && state.length === 1 && state[0] === attempt.state
-      && code.length === 1 && code[0] && code[0].length <= 2048 && !url.searchParams.has('error')) {
-      try {
-        await accountRequest('link-complete', { state: state[0], code: code[0], verifier: attempt.verifier });
-        linked = true;
-      } catch {
-        // A failed connection must not end the site session.
-      }
-    }
-    history.replaceState(history.state, '', `/#/profile?connection=${linked ? 'linked' : 'failed'}`);
-    return isBearer(token) ? verifySession(token) : 'guest';
-  }
-  sessionStorage.removeItem(tokenKey);
   if (!attempt) return 'invalid';
-  history.replaceState(history.state, '', attempt.returnTo);
-
   const [state, ...extraStates] = url.searchParams.getAll('state');
-  if (state !== attempt.state || extraStates.length) return 'invalid';
   const [code, ...extraCodes] = url.searchParams.getAll('code');
   const [error, ...extraErrors] = url.searchParams.getAll('error');
-  if (error !== undefined) {
-    return error === 'access_denied' && !extraErrors.length && code === undefined ? 'denied' : 'invalid';
-  }
-  if (!code || code.length > 2048 || extraCodes.length) return 'invalid';
+  const issuers = url.searchParams.getAll('iss');
+  const validIssuer = attempt.discord ? issuers.length === 1 && issuers[0] === 'https://discord.com' : issuers.length === 0;
+  const valid = validIssuer && state === attempt.state && !extraStates.length && !!code && code.length <= 2048
+    && !extraCodes.length && error === undefined;
 
-  const response = await postAuth('/auth/complete', { code, state, verifier: attempt.verifier });
-  if (response.status === 401) return 'invalid';
-  if (response.status === 403) return 'denied';
+  if (attempt.link || attempt.upgrade) {
+    const token = sessionStorage.getItem(tokenKey);
+    if (!isBearer(token)) return 'guest';
+    try {
+      if (valid) {
+        const fields = { code, state, verifier: attempt.verifier };
+        if (attempt.upgrade) {
+          const data = await accountRequest('discord-complete', fields) as { token?: unknown; returnTo?: unknown } | null;
+          if (isBearer(data?.token) && data.returnTo === attempt.returnTo) {
+            history.replaceState(history.state, '', attempt.returnTo);
+            return await verifySession(data.token);
+          }
+        } else {
+          await accountRequest('link-complete', fields);
+          history.replaceState(history.state, '', attempt.returnTo);
+          return await verifySession(token);
+        }
+      }
+    } catch {
+      // Failing to change an integration must not sign the user out.
+    }
+    history.replaceState(history.state, '', `/#/profile?connection=${attempt.upgrade ? 'discord-failed' : 'failed'}`);
+    return verifySession(token);
+  }
+
+  sessionStorage.removeItem(tokenKey);
+  history.replaceState(history.state, '', attempt.returnTo);
+  if (!valid) {
+    return validIssuer && state === attempt.state && !extraStates.length && !extraErrors.length
+      && error === 'access_denied' && code === undefined ? 'denied' : 'invalid';
+  }
+  const fields = { code, state, verifier: attempt.verifier };
+  const response = attempt.discord ? await postAccount('discord-complete', fields, timeout())
+    : await postAuth('/auth/complete', fields);
+  if (response.status === 400 || response.status === 401) return 'invalid';
+  if (response.status === 403 || response.status === 409) return 'denied';
   if (!response.ok) return 'unavailable';
   const data = await response.json();
   if (!isBearer(data?.token) || data.returnTo !== attempt.returnTo) return 'unavailable';

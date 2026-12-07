@@ -11,7 +11,7 @@ import styles from './SignInScreen.module.css';
 export type SignInStatus = Exclude<SessionState, 'signed-in'> | 'checking' | 'signing-out' | 'logout-failed';
 
 const feedback = {
-  denied: { title: 'Вход отменён или доступ не выдан', text: 'Если вас пригласили, проверьте, какой аккаунт выбран в Shikimori.' },
+  denied: { title: 'Вход отменён или доступ не выдан', text: 'Для нового аккаунта используйте приглашение. Для переноса старого профиля войдите через Shikimori.' },
   invalid: { title: 'Вход не подтверждён', text: 'Начните вход заново и завершите его в этой же вкладке.' },
   unavailable: { title: 'Не удалось связаться с сервисом входа', text: 'Проверьте подключение и попробуйте ещё раз.' },
   'logout-failed': { title: 'Не удалось завершить сессию на сервере', text: 'В этой вкладке вы вышли из аккаунта.' },
@@ -19,11 +19,8 @@ const feedback = {
 
 export function SignInScreen({ status }: { status: SignInStatus }) {
   const { pathname } = useLocation();
-  const mode = pathname === '/register' ? 'register' : pathname === '/recover' ? 'recover' : 'login';
-  const title = {
-    login: 'Вход в Ночной сеанс', register: 'Регистрация по приглашению',
-    recover: 'Восстановление доступа',
-  }[mode];
+  const mode = pathname === '/register' ? 'register' : 'login';
+  const title = mode === 'register' ? 'Регистрация по приглашению' : 'Вход в Ночной сеанс';
   const [login, setLogin] = useState<'pending' | 'failed'>();
   const checking = status === 'checking' || status === 'signing-out';
   const error = login === 'failed' ? feedback.unavailable : !login && !checking && status !== 'guest' ? feedback[status] : null;
@@ -65,7 +62,7 @@ export function SignInScreen({ status }: { status: SignInStatus }) {
                         setLogin('pending');
                         void beginLogin().catch(() => setLogin('failed'));
                       }}>
-                      Вход через Shikimori для тестировщиков
+                      Перенести профиль Shikimori
                     </Button>
                   )}
                 </>

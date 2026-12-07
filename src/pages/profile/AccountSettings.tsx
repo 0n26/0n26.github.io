@@ -2,15 +2,12 @@ import { Alert, Button, Group, Stack, Text, Title } from '@mantine/core';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { accountRequest, beginLogin } from '../../api';
-import { RecoveryCode } from '../../components/RecoveryCode';
-import { getRecoveryCode, passkeyError, requestPasskeyCredential } from '../../passkeys';
 
 export function AccountSettings() {
   const [params, setParams] = useSearchParams();
   const [connection, setConnection] = useState<{ local: boolean; shikimoriId: number | null }>();
   const [loadError, setLoadError] = useState(false);
   const [pending, setPending] = useState(false);
-  const [recoveryCode, setRecoveryCode] = useState<string>();
   const [notice, setNotice] = useState<{ error?: boolean; text: string }>();
 
   useEffect(() => {
@@ -31,7 +28,7 @@ export function AccountSettings() {
     try {
       await action();
     } catch (error) {
-      setNotice({ error: true, text: passkeyError(error) });
+      setNotice({ error: true, text: error instanceof Error ? error.message : 'Не удалось выполнить действие.' });
     } finally {
       setPending(false);
     }
@@ -42,39 +39,26 @@ export function AccountSettings() {
       <Title id="account-settings" order={2} size="h3">Аккаунт и интеграции</Title>
       {notice && <Alert role={notice.error ? 'alert' : 'status'} color={notice.error ? 'red' : undefined}>{notice.text}</Alert>}
       {params.get('connection') === 'failed' && !notice && <Alert role="alert" color="red">Не удалось привязать Shikimori.</Alert>}
+      {params.get('connection') === 'discord-failed' && !notice && <Alert role="alert" color="red">Не удалось подключить Discord. Ваша текущая сессия сохраняется.</Alert>}
       {loadError ? <Text role="alert">Не удалось загрузить настройки аккаунта.</Text> : !connection ? (
         <Text role="status">Загружаем настройки…</Text>
-      ) : recoveryCode ? (
-        <RecoveryCode code={recoveryCode} onDone={() => {
-          setRecoveryCode(undefined);
-          setConnection({ ...connection, local: true });
-          setNotice({ text: 'Ключ доступа добавлен. Теперь входите с ним, а не через Shikimori.' });
-        }} />
       ) : !connection.local ? (
         <>
-          <Text size="sm">Добавьте ключ доступа, чтобы входить без Shikimori. Профиль и допуск сохранятся.</Text>
-          <Button variant="light" loading={pending} onClick={() => void run(async () => {
-            setRecoveryCode(getRecoveryCode(await requestPasskeyCredential('upgrade')));
-          })}>Перейти на ключ доступа</Button>
+          <Text size="sm">Подключите Discord для входа. Ссылка на профиль, допуск и значок сохранятся.</Text>
+          <Button variant="light" loading={pending} onClick={() => void run(() => beginLogin('upgrade'))}>Перейти на Discord</Button>
         </>
       ) : (
-        <>
-          <Group>
-            <Text size="sm">{connection.shikimoriId ? `Shikimori привязан (ID ${connection.shikimoriId})` : 'Shikimori не привязан'}</Text>
-            {connection.shikimoriId ? (
-              <Button variant="default" disabled={pending} onClick={() => void run(async () => {
-                await accountRequest('unlink');
-                setConnection({ local: true, shikimoriId: null });
-                setParams({}, { replace: true });
-                setNotice({ text: 'Shikimori отвязан.' });
-              })}>Отвязать Shikimori</Button>
-            ) : <Button disabled={pending} onClick={() => void run(() => beginLogin(true))}>Привязать Shikimori</Button>}
-          </Group>
-          <Button variant="light" loading={pending} onClick={() => void run(async () => {
-            await requestPasskeyCredential('add');
-            setNotice({ text: 'Дополнительный ключ доступа добавлен.' });
-          })}>Добавить ключ доступа</Button>
-        </>
+        <Group>
+          <Text size="sm">{connection.shikimoriId ? `Shikimori привязан (ID ${connection.shikimoriId})` : 'Shikimori не привязан'}</Text>
+          {connection.shikimoriId ? (
+            <Button variant="default" disabled={pending} onClick={() => void run(async () => {
+              await accountRequest('unlink');
+              setConnection({ local: true, shikimoriId: null });
+              setParams({}, { replace: true });
+              setNotice({ text: 'Shikimori отвязан.' });
+            })}>Отвязать Shikimori</Button>
+          ) : <Button disabled={pending} onClick={() => void run(() => beginLogin('link'))}>Привязать Shikimori</Button>}
+        </Group>
       )}
     </Stack>
   );
