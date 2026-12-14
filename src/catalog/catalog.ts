@@ -125,41 +125,72 @@ export function createCatalog(
 
       const index = await loadIndex();
       signal.throwIfAborted();
+
+      let base: CatalogResult;
       if (!hasFilters && index) {
         const search = query.toLowerCase();
         const releases = search ? index.releases.filter((variants) => variants.some(({ name, alternateName, searchName }) =>
           name.toLowerCase().includes(search) || alternateName?.toLowerCase().includes(search)
           || searchName?.toLowerCase().includes(search),
         )) : index.releases;
-        return {
+        base = {
           items: releases.slice((page - 1) * pageSize, page * pageSize).map(([release]) => release),
           page,
           totalPages: Math.max(1, Math.ceil(releases.length / pageSize)),
         };
+      } else if (selectedSources.length === 0) {
+        base = { items: [], page, totalPages: 1 };
+      } else {
+        const settled = await Promise.allSettled(selectedSources.map(async (source) => ({
+          source, result: await source.getCatalog(query, page, signal, filters),
+        })));
+        signal.throwIfAborted();
+        const successes = settled.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []);
+        if (successes.length === 0 && directSources.length === 0) {
+          throw settled.find((result) => result.status === 'rejected')?.reason;
+        }
+        base = {
+          items: successes.flatMap(({ source, result }) => {
+            if (page !== result.page || page > result.totalPages) return [];
+            return result.items.flatMap((entry) => {
+              const item = prefixEntry(source.key, entry);
+              if (!index?.verifiedPlayback) return [item];
+              const verified = index.byAlias.get(item.alias)?.find(variant => variant.alias === item.alias);
+              return verified ? [verified] : [];
+            });
+          }),
+          page,
+          totalPages: Math.max(1, ...successes.map(({ result }) => result.totalPages)),
+          incomplete: successes.length < selectedSources.length || successes.some(({ result }) => result.incomplete),
+        };
       }
 
-      if (selectedSources.length === 0) return { items: [], page, totalPages: 1 };
-      const settled = await Promise.allSettled(selectedSources.map(async (source) => ({
-        source, result: await source.getCatalog(query, page, signal, filters),
+      // Direct sources (LibSocial) share the same catalog. Provider filters use
+      // AniLiberty-specific IDs, so they keep applying to the indexed catalog only.
+      if (hasFilters || directSources.length === 0) return base;
+      const settledDirect = await Promise.allSettled(directSources.map(async (source) => ({
+        source, result: await source.getCatalog(query, page, signal),
       })));
       signal.throwIfAborted();
-      const successes = settled.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []);
-      if (successes.length === 0) {
-        throw settled.find((result) => result.status === 'rejected')?.reason;
-      }
+      const directSuccesses = settledDirect.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []);
+      if (directSuccesses.length === 0) return { ...base, incomplete: true };
+      const seen = new Set(base.items.map((entry) => entry.alias));
+      const extra = directSuccesses.flatMap(({ source, result }) => result.items.map((entry) => ({
+        ...entry,
+        sourceKey: source.key,
+        sourceName: source.name,
+      }))).filter((entry) => {
+        const key = entry.sourceKey + ':' + entry.alias;
+        if (seen.has(entry.alias) || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
       return {
-        items: successes.flatMap(({ source, result }) => {
-          if (page !== result.page || page > result.totalPages) return [];
-          return result.items.flatMap((entry) => {
-            const item = prefixEntry(source.key, entry);
-            if (!index?.verifiedPlayback) return [item];
-            const verified = index.byAlias.get(item.alias)?.find(variant => variant.alias === item.alias);
-            return verified ? [verified] : [];
-          });
-        }),
+        items: [...base.items, ...extra],
         page,
-        totalPages: Math.max(1, ...successes.map(({ result }) => result.totalPages)),
-        incomplete: successes.length < selectedSources.length || successes.some(({ result }) => result.incomplete),
+        totalPages: Math.max(base.totalPages, ...directSuccesses.map(({ result }) => result.totalPages)),
+        incomplete: base.incomplete || directSuccesses.length < directSources.length
+          || directSuccesses.some(({ result }) => result.incomplete),
       };
     },
 

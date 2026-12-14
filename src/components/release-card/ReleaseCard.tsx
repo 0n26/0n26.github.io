@@ -13,6 +13,7 @@ export function ReleaseCard({ to, entry }: { to: string; entry: CatalogEntry }) 
       </AspectRatio>
       <Text fw={650} lineClamp={2} className={styles.cardTitle}>{entry.name}</Text>
       {entry.year && <Text size="sm" c="dimmed" className={styles.cardYear}>{entry.year}</Text>}
+      {entry.sourceName && <Text size="xs" c="dimmed" className={styles.cardYear}>{entry.sourceName}</Text>}
     </Link>
   );
 }

@@ -11,11 +11,10 @@ export function useCatalogSearch() {
   const page = positiveParam(params.get('page')) ?? 1;
   const filtersKey = filterKey(params);
   const filters = useMemo(() => parseCatalogFilters(new URLSearchParams(filtersKey)), [filtersKey]);
-  const lib = params.get('lib') ?? '';
-  const access = lib ? catalog.getTitleAccess(lib) : undefined;
-  const load = useCallback((signal: AbortSignal) => (access?.getCatalog
-    ? access.getCatalog(query, page, signal)
-    : catalog.getCatalog(query, page, signal, filters)), [access, query, page, filters]);
+  const load = useCallback(
+    (signal: AbortSignal) => catalog.getCatalog(query, page, signal, filters),
+    [query, page, filters],
+  );
   const results = useRequest(load);
   const references = useRequest(catalog.getCatalogFilters);
 
@@ -24,23 +23,12 @@ export function useCatalogSearch() {
   }, [query, setParams]);
 
   const changePage = useCallback((nextPage: number) => {
-    const next = catalogParams(query, nextPage, filters);
-    if (lib) next.set('lib', lib);
-    setParams(next);
-  }, [filters, query, setParams, lib]);
-
-  const changeLibrary = useCallback((next: string) => {
-    const nextParams = new URLSearchParams();
-    if (query) nextParams.set('q', query);
-    if (next) nextParams.set('lib', next);
-    setParams(nextParams);
-  }, [query, setParams]);
+    setParams(catalogParams(query, nextPage, filters));
+  }, [filters, query, setParams]);
 
   const search = useCallback((nextQuery: string, replace = false) => {
-    const next = catalogParams(nextQuery.trim(), 1, filters);
-    if (lib) next.set('lib', lib);
-    setParams(next, { replace });
-  }, [filters, setParams, lib]);
+    setParams(catalogParams(nextQuery.trim(), 1, filters), { replace });
+  }, [filters, setParams]);
 
-  return { query, filtersKey, filters, results, references, search, applyFilters, changePage, lib, changeLibrary };
+  return { query, filtersKey, filters, results, references, search, applyFilters, changePage };
 }

@@ -5,12 +5,11 @@ import { ReleaseCard } from '../../components/release-card';
 import { titleHref } from '../../routes/titleLinks';
 import type { RequestState } from '../../hooks/useRequest';
 
-export function CatalogResults({ query, filtered, request, changePage, sourceKey }: {
+export function CatalogResults({ query, filtered, request, changePage }: {
   query: string;
   filtered: boolean;
   request: RequestState<CatalogResult>;
   changePage: (page: number) => void;
-  sourceKey?: string;
 }) {
   return (
     <>
@@ -40,7 +39,8 @@ export function CatalogResults({ query, filtered, request, changePage, sourceKey
           ) : (
             <SimpleGrid cols={{ base: 2, xs: 3, sm: 4, md: 5, lg: 6 }} spacing={{ base: 'sm', sm: 'md' }} verticalSpacing="lg">
               {request.data.items.map((entry) => (
-                <ReleaseCard key={entry.alias} to={titleHref(sourceKey ?? catalogSourceKey, entry.alias)} entry={entry} />
+                <ReleaseCard key={entry.sourceKey ? entry.sourceKey + ':' + entry.alias : entry.alias}
+                  to={titleHref(entry.sourceKey ?? catalogSourceKey, entry.alias)} entry={entry} />
               ))}
             </SimpleGrid>
           )}
