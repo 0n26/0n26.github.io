@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.10.0](https://github.com/0n26/0n26.github.io/compare/v1.9.0...v1.10.0) (2026-12-15)
+
+### Возможности
+
+* объединить источники LibSocial в общий каталог ([#90](https://github.com/0n26/0n26.github.io/pull/90))
+
+  Единый каталог с LibSocial; указатель gateway submodule обновлён. Gateway с маршрутами глав уже передеплоен отдельно.
+
 ## [1.9.0](https://github.com/0n26/0n26.github.io/compare/v1.8.0...v1.9.0) (2026-12-15)
 
 ### Возможности
