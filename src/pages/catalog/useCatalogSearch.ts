@@ -15,17 +15,17 @@ export function useCatalogSearch() {
   const results = useRequest(load);
   const references = useRequest(catalog.getCatalogFilters);
 
-  function search(nextQuery: string) {
-    setParams(catalogParams(nextQuery.trim(), 1, filters));
-  }
+  const search = useCallback((nextQuery: string, replace = false) => {
+    setParams(catalogParams(nextQuery.trim(), 1, filters), { replace });
+  }, [filters, setParams]);
 
-  function applyFilters(nextFilters: CatalogFilters) {
+  const applyFilters = useCallback((nextFilters: CatalogFilters) => {
     setParams(catalogParams(query, 1, nextFilters));
-  }
+  }, [query, setParams]);
 
-  function changePage(nextPage: number) {
+  const changePage = useCallback((nextPage: number) => {
     setParams(catalogParams(query, nextPage, filters));
-  }
+  }, [filters, query, setParams]);
 
   return { query, filtersKey, filters, results, references, search, applyFilters, changePage };
 }
