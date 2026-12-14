@@ -14,8 +14,9 @@
   "dependencies": {
     "@mantine/core": "^9.8.1",
     "@mantine/hooks": "^9.8.1",
+    "@videojs/hlsjs-video": "^10.9.0",
+    "@videojs/react": "^10.9.0",
     "anime4k-webgpu-async": "^3.3.0",
-    "hls.js": "^1.7.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
