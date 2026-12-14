@@ -1,0 +1,37 @@
+.profilePage {
+  max-width: 62rem;
+  margin-inline: auto;
+}
+
+.identity,
+.settings {
+  width: 100%;
+  border-color: color-mix(in srgb, var(--season-accent) 20%, var(--mantine-color-default-border));
+  background:
+    radial-gradient(ellipse at 92% 0, color-mix(in srgb, var(--season-accent) 10%, transparent), transparent 46%),
+    color-mix(in srgb, var(--mantine-color-default) 82%, transparent);
+}
+
+.avatar {
+  flex: none;
+  border: 2px solid color-mix(in srgb, var(--season-accent) 65%, white);
+  box-shadow: 0 0 1.5rem color-mix(in srgb, var(--season-accent) 24%, transparent);
+}
+
+.eyebrow {
+  color: var(--mantine-primary-color-light-color);
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.15em;
+}
+
+.nickname {
+  font-size: clamp(1.5rem, 3.8vw, 2.25rem);
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 34rem) {
+  .identity, .settings { padding: 1rem; }
+  .avatar { width: 3.5rem; height: 3.5rem; }
+}

@@ -12,7 +12,7 @@ export function ReleaseCard({ to, entry }: { to: string; entry: CatalogEntry }) 
           : <div className={styles.placeholder}>Нет постера</div>}
       </AspectRatio>
       <Text fw={650} lineClamp={2} className={styles.cardTitle}>{entry.name}</Text>
-      {entry.year && <Text size="sm" c="dimmed">{entry.year}</Text>}
+      {entry.year && <Text size="sm" c="dimmed" className={styles.cardYear}>{entry.year}</Text>}
     </Link>
   );
 }

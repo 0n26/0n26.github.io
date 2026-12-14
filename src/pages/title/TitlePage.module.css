@@ -3,11 +3,26 @@
   overflow-wrap: anywhere;
 }
 
+.heading {
+  position: relative;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  border: 1px solid color-mix(in srgb, var(--season-accent) 25%, var(--mantine-color-default-border));
+  border-radius: var(--mantine-radius-xl);
+  background:
+    radial-gradient(ellipse at 92% 0, color-mix(in srgb, var(--season-accent) 14%, transparent), transparent 55%),
+    color-mix(in srgb, var(--mantine-color-default) 84%, transparent);
+}
+
+.heading h1 {
+  font-size: clamp(1.7rem, 4vw, 2.65rem);
+  line-height: 1.12;
+}
+
 .theater {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
-  gap: var(--mantine-spacing-md);
+  gap: var(--mantine-spacing-lg);
 }
 
 @media (min-width: $mantine-breakpoint-sm) {
@@ -21,12 +36,16 @@
 }
 
 .about {
-  border-top: 1px solid var(--mantine-color-default-border);
+  padding-inline: clamp(0.9rem, 2.5vw, 1.4rem);
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-lg);
+  background: color-mix(in srgb, var(--mantine-color-default) 54%, transparent);
 }
 
 .about summary {
   padding-block: var(--mantine-spacing-md);
   cursor: pointer;
+  font-size: 1.05rem;
 }
 
 .about summary span {

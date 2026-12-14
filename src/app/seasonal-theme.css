@@ -1,0 +1,54 @@
+:root {
+  --app-glow: #263d58;
+  --season-accent: #61c3e2;
+  --season-ambient: #a7e8ff;
+  --season-surface: #182b3d;
+}
+
+:root[data-season='winter'] {
+  --app-glow: #1c3e58;
+  --season-accent: #61c3e2;
+  --season-ambient: #a7e8ff;
+  --season-surface: #182b3d;
+}
+
+:root[data-season='spring'] {
+  --app-glow: #234634;
+  --season-accent: #62d18d;
+  --season-ambient: #b7f5d0;
+  --season-surface: #20382c;
+}
+
+:root[data-season='summer'] {
+  --app-glow: #512e35;
+  --season-accent: #ff835d;
+  --season-ambient: #ffd1b8;
+  --season-surface: #3d2930;
+}
+
+:root[data-season='autumn'] {
+  --app-glow: #4a3825;
+  --season-accent: #e4a746;
+  --season-ambient: #ffdda0;
+  --season-surface: #382f25;
+}
+
+:root[data-mantine-color-scheme='light'] {
+  --app-glow: color-mix(in srgb, var(--season-accent) 23%, #fff);
+}
+
+::selection {
+  color: var(--mantine-color-text);
+  background: color-mix(in srgb, var(--season-accent) 35%, transparent);
+}
+
+.mantine-Paper-root[data-with-border] {
+  border-color: color-mix(in srgb, var(--season-accent) 16%, var(--mantine-color-default-border));
+}
+
+:is(.mantine-TextInput-input, .mantine-PasswordInput-input, .mantine-Select-input,
+  .mantine-MultiSelect-input, .mantine-NumberInput-input):focus {
+  border-color: var(--season-accent);
+  box-shadow: 0 0 0 0.18rem color-mix(in srgb, var(--season-accent) 16%, transparent);
+}
+
