@@ -1,4 +1,4 @@
-import { AppShell, Button, Container, Group, Stack, Text, Title } from '@mantine/core';
+import { AppShell, Burger, Button, Container, Drawer, Group, Stack, Text, Title } from '@mantine/core';
 import { lazy, Suspense, use, useEffect, useState } from 'react';
 import { Link, NavLink, Route, Routes, useMatch } from 'react-router';
 import { version } from '../../package.json';
@@ -35,6 +35,7 @@ export function App({ initialSession }: { initialSession: Promise<SessionState> 
 
   const catalog = useMatch('/');
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent>();
+  const [navOpen, setNavOpen] = useState(false);
 
   useEffect(() => {
     const rememberPrompt = (event: Event) => {
@@ -60,30 +61,39 @@ export function App({ initialSession }: { initialSession: Promise<SessionState> 
   if (session !== 'signed-in') return <SignInScreen status={session} />;
 
   return (
-    <AppShell header={{ height: catalog ? { base: 56, xs: 76 } : 76 }} className={styles.shell}>
+    <AppShell header={{ height: catalog ? { base: 64, xs: 76 } : 76 }} className={styles.shell}>
       <AppShell.Header className={`${styles.header} ${catalog ? styles.catalogHeader : ''}`}>
-        <Container size="xl" h="100%">
-          <Group h="100%" justify="space-between" wrap="nowrap" gap="xs">
+        <Container size="xl" h="100%" className={styles.headerInner}>
+          <Group h="100%" justify="space-between" wrap="nowrap" gap="md">
             <Link className={styles.brand} to="/" aria-label="Ночной сеанс — каталог">
-              <img src="/icon.svg" alt="" width={36} height={36} />
-              <Text span fw={800} size="sm" className={watch ? undefined : styles.brandName}>Ночной сеанс</Text>
+              <span className={styles.brandMark}><img src="/icon.svg" alt="" width={34} height={34} /></span>
+              <span className={styles.brandText}>
+                <Text span fw={800} size="sm">Ночной сеанс</Text>
+                <Text span size="xs" c="dimmed" className={styles.brandCaption}>аниме после заката</Text>
+              </span>
             </Link>
             {watch ? (
-              <Link to="/" className={styles.navLink}>
-                ← В каталог
-              </Link>
+              <Link to="/" className={`${styles.navLink} ${styles.backLink}`}>← В каталог</Link>
             ) : (
-              <Group component="nav" aria-label="Основная навигация" gap={4} wrap="nowrap">
-                <NavLink to="/" end className={`${styles.navLink} ${styles.catalogLink}`}>Каталог</NavLink>
-                <NavLink to="/schedule" className={styles.navLink}>Расписание</NavLink>
-                <NavLink to="/changelog" className={`${styles.navLink} ${styles.secondaryLink}`}>Изменения</NavLink>
-                <NavLink to="/profile" className={styles.navLink}>Профиль</NavLink>
+              <Group component="nav" aria-label="Основная навигация" gap={4} wrap="nowrap" className={styles.desktopNav}>
+                <NavLinks />
               </Group>
             )}
+            <Group gap="xs" wrap="nowrap" className={styles.headerActions}>
             <ThemeMenu />
+              <Burger className={styles.navToggle} opened={navOpen} onClick={() => setNavOpen((value) => !value)}
+                size="sm" aria-label={navOpen ? 'Закрыть навигацию' : 'Открыть навигацию'}
+                aria-controls="site-navigation" aria-expanded={navOpen} />
+            </Group>
           </Group>
         </Container>
       </AppShell.Header>
+      <Drawer id="site-navigation" opened={navOpen} onClose={() => setNavOpen(false)} title="Разделы"
+        position="right" size="min(22rem, 88vw)" classNames={{ content: styles.navDrawer, header: styles.navDrawerHeader }}>
+        <Stack component="nav" aria-label="Основная навигация" gap="xs" className={styles.mobileNav}>
+          <NavLinks onNavigate={() => setNavOpen(false)} />
+        </Stack>
+      </Drawer>
       <AppShell.Main>
         <Container size="xl" className={styles.page}>
           <UpdateNotice />
@@ -112,5 +122,16 @@ export function App({ initialSession }: { initialSession: Promise<SessionState> 
         </Container>
       </AppShell.Main>
     </AppShell>
+  );
+}
+
+function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
+  return (
+    <>
+      <NavLink to="/" end className={styles.navLink} onClick={onNavigate}>Каталог</NavLink>
+      <NavLink to="/schedule" className={styles.navLink} onClick={onNavigate}>Расписание</NavLink>
+      <NavLink to="/changelog" className={styles.navLink} onClick={onNavigate}>Изменения</NavLink>
+      <NavLink to="/profile" className={styles.navLink} onClick={onNavigate}>Профиль</NavLink>
+    </>
   );
 }

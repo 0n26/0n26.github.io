@@ -1,13 +1,15 @@
-import { ActionIcon, Group, Stack, TextInput, Title } from '@mantine/core';
+import { ActionIcon, Badge, Group, Stack, Text, TextInput, Title } from '@mantine/core';
 import type { SubmitEvent } from 'react';
 import { hasCatalogFilters } from '../../sources/source';
 import { CatalogFilterControls } from './CatalogFilterControls';
 import { CatalogResults } from './CatalogResults';
 import { useCatalogSearch } from './useCatalogSearch';
 import styles from './Catalog.module.css';
+import { useSeasonTheme } from '../../app/seasonalTheme';
 
 export function CatalogPage() {
   const search = useCatalogSearch();
+  const { holiday } = useSeasonTheme();
 
   function submitSearch(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -16,10 +18,21 @@ export function CatalogPage() {
   }
 
   return (
-    <Stack gap="lg">
-      <Group justify="space-between" gap="xs">
-        <Title order={1}>Каталог</Title>
-      </Group>
+    <Stack gap="xl">
+      <header className={styles.intro}>
+        <Group justify="space-between" align="center" gap="xs">
+          <div>
+            <Text className={styles.eyebrow}>ТВОЯ СЛЕДУЮЩАЯ ИСТОРИЯ</Text>
+            <Title order={1}>Каталог</Title>
+          </div>
+          <Badge className={styles.seasonBadge} variant="light" size="lg">
+            {holiday ? 'Новогодний выпуск' : 'Выбери настроение'}
+          </Badge>
+        </Group>
+        <Text c="dimmed" maw={620}>
+          Ищи любимое аниме, открывай новые миры и продолжай просмотр там, где остановился.
+        </Text>
+      </header>
       <div className={styles.searchRow}>
         <form role="search" aria-label="Поиск аниме" onSubmit={submitSearch} className={styles.search}>
           <TextInput key={search.query} type="search" name="q" aria-label="Название аниме" defaultValue={search.query}
