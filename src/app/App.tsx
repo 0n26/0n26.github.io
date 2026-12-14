@@ -12,12 +12,14 @@ import { ThemeMenu } from './ThemeMenu';
 import { UpdateNotice } from './UpdateNotice';
 import styles from './App.module.css';
 
+import { titleHref } from '../routes/titleLinks';
 import { TitleRoute } from './TitleRoute';
 const SchedulePage = lazy(() => import('../pages/schedule').then(m => ({ default: m.SchedulePage })));
 const ChangelogPage = lazy(() => import('../pages/changelog').then(m => ({ default: m.ChangelogPage })));
 const AboutPage = lazy(() => import('../pages/about').then(m => ({ default: m.AboutPage })));
 const ProfilePage = lazy(() => import('../pages/profile').then(m => ({ default: m.ProfilePage })));
 const InvitationsPage = lazy(() => import('../pages/invitations').then(m => ({ default: m.InvitationsPage })));
+const ReaderPage = lazy(() => import('../pages/reader').then(m => ({ default: m.ReaderPage })));
 
 interface InstallPromptEvent extends Event {
   prompt(): Promise<unknown>;
@@ -32,6 +34,7 @@ export function App({ initialSession }: { initialSession: Promise<SessionState> 
     void logout().then(() => setLogoutStatus('guest'), () => setLogoutStatus('logout-failed'));
   };
   const watch = useMatch('/anime/:source/:alias');
+  const read = useMatch('/read/:source/:alias');
 
   const catalog = useMatch('/');
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent>();
@@ -72,7 +75,9 @@ export function App({ initialSession }: { initialSession: Promise<SessionState> 
                 <Text span size="xs" c="dimmed" className={styles.brandCaption}>аниме после заката</Text>
               </span>
             </Link>
-            {watch ? (
+            {read && read.params.source && read.params.alias ? (
+              <Link to={titleHref(read.params.source, read.params.alias)} className={`${styles.navLink} ${styles.backLink}`}>← К тайтлу</Link>
+            ) : watch ? (
               <Link to="/" className={`${styles.navLink} ${styles.backLink}`}>← В каталог</Link>
             ) : (
               <Group component="nav" aria-label="Основная навигация" gap={4} wrap="nowrap" className={styles.desktopNav}>
@@ -101,6 +106,7 @@ export function App({ initialSession }: { initialSession: Promise<SessionState> 
             <Routes>
               <Route index element={<CatalogPage />} />
               <Route path="anime/:source/:alias" element={<TitleRoute />} />
+              <Route path="read/:source/:alias" element={<ReaderPage />} />
               <Route path="schedule" element={<SchedulePage />} />
               <Route path="changelog" element={<ChangelogPage />} />
               <Route path="about" element={<AboutPage onInstall={installPrompt ? install : undefined} />} />

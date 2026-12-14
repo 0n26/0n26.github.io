@@ -32,6 +32,17 @@ export function useTitlePlayback(source: TitleAccess, alias: string) {
   const pendingNumber = voice !== null && typeof switchFrom === 'number' ? switchFrom : null;
   const currentIndex = title ? selectWatchEpisode(title.episodes, selectedId, pendingNumber, location.state?.voiceEpisodeRange) : -1;
   const episode = title?.episodes[currentIndex];
+  const episodeId = episode?.id;
+  const needsEpisodeSources = Boolean(episode && source.getEpisodeSources && episode.streams.length === 0 && !episode.embedUrl);
+  const loadEpisodeSources = useCallback(async (signal: AbortSignal) => {
+    await Promise.resolve();
+    return !episodeId || !source.getEpisodeSources || signal.aborted ? null : source.getEpisodeSources(episodeId, signal);
+  }, [source, episodeId]);
+  const episodeSourcesRequest = useRequest(needsEpisodeSources ? loadEpisodeSources : null);
+  const resolvedSources = episodeSourcesRequest.status === 'ready' ? episodeSourcesRequest.data : null;
+  const resolvedEpisode = episode && resolvedSources
+    ? { ...episode, streams: resolvedSources.streams, embedUrl: resolvedSources.embedUrl ?? episode.embedUrl }
+    : episode;
 
   useEffect(() => {
     // Back can change the hash before React Router commits the new location.
@@ -64,8 +75,8 @@ export function useTitlePlayback(source: TitleAccess, alias: string) {
   }
 
   return {
-    status: 'ready', title, params, voice, currentIndex, episode, selectedId, choices, starts, changeVoice,
+    status: 'ready', title, params, voice, currentIndex, episode: resolvedEpisode, selectedId, choices, starts, changeVoice,
     rangeMismatch: pendingNumber !== null && currentIndex < 0,
-    rangeChanged: !!(currentVoice?.episodeRange && episode && ordinal === undefined),
+    rangeChanged: !!(currentVoice?.episodeRange && resolvedEpisode && ordinal === undefined),
   } as const;
 }

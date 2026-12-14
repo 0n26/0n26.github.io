@@ -1,0 +1,12 @@
+.page {
+  max-width: 52rem;
+  margin-inline: auto;
+}
+
+.content {
+  overflow-wrap: anywhere;
+}
+
+.text {
+  white-space: pre-wrap;
+}

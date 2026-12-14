@@ -8,6 +8,7 @@ import { RelatedSections } from './RelatedSections';
 import { useTitlePlayback } from './useTitlePlayback';
 import { titleMetaRows } from './titleMeta';
 import { EpisodeNavigation, episodeCaption } from './EpisodeNavigation';
+import { ReadableTitle } from './ReadableTitle';
 import styles from './TitlePage.module.css';
 
 function voiceLabel({ source, episodeRange }: VoiceOption) {
@@ -104,7 +105,11 @@ function TitleContent({ source, sourceKey, alias }: { source: TitleAccess; sourc
 export function TitlePage() {
   const { source: sourceKey, alias } = useParams<'source' | 'alias'>();
   const source = sourceKey ? catalog.getTitleAccess(sourceKey) : undefined;
-  return source && sourceKey && alias
-    ? <TitleContent key={`${sourceKey}/${alias}`} source={source} sourceKey={sourceKey} alias={alias} />
-    : <Alert color="red" title="Источник не найден">Проверьте ссылку или выберите аниме в каталоге.</Alert>;
+  if (!source || !sourceKey || !alias) {
+    return <Alert color="red" title="Источник не найден">Проверьте ссылку или выберите аниме в каталоге.</Alert>;
+  }
+  if (source.getChapters && source.getChapter) {
+    return <ReadableTitle key={`${sourceKey}/${alias}`} source={source} sourceKey={sourceKey} alias={alias} />;
+  }
+  return <TitleContent key={`${sourceKey}/${alias}`} source={source} sourceKey={sourceKey} alias={alias} />;
 }

@@ -1,6 +1,7 @@
 import type { CatalogIndex } from '../sources/catalogIndex';
 import { hasCatalogFilters } from '../sources/source';
-import type { AnimeSource, AnimeTitle, CatalogEntry, CatalogFilters, CatalogFilterOptions, CatalogResult, EpisodeRange, RelatedInfo, ScheduleEntry } from '../sources/source';
+import { isReadableSource } from '../sources/source';
+import type { AnimeSource, AnimeTitle, CatalogEntry, CatalogFilters, CatalogFilterOptions, CatalogResult, ChapterContent, ChapterEntry, EpisodeRange, EpisodeSources, RelatedInfo, ScheduleEntry } from '../sources/source';
 import { catalogSourceKey, catalogTitleAlias, parseVoiceAlias, qualifyTitle } from './titleRef';
 import type { TitleRef } from './titleRef';
 
@@ -18,8 +19,13 @@ export interface VoiceOption {
 export interface TitleAccess {
   name: string;
   getTitle(alias: string, signal: AbortSignal): Promise<ResolvedTitle | null>;
+  getCatalog?(query: string, page: number, signal: AbortSignal): Promise<CatalogResult>;
   getRelated?(title: ResolvedTitle, signal: AbortSignal): Promise<RelatedInfo>;
   getVoices?(alias: string, signal: AbortSignal): Promise<readonly VoiceOption[]>;
+  getEpisodeSources?(episodeId: string, signal: AbortSignal): Promise<EpisodeSources>;
+  kind?: 'manga' | 'ranobe';
+  getChapters?(alias: string, signal: AbortSignal): Promise<readonly ChapterEntry[]>;
+  getChapter?(alias: string, chapter: { volume: string; number: string; branchId: string | null }, signal: AbortSignal): Promise<ChapterContent | null>;
 }
 
 function prefixEntry<T extends CatalogEntry>(sourceKey: string, entry: T): T {
@@ -51,10 +57,18 @@ export function createCatalog(
 
   const titles = new Map<string, TitleAccess>();
   for (const source of [...availableSources, ...directSources]) {
+    const readable = isReadableSource(source) ? source : undefined;
     titles.set(source.key, {
       name: source.name,
       getTitle: (alias, signal) => loadTitle(source, alias, signal),
+      getCatalog: (query, page, signal) => source.getCatalog(query, page, signal),
       getRelated: source.getRelated?.bind(source),
+      ...(source.getEpisodeSources && { getEpisodeSources: source.getEpisodeSources.bind(source) }),
+      ...(readable && {
+        kind: readable.kind,
+        getChapters: readable.getChapters.bind(readable),
+        getChapter: readable.getChapter.bind(readable),
+      }),
     });
   }
 

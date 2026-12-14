@@ -3,6 +3,7 @@ import type { ResolvedTitle } from '../../catalog/catalog';
 import { episodePlaybackKey } from '../../catalog/titleRef';
 import type { Episode } from '../../sources/source';
 import { Player } from '../../components/player';
+import styles from './TitlePage.module.css';
 
 const restrictionMessages = {
   geo: 'Источник ограничил просмотр в вашем регионе.',
@@ -25,6 +26,15 @@ export function Playback({ title, episode, hasSelection, rangeMismatch }: {
       : <Text role="status" c="dimmed">У этого аниме пока нет эпизодов.</Text>;
   }
   if (episode.streams.length === 0) {
+    if (episode.embedUrl) {
+      return (
+        <div className={styles.embed}>
+          <iframe src={episode.embedUrl} title="Видеоплеер" loading="lazy" allowFullScreen
+            allow="autoplay; fullscreen; picture-in-picture"
+            sandbox="allow-scripts allow-same-origin allow-presentation allow-forms" />
+        </div>
+      );
+    }
     return <Alert color="gray" title="Видео недоступно">Источник не предоставил видео для этого эпизода.</Alert>;
   }
   const poster = episode.preview ?? title.poster;
