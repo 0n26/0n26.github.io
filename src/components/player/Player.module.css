@@ -1,121 +1,57 @@
 .player {
-  display: grid;
-  container-type: inline-size;
   width: 100%;
   min-width: 0;
-  overflow: hidden;
+  overflow: visible;
+  background: var(--mantine-color-dark-9);
 }
 
-.player:focus-visible {
-  outline: 2px solid var(--mantine-primary-color-filled);
-  outline-offset: 3px;
-}
-
-.stage {
-  position: relative;
-  aspect-ratio: 16 / 9;
-  background: var(--mantine-color-black);
-  color: var(--mantine-color-dark-0);
-}
-
-.video,
-.poster,
-.canvas {
-  position: absolute;
-  inset: 0;
+.skin {
+  --media-accent-color: var(--mantine-primary-color-filled);
+  --media-accent-text-color: var(--mantine-color-white);
+  --media-border-radius: var(--mantine-radius-lg);
+  --media-focus-ring-color: var(--mantine-primary-color-filled);
+  --media-controls-before-start: visible;
+  --media-font-family: var(--mantine-font-family);
   width: 100%;
-  height: 100%;
-  object-fit: contain;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--mantine-radius-lg);
 }
 
 .video {
   cursor: pointer;
 }
 
-.poster,
 .canvas {
-  pointer-events: none;
-}
-
-.centerPlay {
   position: absolute;
-  inset: 50% auto auto 50%;
-  translate: -50% -50%;
-  font-size: 1.65rem;
-  box-shadow: 0 3px 24px #0009;
-}
-
-.error {
-  background: color-mix(in srgb, var(--mantine-color-dark-8) 93%, transparent);
-}
-
-.feedback {
-  pointer-events: none;
-}
-
-.error,
-.feedback {
-  position: absolute;
+  z-index: 2;
   inset: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.75rem;
-  text-align: center;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
 }
 
-.feedback > :last-child {
-  padding: 0.25rem 0.6rem;
-  border-radius: 1rem;
-  background: color-mix(in srgb, var(--mantine-color-dark-8) 90%, transparent);
+.extraSettings {
+  position: absolute;
+  z-index: 15;
+  inset-block-start: 0.75rem;
+  inset-inline-end: 0.75rem;
+  color: white;
+  background: color-mix(in srgb, var(--mantine-color-dark-8) 78%, transparent);
+  border: 1px solid color-mix(in srgb, white 22%, transparent);
+  backdrop-filter: blur(12px);
 }
 
-.controls {
-  position: relative;
-  padding: 0 0.5rem 0.25rem;
-}
-
-.control:not(:disabled) {
-  color: inherit;
-}
-
-.control svg {
-  font-size: 1.35rem;
-}
-
-.toolbar {
-  row-gap: 0;
-}
-
-.seek {
-  flex: 1;
-  min-width: 0;
-}
-
-.seek,
-.seekTarget {
-  min-height: 2rem;
-}
-
-.clock {
-  flex: none;
-  font-variant-numeric: tabular-nums;
-}
-
-.volume {
-  display: none;
-  width: clamp(3.75rem, 12cqi, 6rem);
-}
-
-.settings {
-  margin-inline-start: auto;
+.extraSettings span {
+  font-size: 1.5rem;
+  line-height: 0.5;
+  transform: translateY(-0.2rem);
 }
 
 .settingsPanel {
-  max-height: min(15rem, calc(56.25cqi + 1.5rem), 65dvh);
-  padding: 0.5rem 0.75rem;
+  max-height: min(18rem, 65dvh);
+  padding: 0.75rem;
   overflow: auto;
   overscroll-behavior: contain;
 }
@@ -127,53 +63,26 @@
   gap: 0.5rem;
 }
 
-@container (min-width: 27rem) {
-  @media (hover: hover) and (pointer: fine) {
-    .volume {
-      display: flex;
-    }
+.error {
+  position: absolute;
+  z-index: 20;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 1rem;
+  color: white;
+  text-align: center;
+  background: color-mix(in srgb, var(--mantine-color-dark-9) 92%, transparent);
+}
+
+@media (max-width: 36rem) {
+  .extraSettings {
+    inset-block-start: 0.5rem;
+    inset-inline-end: 0.5rem;
+    width: 2.25rem;
+    height: 2.25rem;
   }
-}
-
-/* Only pointer-driven players overlay their controls on the picture. */
-@container (min-width: 34rem) {
-  @media (hover: hover) and (pointer: fine) {
-    .stage,
-    .controls {
-      grid-area: 1 / 1;
-    }
-
-    .controls {
-      align-self: end;
-      padding: 0.75rem 1rem 0.25rem;
-      background: linear-gradient(transparent, color-mix(in srgb, var(--mantine-color-default) 96%, transparent) 42%);
-    }
-
-    .player[data-playing]:not(:hover):not(:focus-within) .controls {
-      opacity: 0;
-      pointer-events: none;
-    }
-  }
-}
-
-.player:fullscreen {
-  grid-template-rows: minmax(0, 1fr) auto auto;
-  border: 0;
-  border-radius: 0;
-  overflow: auto;
-}
-
-.player:fullscreen .stage {
-  height: 100%;
-  min-height: 0;
-  aspect-ratio: auto;
-}
-
-.player:fullscreen .stage,
-.player:fullscreen .controls {
-  grid-area: auto;
-}
-
-.player:fullscreen .controls {
-  padding: 0 1rem 0.25rem;
 }
