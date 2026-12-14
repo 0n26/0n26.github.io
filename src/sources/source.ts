@@ -20,6 +20,8 @@ export interface CatalogEntry {
   genres?: readonly string[];
   episodesTotal?: number;
   episodeDurationMinutes?: number;
+  sourceKey?: string;
+  sourceName?: string;
 }
 
 export interface CatalogResult {

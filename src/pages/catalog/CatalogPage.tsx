@@ -1,4 +1,4 @@
-import { ActionIcon, Badge, Group, NativeSelect, Stack, Text, TextInput, Title } from '@mantine/core';
+import { ActionIcon, Badge, Group, Stack, Text, TextInput, Title } from '@mantine/core';
 import type { SubmitEvent } from 'react';
 import { hasCatalogFilters } from '../../sources/source';
 import { CatalogFilterControls } from './CatalogFilterControls';
@@ -44,9 +44,7 @@ export function CatalogPage() {
           </Badge>
         </Group>
         <Text c="dimmed" maw={620}>
-          {search.lib
-            ? 'Тайтлы Lib.Social открываются здесь же: манга и ранобэ читаются в собственном ридере, аниме — на странице тайтла.'
-            : 'Ищи любимое аниме, открывай новые миры и продолжай просмотр там, где остановился.'}
+          Аниме, манга и ранобэ в одном каталоге: манга и ранобэ читаются в собственном ридере, аниме — на странице тайтла.
         </Text>
       </header>
       <div className={styles.searchRow}>
@@ -61,27 +59,11 @@ export function CatalogPage() {
             </ActionIcon>}
           />
         </form>
-        <NativeSelect
-          aria-label="Источник каталога"
-          value={search.lib}
-          onChange={(event) => search.changeLibrary(event.currentTarget.value)}
-          data={[
-            { value: '', label: 'Общий каталог' },
-            { value: 'animelib', label: 'AnimeLIB · аниме' },
-            { value: 'mangalib', label: 'MangaLIB · манга' },
-            { value: 'slashlib', label: 'SlashLIB · манга' },
-            { value: 'ranobelib', label: 'RanobeLIB · ранобэ' },
-            { value: 'hentailib', label: 'HentaiLIB · манга' },
-          ]}
-          styles={{ root: { minWidth: 190 } }}
-        />
-        {!search.lib && (
-          <CatalogFilterControls key={search.filtersKey} filters={search.filters}
-            request={search.references} apply={search.applyFilters} />
-        )}
+        <CatalogFilterControls key={search.filtersKey} filters={search.filters}
+          request={search.references} apply={search.applyFilters} />
       </div>
       <CatalogResults query={search.query} filtered={hasCatalogFilters(search.filters)}
-        request={search.results} changePage={search.changePage} sourceKey={search.lib || undefined} />
+        request={search.results} changePage={search.changePage} />
     </Stack>
   );
 }

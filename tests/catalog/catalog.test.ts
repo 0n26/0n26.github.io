@@ -206,13 +206,21 @@ it('opens direct, current catalog and legacy group links with the same existing 
   }
 });
 
-it('opens a direct-only adapter without including it in the live catalog or the combined route', async () => {
+it('opens a direct-only adapter and includes it in the unified catalog with its source', async () => {
   const extra = provider('extra');
   const catalog = createCatalog([provider('aniliberty')], async () => null, [extra]);
   await expect(catalog.getTitleAccess('extra')!.getTitle('hero', signal)).resolves.toMatchObject({
     alias: 'hero', ref: { sourceKey: 'extra', alias: 'hero' },
   });
-  await expect(catalog.getCatalog('', 1, signal)).resolves.toMatchObject({ items: [{ alias: 'aniliberty:1' }] });
+  await expect(catalog.getCatalog('', 1, signal)).resolves.toMatchObject({
+    items: [
+      { alias: 'aniliberty:1' },
+      { alias: '1', sourceKey: 'extra', sourceName: 'extra' },
+    ],
+  });
+  expect(extra.getCatalog).toHaveBeenCalledTimes(1);
   await expect(catalog.getTitleAccess(catalogSourceKey)!.getTitle('extra:hero', signal)).resolves.toBeNull();
-  expect(extra.getCatalog).not.toHaveBeenCalled();
+  // Provider filters stay scoped to the indexed catalog.
+  await expect(catalog.getCatalog('', 1, signal, { genres: [1] })).resolves.toMatchObject({ items: [] });
+  expect(extra.getCatalog).toHaveBeenCalledTimes(1);
 });
