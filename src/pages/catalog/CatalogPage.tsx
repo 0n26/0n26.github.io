@@ -6,15 +6,29 @@ import { CatalogResults } from './CatalogResults';
 import { useCatalogSearch } from './useCatalogSearch';
 import styles from './Catalog.module.css';
 import { useSeasonTheme } from '../../app/seasonalTheme';
+import { useEffect, useState } from 'react';
 
 export function CatalogPage() {
   const search = useCatalogSearch();
   const { holiday } = useSeasonTheme();
+  const [queryDraft, setQueryDraft] = useState(search.query);
+
+  useEffect(() => {
+    setQueryDraft(search.query);
+  }, [search.query]);
+
+  useEffect(() => {
+    const nextQuery = queryDraft.trim();
+    if (nextQuery === search.query) return undefined;
+    const timeout = window.setTimeout(() => search.search(nextQuery, true), 300);
+    return () => window.clearTimeout(timeout);
+  }, [queryDraft, search.query, search.search]);
 
   function submitSearch(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    search.search(String(form.get('q') ?? ''));
+    const nextQuery = queryDraft.trim();
+    setQueryDraft(nextQuery);
+    search.search(nextQuery);
   }
 
   return (
@@ -35,7 +49,8 @@ export function CatalogPage() {
       </header>
       <div className={styles.searchRow}>
         <form role="search" aria-label="Поиск аниме" onSubmit={submitSearch} className={styles.search}>
-          <TextInput key={search.query} type="search" name="q" aria-label="Название аниме" defaultValue={search.query}
+          <TextInput type="search" name="q" aria-label="Название аниме" value={queryDraft}
+            onChange={(event) => setQueryDraft(event.currentTarget.value)}
             placeholder="Название аниме" size="md" leftSectionWidth={44} leftSectionPointerEvents="auto"
             leftSection={<ActionIcon type="submit" size={44} variant="subtle" color="gray" aria-label="Найти">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
