@@ -81,6 +81,7 @@ export interface Episode {
   name?: string;
   preview?: string;
   streams: readonly { quality: number; url: string }[];
+  embedUrl?: string;
 }
 
 export interface AnimeTitle extends CatalogEntry {
@@ -105,6 +106,36 @@ export interface RelatedInfo {
   franchises?: readonly Franchise[];
 }
 
+export interface ChapterBranch {
+  id: string | null;
+  label: string;
+}
+
+export interface ChapterEntry {
+  volume: string;
+  number: string;
+  numberSecondary?: string;
+  name?: string;
+  branches: readonly ChapterBranch[];
+}
+
+export type ChapterBlock =
+  | { type: 'image'; url: string; width?: number; height?: number }
+  | { type: 'text'; text: string };
+
+export interface ChapterContent {
+  volume: string;
+  number: string;
+  name?: string;
+  branchId: string | null;
+  blocks: readonly ChapterBlock[];
+}
+
+export interface EpisodeSources {
+  streams: readonly { quality: number; url: string }[];
+  embedUrl?: string;
+}
+
 /** One external provider. Aliases are local to the provider; the catalog owns cross-provider links. */
 export interface AnimeSource {
   key: string;
@@ -115,4 +146,20 @@ export interface AnimeSource {
   /** Returns null for a missing title; transport or parsing failures reject. */
   getTitle(alias: string, signal: AbortSignal): Promise<AnimeTitle | null>;
   getRelated?(title: Pick<AnimeTitle, 'alias' | 'id'>, signal: AbortSignal): Promise<RelatedInfo>;
+  /** Direct streams/embed for one episode, fetched on demand (some providers only expose them per episode). */
+  getEpisodeSources?(episodeId: string, signal: AbortSignal): Promise<EpisodeSources>;
+}
+
+/** A provider whose titles are read as chapters (manga / ranobe) instead of watched as episodes. */
+export interface ReadableSource extends AnimeSource {
+  kind: 'manga' | 'ranobe';
+  getChapters(alias: string, signal: AbortSignal): Promise<readonly ChapterEntry[]>;
+  /** Returns null for a missing chapter; transport or parsing failures reject. */
+  getChapter(alias: string, chapter: { volume: string; number: string; branchId: string | null }, signal: AbortSignal): Promise<ChapterContent | null>;
+}
+
+export function isReadableSource(source: AnimeSource): source is ReadableSource {
+  const readable = source as Partial<ReadableSource>;
+  return typeof readable.getChapters === 'function' && typeof readable.getChapter === 'function'
+    && (readable.kind === 'manga' || readable.kind === 'ranobe');
 }
