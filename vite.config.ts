@@ -3,8 +3,10 @@ import preact from '@preact/preset-vite';
 import { normalizePath } from 'vite';
 import { defineConfig } from 'vitest/config';
 
-// Зеркальная сборка: одна dist работает и на Cloudflare Pages (_redirects),
-// и на GitHub Pages (404.html — копия index.html для чистых маршрутов).
+// Зеркальная сборка: dist содержит _redirects для Cloudflare Pages и 404.html
+// (копию index.html) для GitHub Pages. Важно: на Cloudflare 404.html деплоить нельзя,
+// Pages отдаёт его со статусом 404 вместо SPA-fallback, поэтому для Cloudflare
+// собирается .cloudflare-dist без 404.html (npm run build:cloudflare), проверено вживую.
 const mirrorFallback = {
   name: 'anhub-mirror-fallback',
   apply: 'build' as const,
