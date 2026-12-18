@@ -1,143 +1,145 @@
-import { AppShell, Burger, Button, Container, Drawer, Group, Stack, Text, Title } from '@mantine/core';
-import { lazy, Suspense, use, useEffect, useState } from 'react';
-import { Link, NavLink, Route, Routes, useMatch } from 'react-router';
-import { version } from '../../package.json';
-import { logout } from '../api';
-import type { SessionState } from '../api';
-import { CatalogPage } from '../pages/catalog';
+import { useEffect, useState } from 'preact/hooks';
+import { ChakraProvider } from '@chakra-ui/react';
+import { system } from '../theme/system';
+import {
+  applyTheme, loadThemeChoice, saveThemeChoice, type ThemeChoice,
+} from '../theme/theme';
+import { handleLinkClick, matchRoute, titleFor, type RoutePath } from './router';
+import { AppMenu } from '../ui/overlays/Menu';
+import { AppDrawer } from '../ui/overlays/Drawer';
+import { CatalogPage } from '../pages/Catalog';
+import { EmptyPage, NotFoundPage } from '../pages/Empty';
+import { LoginPage, RegisterPage } from '../pages/Auth';
+import { AboutPage } from '../pages/About';
 
-import { SignInScreen } from './SignInScreen';
-import type { SignInStatus } from './SignInScreen';
-import { ThemeMenu } from './ThemeMenu';
-import { UpdateNotice } from './UpdateNotice';
-import styles from './App.module.css';
+const nav = [
+  { path: '/', label: 'Каталог' },
+  { path: '/schedule', label: 'Расписание' },
+  { path: '/profile', label: 'Профиль' },
+] as const;
 
-import { titleHref } from '../routes/titleLinks';
-import { TitleRoute } from './TitleRoute';
-const SchedulePage = lazy(() => import('../pages/schedule').then(m => ({ default: m.SchedulePage })));
-const ChangelogPage = lazy(() => import('../pages/changelog').then(m => ({ default: m.ChangelogPage })));
-const AboutPage = lazy(() => import('../pages/about').then(m => ({ default: m.AboutPage })));
-const ProfilePage = lazy(() => import('../pages/profile').then(m => ({ default: m.ProfilePage })));
-const InvitationsPage = lazy(() => import('../pages/invitations').then(m => ({ default: m.InvitationsPage })));
-const ReaderPage = lazy(() => import('../pages/reader').then(m => ({ default: m.ReaderPage })));
+const themeItems = [
+  { value: 'light', label: 'Светлая тема' },
+  { value: 'dark', label: 'Тёмная тема' },
+  { value: 'system', label: 'Системная тема' },
+];
+const themeLabel: Record<ThemeChoice, string> = {
+  light: '☀ Светлая', dark: '☾ Тёмная', system: '◐ Системная',
+};
 
-interface InstallPromptEvent extends Event {
-  prompt(): Promise<unknown>;
-}
-
-export function App({ initialSession }: { initialSession: Promise<SessionState> }) {
-  const restoredSession = use(initialSession);
-  const [logoutStatus, setLogoutStatus] = useState<SignInStatus>();
-  const session = logoutStatus ?? restoredSession;
-  const signOut = () => {
-    setLogoutStatus('signing-out');
-    void logout().then(() => setLogoutStatus('guest'), () => setLogoutStatus('logout-failed'));
-  };
-  const watch = useMatch('/anime/:source/:alias');
-  const read = useMatch('/read/:source/:alias');
-
-  const catalog = useMatch('/');
-  const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent>();
-  const [navOpen, setNavOpen] = useState(false);
-
+function useRoute(): RoutePath | null {
+  const [path, setPath] = useState<RoutePath | null>(() => matchRoute(window.location.pathname));
   useEffect(() => {
-    const rememberPrompt = (event: Event) => {
-      event.preventDefault();
-      setInstallPrompt(event as InstallPromptEvent);
+    const onPop = () => {
+      const next = matchRoute(window.location.pathname);
+      setPath(next);
+      document.title = titleFor(next);
+      window.scrollTo(0, 0);
     };
-    const clearPrompt = () => setInstallPrompt(undefined);
-
-    window.addEventListener('beforeinstallprompt', rememberPrompt);
-    window.addEventListener('appinstalled', clearPrompt);
+    document.title = titleFor(matchRoute(window.location.pathname));
+    window.addEventListener('popstate', onPop);
+    document.addEventListener('click', handleLinkClick);
     return () => {
-      window.removeEventListener('beforeinstallprompt', rememberPrompt);
-      window.removeEventListener('appinstalled', clearPrompt);
+      window.removeEventListener('popstate', onPop);
+      document.removeEventListener('click', handleLinkClick);
     };
   }, []);
+  return path;
+}
 
-  const install = () => {
-    if (!installPrompt) return;
-    setInstallPrompt(undefined);
-    void installPrompt.prompt().catch(error => console.warn('Не удалось открыть окно установки', error));
-  };
-
-  if (session !== 'signed-in') return <SignInScreen status={session} />;
-
+function Header({ path, theme, onTheme }: {
+  path: RoutePath | null; theme: ThemeChoice; onTheme: (t: ThemeChoice) => void;
+}) {
   return (
-    <AppShell header={{ height: catalog ? { base: 64, xs: 76 } : 76 }} className={styles.shell}>
-      <AppShell.Header className={`${styles.header} ${catalog ? styles.catalogHeader : ''}`}>
-        <Container size="xl" h="100%" className={styles.headerInner}>
-          <Group h="100%" justify="space-between" wrap="nowrap" gap="md">
-            <Link className={styles.brand} to="/" aria-label="Ночной сеанс — каталог">
-              <span className={styles.brandMark}><img src="/icon.svg" alt="" width={34} height={34} /></span>
-              <span className={styles.brandText}>
-                <Text span fw={800} size="sm">Ночной сеанс</Text>
-                <Text span size="xs" c="dimmed" className={styles.brandCaption}>аниме после заката</Text>
-              </span>
-            </Link>
-            {read && read.params.source && read.params.alias ? (
-              <Link to={titleHref(read.params.source, read.params.alias)} className={`${styles.navLink} ${styles.backLink}`}>← К тайтлу</Link>
-            ) : watch ? (
-              <Link to="/" className={`${styles.navLink} ${styles.backLink}`}>← В каталог</Link>
-            ) : (
-              <Group component="nav" aria-label="Основная навигация" gap={4} wrap="nowrap" className={styles.desktopNav}>
-                <NavLinks />
-              </Group>
-            )}
-            <Group gap="xs" wrap="nowrap" className={styles.headerActions}>
-            <ThemeMenu />
-              <Burger className={styles.navToggle} opened={navOpen} onClick={() => setNavOpen((value) => !value)}
-                size="sm" aria-label={navOpen ? 'Закрыть навигацию' : 'Открыть навигацию'}
-                aria-controls="site-navigation" aria-expanded={navOpen} />
-            </Group>
-          </Group>
-        </Container>
-      </AppShell.Header>
-      <Drawer id="site-navigation" opened={navOpen} onClose={() => setNavOpen(false)} title="Разделы"
-        position="right" size="min(22rem, 88vw)" classNames={{ content: styles.navDrawer, header: styles.navDrawerHeader }}>
-        <Stack component="nav" aria-label="Основная навигация" gap="xs" className={styles.mobileNav}>
-          <NavLinks onNavigate={() => setNavOpen(false)} />
-        </Stack>
-      </Drawer>
-      <AppShell.Main>
-        <Container size="xl" className={styles.page}>
-          <UpdateNotice />
-          <Suspense fallback={<Text role="status">Загрузка страницы…</Text>}>
-            <Routes>
-              <Route index element={<CatalogPage />} />
-              <Route path="anime/:source/:alias" element={<TitleRoute />} />
-              <Route path="read/:source/:alias" element={<ReaderPage />} />
-              <Route path="schedule" element={<SchedulePage />} />
-              <Route path="changelog" element={<ChangelogPage />} />
-              <Route path="about" element={<AboutPage onInstall={installPrompt ? install : undefined} />} />
-              <Route path="profile/:id?" element={<ProfilePage onLogout={signOut} />} />
-              <Route path="admin/invitations" element={<InvitationsPage />} />
-              <Route path="*" element={
-                <Stack align="flex-start">
-                  <Title order={1}>Страница не найдена</Title>
-                  <Button component={Link} to="/">Открыть каталог</Button>
-                </Stack>
-              } />
-            </Routes>
-          </Suspense>
-          <footer className={styles.footer}>
-            <Text size="sm" c="dimmed">Ночной сеанс</Text>
-            <Link to="/about" className={styles.navLink}>О проекте</Link>
-            <Link to="/changelog" className={styles.navLink}>Версия {version}</Link>
-          </footer>
-        </Container>
-      </AppShell.Main>
-    </AppShell>
+    <header className="header">
+      <div className="container header-inner">
+        <div className="mobile-only">
+          <AppDrawer trigger="☰" ariaLabel="Открыть меню навигации" title="AnHub" testId="nav-drawer-trigger">
+            <nav className="drawer-nav" aria-label="Основная навигация">
+              {nav.map((item) => (
+                <a key={item.path} href={item.path} aria-current={path === item.path ? 'page' : undefined}>
+                  {item.label}
+                </a>
+              ))}
+              <a href="/about" aria-current={path === '/about' ? 'page' : undefined}>О проекте</a>
+              <a href="/login" aria-current={path === '/login' ? 'page' : undefined}>Вход</a>
+            </nav>
+          </AppDrawer>
+        </div>
+        <a className="logo" href="/" aria-label="AnHub — на главную">AnHub</a>
+        <nav className="main-nav" aria-label="Основная навигация">
+          {nav.map((item) => (
+            <a
+              key={item.path}
+              href={item.path}
+              className={path === item.path ? 'nav-link active' : 'nav-link'}
+              aria-current={path === item.path ? 'page' : undefined}
+            >
+              {item.label}
+            </a>
+          ))}
+        </nav>
+        <div className="header-actions">
+          <AppMenu
+            trigger={themeLabel[theme]}
+            ariaLabel="Выбрать тему оформления"
+            items={themeItems}
+            onSelect={(v) => onTheme(v as ThemeChoice)}
+            testId="theme-menu-trigger"
+          />
+          <a className="btn btn-primary header-login" href="/login">Войти</a>
+        </div>
+      </div>
+    </header>
   );
 }
 
-function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
+function Footer() {
   return (
-    <>
-      <NavLink to="/" end className={styles.navLink} onClick={onNavigate}>Каталог</NavLink>
-      <NavLink to="/schedule" className={styles.navLink} onClick={onNavigate}>Расписание</NavLink>
-      <NavLink to="/changelog" className={styles.navLink} onClick={onNavigate}>Изменения</NavLink>
-      <NavLink to="/profile" className={styles.navLink} onClick={onNavigate}>Профиль</NavLink>
-    </>
+    <footer className="footer">
+      <div className="container footer-inner">
+        <span className="logo small">AnHub</span>
+        <a href="/about">О проекте</a>
+        <span className="muted">Зеркала:</span>
+        <a href="https://0n26.pages.dev">0n26.pages.dev</a>
+        <a href="https://0n26.github.io">0n26.github.io</a>
+      </div>
+    </footer>
+  );
+}
+
+export function App() {
+  const path = useRoute();
+  const [theme, setTheme] = useState<ThemeChoice>(() => loadThemeChoice());
+
+  useEffect(() => {
+    applyTheme(theme);
+    saveThemeChoice(theme);
+    if (theme !== 'system') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => applyTheme('system');
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, [theme]);
+
+  return (
+    <ChakraProvider value={system}>
+      <a className="skip-link" href="#content">К содержимому</a>
+      <Header path={path} theme={theme} onTheme={setTheme} />
+      <div id="content">
+        {path === '/' && <CatalogPage />}
+        {path === '/schedule' && (
+          <EmptyPage title="Расписание" stage="этап 3" text="Расписание выхода серий появится вместе с каталогом и плеером на этапе 3." />
+        )}
+        {path === '/profile' && (
+          <EmptyPage title="Профиль" stage="этап 4" text="Профиль, приглашения и настройки появятся на этапе 4, после backend и входа." />
+        )}
+        {path === '/login' && <LoginPage />}
+        {path === '/register' && <RegisterPage />}
+        {path === '/about' && <AboutPage />}
+        {path === null && <NotFoundPage />}
+      </div>
+      <Footer />
+    </ChakraProvider>
   );
 }
