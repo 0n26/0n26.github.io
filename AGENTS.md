@@ -3,19 +3,22 @@
 ## С чего начать
 
 - Прочитать [правила участия](CONTRIBUTING.md). Они одинаковы для людей и агентов.
-- Node из `.nvmrc`, `npm ci`. Перед PR: `npm run check` (типы, тесты, production-сборка). Новый backend появится на этапе 2; оболочка этапа 1 работает без API.
+- Node из `.nvmrc`, `npm ci`. Перед PR: `npm run check` (типы, тесты, production-сборка). Фронтенд этапа 2 подключён к Gateway (`src/app/api.ts`, `VITE_GATEWAY_URL`, по умолчанию `https://anhub-gateway.pyw0w.workers.dev`); пока OAuth-приложений нет, Gateway отвечает `oauth_not_configured` и вход честно показывает это участнику.
 - Работать в ветке от `main`, открыть PR с Conventional Commit в заголовке. Не пушить напрямую в `main`, не делать merge/approve, не менять защиту ветки и не выпускать релиз вручную. Merge выполняет сопровождающий.
 - Приватные Worker-репозитории закреплены в `services/gateway`, `services/identity` и `services/catalog`. Перед работой следовать [руководству по сервисам](docs/services.md) и прочитать `AGENTS.md` нужного сервиса. Не добавлять вложенные Git submodule в Gateway.
 
 ## Границы модулей
 
-AnHub, этап 1: оболочка и дизайн-система. Стек фронтенда — Vite + Preact + TypeScript,
+AnHub, этап 2: оболочка, дизайн-система и вход через Gateway. Стек фронтенда — Vite + Preact + TypeScript,
 Chakra UI 3 через `preact/compat` (алиасы в `vite.config.ts`, `paths` в `tsconfig.json`),
-three.js ленивым чанком. Backend, каталог и плеер появятся на следующих этапах;
+three.js ленивым чанком. Каталог и плеер появятся на следующих этапах;
 старый фронтенд заменён оболочкой, `services/` не тронуты.
 
-- `src/app/` — оболочка, шапка/футер и собственный роутер чистых маршрутов на History API
-  (`/`, `/schedule`, `/profile`, `/about`, `/login`, `/register`; неизвестный путь — 404).
+- `src/app/` — оболочка, шапка/футер, клиент Gateway `api.ts` (сессия только в
+  `sessionStorage`, ключ `anhub.session`; `returnTo` валидируется в относительный
+  чистый путь) и собственный роутер чистых маршрутов на History API
+  (`/`, `/schedule`, `/profile`, `/about`, `/login`, `/register`,
+  `/auth/callback`, `/auth/shikimori/callback`; неизвестный путь — 404).
   Hash-маршрутов нет, react-router нет.
 - `src/pages/` — экраны. Компоненты не импортируют страницы.
 - `src/ui/overlays/` — единственные обёртки Chakra-оверлеев (Menu, Dialog, Drawer, Select)

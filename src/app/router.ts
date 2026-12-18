@@ -6,6 +6,8 @@ export const routes = [
   { path: '/about', title: 'О проекте — AnHub', label: 'О проекте' },
   { path: '/login', title: 'Вход — AnHub', label: 'Вход' },
   { path: '/register', title: 'Регистрация — AnHub', label: 'Регистрация' },
+  { path: '/auth/callback', title: 'Вход — AnHub', label: 'Вход' },
+  { path: '/auth/shikimori/callback', title: 'Привязка Shikimori — AnHub', label: 'Shikimori' },
 ] as const;
 
 export type RoutePath = (typeof routes)[number]['path'];
@@ -26,9 +28,11 @@ export function titleFor(path: RoutePath | null): string {
   return routes.find((r) => r.path === path)?.title ?? 'AnHub';
 }
 
-export function navigate(path: string): void {
-  if (normalizePath(window.location.pathname) !== normalizePath(path)) {
-    window.history.pushState(null, '', path);
+export function navigate(path: string, options: { replace?: boolean } = {}): void {
+  const current = window.location.pathname + window.location.search;
+  if (current !== path) {
+    if (options.replace) window.history.replaceState(null, '', path);
+    else window.history.pushState(null, '', path);
   }
   window.dispatchEvent(new PopStateEvent('popstate'));
 }

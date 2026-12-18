@@ -1,0 +1,201 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  ApiError, SESSION_KEY, clearSession, createInvite, deleteInvite, friendlyError,
+  gatewayUrl, getSession, handleDiscordCallback, handleShikimoriCallback, listInvites,
+  logout, me, saveSession, startDiscord, startShikimori, unlinkShikimori, validateReturnTo,
+} from '../src/app/api';
+
+const user = { id: 'u1', username: 'nikita', avatarUrl: null, role: 'admin' };
+
+function memoryStorage(): Storage {
+  const map = new Map<string, string>();
+  return {
+    get length() { return map.size; },
+    clear: () => map.clear(),
+    getItem: (k) => map.get(k) ?? null,
+    key: (i) => [...map.keys()][i] ?? null,
+    removeItem: (k) => { map.delete(k); },
+    setItem: (k, v) => { map.set(k, String(v)); },
+  };
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+const fetchMock = vi.fn();
+
+beforeEach(() => {
+  vi.stubGlobal('sessionStorage', memoryStorage());
+  vi.stubGlobal('fetch', fetchMock);
+  fetchMock.mockReset();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('validateReturnTo', () => {
+  it('accepts clean relative paths', () => {
+    expect(validateReturnTo('/')).toBe('/');
+    expect(validateReturnTo('/profile')).toBe('/profile');
+    expect(validateReturnTo('/schedule?day=1')).toBe('/schedule?day=1');
+    expect(validateReturnTo('/about/')).toBe('/about');
+  });
+
+  it('rejects open redirects and garbage', () => {
+    for (const bad of [
+      'https://evil.example/phish',
+      '//evil.example/phish',
+      '/\\evil.example',
+      '\\\\evil.example',
+      'javascript:alert(1)',
+      'profile',
+      '',
+      '   ',
+      '/profile with space',
+      '/%2fevil.example',
+      '/%5cevil.example',
+      '/profile\nSet-Cookie: x',
+      null,
+      undefined,
+      42,
+      {},
+    ]) {
+      expect(validateReturnTo(bad)).toBe('/');
+    }
+  });
+
+  it('rejects auth pages to avoid loops and drops hash', () => {
+    expect(validateReturnTo('/login')).toBe('/');
+    expect(validateReturnTo('/register?returnTo=/profile')).toBe('/');
+    expect(validateReturnTo('/auth/callback?code=x')).toBe('/');
+    expect(validateReturnTo('/auth/shikimori/callback')).toBe('/');
+    expect(validateReturnTo('/profile#section')).toBe('/profile');
+  });
+});
+
+describe('gateway client', () => {
+  it('defaults to the public gateway URL', () => {
+    expect(gatewayUrl()).toBe('https://anhub-gateway.pyw0w.workers.dev');
+  });
+
+  it('startDiscord posts validated returnTo and invite code', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ authorizeUrl: 'https://discord.example/oauth' }));
+    await expect(startDiscord('/profile', ' ANHUB-1 ')).resolves.toBe('https://discord.example/oauth');
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('https://anhub-gateway.pyw0w.workers.dev/api/auth/discord/start');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body)).toEqual({ returnTo: '/profile', inviteCode: 'ANHUB-1' });
+  });
+
+  it('startDiscord sanitizes returnTo and omits empty invite code', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ authorizeUrl: 'https://discord.example/oauth' }));
+    await startDiscord('//evil.example', '  ');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ returnTo: '/' });
+  });
+
+  it('oauth_not_configured is shown honestly', async () => {
+    fetchMock.mockResolvedValue(jsonResponse(
+      { error: { code: 'oauth_not_configured', message: 'not configured' } }, 503,
+    ));
+    const error = await startDiscord('/').catch((e) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error.code).toBe('oauth_not_configured');
+    expect(friendlyError(error)).toBe(
+      'Вход через Discord скоро подключим, приложение AnHub ещё не создано',
+    );
+    expect(friendlyError(error, 'shikimori')).toContain('Shikimori');
+  });
+
+  it('handleDiscordCallback saves session to sessionStorage and validates returnTo', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({
+      sessionToken: 'tok-1', user, returnTo: '//evil.example',
+    }));
+    const result = await handleDiscordCallback('code1', 'state1');
+    expect(result.returnTo).toBe('/');
+    expect(result.user).toEqual(user);
+    expect(JSON.parse(sessionStorage.getItem(SESSION_KEY)!)).toEqual({ sessionToken: 'tok-1', user });
+    expect(getSession()?.sessionToken).toBe('tok-1');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ code: 'code1', state: 'state1' });
+  });
+
+  it('me sends Bearer, refreshes stored user, 401 clears session', async () => {
+    saveSession({ sessionToken: 'tok-1', user });
+    fetchMock.mockResolvedValueOnce(jsonResponse({ user: { ...user, username: 'renamed' } }));
+    await expect(me()).resolves.toMatchObject({ username: 'renamed' });
+    expect(fetchMock.mock.calls[0][1].headers.authorization).toBe('Bearer tok-1');
+    expect(getSession()?.user.username).toBe('renamed');
+
+    fetchMock.mockResolvedValueOnce(jsonResponse(
+      { error: { code: 'unauthorized', message: 'expired' } }, 401,
+    ));
+    await expect(me()).resolves.toBeNull();
+    expect(getSession()).toBeNull();
+  });
+
+  it('me without session does not call fetch', async () => {
+    await expect(me()).resolves.toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('logout posts with Bearer and always clears local session', async () => {
+    saveSession({ sessionToken: 'tok-1', user });
+    fetchMock.mockRejectedValue(new Error('offline'));
+    await expect(logout()).resolves.toBeUndefined();
+    expect(getSession()).toBeNull();
+    expect(fetchMock.mock.calls[0][0]).toContain('/api/auth/logout');
+    expect(fetchMock.mock.calls[0][1].headers.authorization).toBe('Bearer tok-1');
+  });
+
+  it('invites: list, create, delete with Bearer', async () => {
+    saveSession({ sessionToken: 'tok-1', user });
+    const invite = { id: 'i1', code: 'ANHUB-XXXX', expiresAt: '2026-12-26T00:00:00Z' };
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ invites: [invite] }))
+      .mockResolvedValueOnce(jsonResponse({ invite }))
+      .mockResolvedValueOnce(jsonResponse({ ok: true }));
+    await expect(listInvites()).resolves.toEqual([invite]);
+    await expect(createInvite()).resolves.toEqual(invite);
+    await deleteInvite('i 1');
+    expect(fetchMock.mock.calls[2][0]).toContain('/api/invites/i%201');
+    expect(fetchMock.mock.calls[2][1].method).toBe('DELETE');
+    for (const call of fetchMock.mock.calls) {
+      expect(call[1].headers.authorization).toBe('Bearer tok-1');
+    }
+  });
+
+  it('shikimori: start, callback updates session user, unlink', async () => {
+    saveSession({ sessionToken: 'tok-1', user });
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ authorizeUrl: 'https://shikimori.example/oauth' }))
+      .mockResolvedValueOnce(jsonResponse({ shikimori: { id: 's1', username: 'shiki' } }))
+      .mockResolvedValueOnce(jsonResponse({ ok: true }));
+    await expect(startShikimori('/profile')).resolves.toBe('https://shikimori.example/oauth');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ returnTo: '/profile' });
+
+    const result = await handleShikimoriCallback('c', 's');
+    expect(result).toEqual({ shikimori: { id: 's1', username: 'shiki' }, returnTo: '/profile' });
+    expect(getSession()?.user.shikimori?.username).toBe('shiki');
+
+    await unlinkShikimori();
+    expect(fetchMock.mock.calls[2][1].method).toBe('DELETE');
+    expect(getSession()?.user.shikimori).toBeNull();
+  });
+
+  it('network failure becomes a friendly network_error', async () => {
+    fetchMock.mockRejectedValue(new TypeError('failed to fetch'));
+    const error = await startDiscord('/').catch((e) => e);
+    expect(error.code).toBe('network_error');
+    expect(friendlyError(error)).toContain('Не удалось связаться');
+  });
+
+  it('clearSession removes the key', () => {
+    saveSession({ sessionToken: 'tok-1', user });
+    clearSession();
+    expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
+  });
+});

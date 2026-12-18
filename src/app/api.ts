@@ -1,0 +1,307 @@
+// Клиент Gateway AnHub (этап 2). Контракт — публичный воркер anhub-gateway;
+// адрес переопределяется при сборке через VITE_GATEWAY_URL.
+// Сессия хранится только в sessionStorage (ключ anhub.session): токен не
+// переживает закрытие вкладки и не попадает в localStorage/куки.
+
+export const SESSION_KEY = 'anhub.session';
+export const SESSION_EVENT = 'anhub:session';
+const SHIKIMORI_RETURN_KEY = 'anhub.shikimoriReturnTo';
+
+const DEFAULT_GATEWAY_URL = 'https://anhub-gateway.pyw0w.workers.dev';
+
+export function gatewayUrl(): string {
+  const fromEnv = import.meta.env.VITE_GATEWAY_URL as string | undefined;
+  return (fromEnv?.trim() || DEFAULT_GATEWAY_URL).replace(/\/+$/, '');
+}
+
+export interface ShikimoriAccount {
+  id: string;
+  username: string;
+}
+
+export interface User {
+  id: string;
+  username: string;
+  avatarUrl: string | null;
+  role: string;
+  shikimori?: ShikimoriAccount | null;
+}
+
+export interface Invite {
+  id: string;
+  code: string;
+  expiresAt: string;
+}
+
+export interface Session {
+  sessionToken: string;
+  user: User;
+}
+
+export class ApiError extends Error {
+  readonly code: string;
+  readonly status: number;
+
+  constructor(code: string, message: string, status = 0) {
+    super(message);
+    this.name = 'ApiError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+/** Честный текст для участника, пока OAuth-приложения ещё не созданы. */
+export function friendlyError(error: unknown, provider: 'discord' | 'shikimori' = 'discord'): string {
+  if (error instanceof ApiError) {
+    if (error.code === 'oauth_not_configured') {
+      return provider === 'shikimori'
+        ? 'Привязку Shikimori скоро подключим, приложение AnHub ещё не создано'
+        : 'Вход через Discord скоро подключим, приложение AnHub ещё не создано';
+    }
+    if (error.code === 'network_error') {
+      return 'Не удалось связаться с сервером AnHub. Проверьте соединение и попробуйте ещё раз.';
+    }
+    if (error.message) return error.message;
+  }
+  return 'Что-то пошло не так. Попробуйте ещё раз.';
+}
+
+// --- returnTo: только относительный чистый путь внутри AnHub ---
+
+const AUTH_PATHS = new Set(['/login', '/register', '/auth/callback', '/auth/shikimori/callback']);
+
+/**
+ * Валидация returnTo против open redirect: принимаем только относительный
+ * чистый путь вида /profile или /schedule?day=1. Абсолютные URL,
+ * protocol-relative //evil, обратные слеши, закодированные разделители,
+ * пробелы/управляющие символы и сами auth-страницы (петля) уходят на '/'.
+ */
+export function validateReturnTo(input: unknown): string {
+  if (typeof input !== 'string') return '/';
+  const value = input.trim();
+  if (!value.startsWith('/') || value.startsWith('//') || value.startsWith('/\\')) return '/';
+  if (/[\s\\\u0000-\u001f\u007f]/.test(value)) return '/';
+  // Закодированные разделители (%2f, %5c) и управляющие символы не пропускаем:
+  // часть серверов/браузеров декодирует их раньше маршрутизации.
+  if (/%(?:2f|5c|00|0a|0d|09)/i.test(value)) return '/';
+  let url: URL;
+  try {
+    url = new URL(value, 'https://anhub.invalid');
+  } catch {
+    return '/';
+  }
+  if (url.origin !== 'https://anhub.invalid') return '/';
+  const path = url.pathname.length > 1 && url.pathname.endsWith('/')
+    ? url.pathname.slice(0, -1)
+    : url.pathname;
+  if (AUTH_PATHS.has(path)) return '/';
+  return path + url.search;
+}
+
+// --- сессия в sessionStorage ---
+
+function storage(): Storage | null {
+  try {
+    return typeof sessionStorage !== 'undefined' ? sessionStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function emitSessionChange(): void {
+  try {
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event(SESSION_EVENT));
+  } catch {
+    /* вне браузера (тесты) событие не нужно */
+  }
+}
+
+export function getSession(): Session | null {
+  const raw = storage()?.getItem(SESSION_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<Session>;
+    if (typeof parsed.sessionToken === 'string' && parsed.sessionToken && parsed.user) {
+      return { sessionToken: parsed.sessionToken, user: parsed.user };
+    }
+  } catch {
+    /* битая запись — считаем, что сессии нет */
+  }
+  return null;
+}
+
+export function saveSession(session: Session): void {
+  storage()?.setItem(SESSION_KEY, JSON.stringify(session));
+  emitSessionChange();
+}
+
+export function clearSession(): void {
+  storage()?.removeItem(SESSION_KEY);
+  emitSessionChange();
+}
+
+/** Обновить пользователя в сохранённой сессии (после /api/me, привязки и т.п.). */
+export function updateSessionUser(user: User): void {
+  const session = getSession();
+  if (session) saveSession({ sessionToken: session.sessionToken, user });
+}
+
+// --- HTTP ---
+
+interface RequestOptions {
+  method?: string;
+  body?: unknown;
+  auth?: boolean;
+}
+
+async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const headers: Record<string, string> = { accept: 'application/json' };
+  if (options.body !== undefined) headers['content-type'] = 'application/json';
+  if (options.auth) {
+    const token = getSession()?.sessionToken;
+    if (!token) throw new ApiError('unauthorized', 'Сначала войдите в AnHub.', 401);
+    headers.authorization = `Bearer ${token}`;
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${gatewayUrl()}${path}`, {
+      method: options.method ?? 'GET',
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    });
+  } catch {
+    throw new ApiError('network_error', 'Сеть недоступна', 0);
+  }
+
+  const text = await response.text();
+  let data: unknown = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+  }
+
+  if (!response.ok) {
+    const err = (data as { error?: { code?: unknown; message?: unknown } } | null)?.error;
+    throw new ApiError(
+      typeof err?.code === 'string' ? err.code : 'http_error',
+      typeof err?.message === 'string' ? err.message : `Сервер ответил ${response.status}`,
+      response.status,
+    );
+  }
+  return data as T;
+}
+
+// --- auth Discord ---
+
+/** Старт входа/регистрации: возвращает authorizeUrl для перехода в Discord. */
+export async function startDiscord(returnTo: string, inviteCode?: string): Promise<string> {
+  const body: { returnTo: string; inviteCode?: string } = { returnTo: validateReturnTo(returnTo) };
+  const code = inviteCode?.trim();
+  if (code) body.inviteCode = code;
+  const data = await request<{ authorizeUrl: string }>('/api/auth/discord/start', {
+    method: 'POST',
+    body,
+  });
+  return data.authorizeUrl;
+}
+
+/** Обмен code/state с /auth/callback на сессию; returnTo уже провалидирован. */
+export async function handleDiscordCallback(
+  code: string,
+  state: string,
+): Promise<{ user: User; returnTo: string }> {
+  const data = await request<{ sessionToken: string; user: User; returnTo?: string }>(
+    '/api/auth/discord/callback',
+    { method: 'POST', body: { code, state } },
+  );
+  saveSession({ sessionToken: data.sessionToken, user: data.user });
+  return { user: data.user, returnTo: validateReturnTo(data.returnTo) };
+}
+
+/** Алиас под имя из контракта этапа. */
+export const handleCallback = handleDiscordCallback;
+
+export async function logout(): Promise<void> {
+  try {
+    if (getSession()) {
+      await request('/api/auth/logout', { method: 'POST', auth: true });
+    }
+  } catch {
+    // Сервер мог не услышать, но локальный выход всё равно происходит.
+  } finally {
+    // Локально выходим в любом случае: токен не должен оставаться в вкладке.
+    clearSession();
+  }
+}
+
+/** Текущий пользователь; null — сессии нет или она истекла (401). */
+export async function me(): Promise<User | null> {
+  if (!getSession()) return null;
+  try {
+    const data = await request<{ user: User }>('/api/me', { auth: true });
+    updateSessionUser(data.user);
+    return data.user;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      clearSession();
+      return null;
+    }
+    throw error;
+  }
+}
+
+// --- приглашения (admin) ---
+
+export async function listInvites(): Promise<Invite[]> {
+  const data = await request<{ invites: Invite[] } | Invite[]>('/api/invites', { auth: true });
+  return Array.isArray(data) ? data : (data.invites ?? []);
+}
+
+export async function createInvite(): Promise<Invite> {
+  const data = await request<{ invite: Invite }>('/api/invites', { method: 'POST', auth: true });
+  return data.invite;
+}
+
+export async function deleteInvite(id: string): Promise<void> {
+  await request(`/api/invites/${encodeURIComponent(id)}`, { method: 'DELETE', auth: true });
+}
+
+// --- Shikimori ---
+
+export async function startShikimori(returnTo = '/profile'): Promise<string> {
+  const safe = validateReturnTo(returnTo);
+  const data = await request<{ authorizeUrl: string }>('/api/auth/shikimori/start', {
+    method: 'POST',
+    auth: true,
+    body: { returnTo: safe },
+  });
+  // Callback Shikimori не возвращает returnTo — помним его сами до редиректа.
+  storage()?.setItem(SHIKIMORI_RETURN_KEY, safe);
+  return data.authorizeUrl;
+}
+
+export async function handleShikimoriCallback(
+  code: string,
+  state: string,
+): Promise<{ shikimori: ShikimoriAccount; returnTo: string }> {
+  const data = await request<{ shikimori: ShikimoriAccount }>('/api/auth/shikimori/callback', {
+    method: 'POST',
+    auth: true,
+    body: { code, state },
+  });
+  const returnTo = validateReturnTo(storage()?.getItem(SHIKIMORI_RETURN_KEY) ?? '/profile');
+  storage()?.removeItem(SHIKIMORI_RETURN_KEY);
+  const session = getSession();
+  if (session) updateSessionUser({ ...session.user, shikimori: data.shikimori });
+  return { shikimori: data.shikimori, returnTo: returnTo === '/' ? '/profile' : returnTo };
+}
+
+export async function unlinkShikimori(): Promise<void> {
+  await request('/api/auth/shikimori', { method: 'DELETE', auth: true });
+  const session = getSession();
+  if (session) updateSessionUser({ ...session.user, shikimori: null });
+}

@@ -4,12 +4,14 @@ import { system } from '../theme/system';
 import {
   applyTheme, loadThemeChoice, saveThemeChoice, type ThemeChoice,
 } from '../theme/theme';
-import { handleLinkClick, matchRoute, titleFor, type RoutePath } from './router';
+import { handleLinkClick, matchRoute, navigate, titleFor, type RoutePath } from './router';
+import { SESSION_EVENT, getSession, logout, me, type User } from './api';
 import { AppMenu } from '../ui/overlays/Menu';
 import { AppDrawer } from '../ui/overlays/Drawer';
 import { CatalogPage } from '../pages/Catalog';
 import { EmptyPage, NotFoundPage } from '../pages/Empty';
-import { LoginPage, RegisterPage } from '../pages/Auth';
+import { DiscordCallbackPage, LoginPage, RegisterPage, ShikimoriCallbackPage } from '../pages/Auth';
+import { ProfilePage } from '../pages/Profile';
 import { AboutPage } from '../pages/About';
 
 const nav = [
@@ -47,9 +49,25 @@ function useRoute(): RoutePath | null {
   return path;
 }
 
-function Header({ path, theme, onTheme }: {
-  path: RoutePath | null; theme: ThemeChoice; onTheme: (t: ThemeChoice) => void;
+function useSessionUser(): User | null {
+  const [user, setUser] = useState<User | null>(() => getSession()?.user ?? null);
+  useEffect(() => {
+    const sync = () => setUser(getSession()?.user ?? null);
+    window.addEventListener(SESSION_EVENT, sync);
+    // Проверяем сессию на Gateway: истёкшая (401) очистится в me().
+    me().then((fresh) => setUser(fresh)).catch(() => { /* офлайн: показываем кэш сессии */ });
+    return () => window.removeEventListener(SESSION_EVENT, sync);
+  }, []);
+  return user;
+}
+
+function Header({ path, theme, onTheme, user }: {
+  path: RoutePath | null; theme: ThemeChoice; onTheme: (t: ThemeChoice) => void; user: User | null;
 }) {
+  const onUserMenu = async (value: string) => {
+    if (value === 'profile') navigate('/profile');
+    if (value === 'logout') { await logout(); navigate('/'); }
+  };
   return (
     <header className="header">
       <div className="container header-inner">
@@ -62,7 +80,9 @@ function Header({ path, theme, onTheme }: {
                 </a>
               ))}
               <a href="/about" aria-current={path === '/about' ? 'page' : undefined}>О проекте</a>
-              <a href="/login" aria-current={path === '/login' ? 'page' : undefined}>Вход</a>
+              {user
+                ? <a href="/profile" aria-current={path === '/profile' ? 'page' : undefined}>{user.username}</a>
+                : <a href="/login" aria-current={path === '/login' ? 'page' : undefined}>Вход</a>}
             </nav>
           </AppDrawer>
         </div>
@@ -87,7 +107,27 @@ function Header({ path, theme, onTheme }: {
             onSelect={(v) => onTheme(v as ThemeChoice)}
             testId="theme-menu-trigger"
           />
-          <a className="btn btn-primary header-login" href="/login">Войти</a>
+          {user ? (
+            <AppMenu
+              trigger={(
+                <span className="user-chip">
+                  {user.avatarUrl
+                    ? <img className="avatar" src={user.avatarUrl} alt="" width={28} height={28} referrerPolicy="no-referrer" />
+                    : <span className="avatar avatar-fallback" aria-hidden="true">{user.username.slice(0, 1).toUpperCase()}</span>}
+                  <span className="user-chip-name">{user.username}</span>
+                </span>
+              )}
+              ariaLabel={`Меню пользователя ${user.username}`}
+              items={[
+                { value: 'profile', label: 'Профиль' },
+                { value: 'logout', label: 'Выйти' },
+              ]}
+              onSelect={onUserMenu}
+              testId="user-menu-trigger"
+            />
+          ) : (
+            <a className="btn btn-primary header-login" href="/login">Войти</a>
+          )}
         </div>
       </div>
     </header>
@@ -111,6 +151,7 @@ function Footer() {
 export function App() {
   const path = useRoute();
   const [theme, setTheme] = useState<ThemeChoice>(() => loadThemeChoice());
+  const user = useSessionUser();
 
   useEffect(() => {
     applyTheme(theme);
@@ -125,17 +166,17 @@ export function App() {
   return (
     <ChakraProvider value={system}>
       <a className="skip-link" href="#content">К содержимому</a>
-      <Header path={path} theme={theme} onTheme={setTheme} />
+      <Header path={path} theme={theme} onTheme={setTheme} user={user} />
       <div id="content">
         {path === '/' && <CatalogPage />}
         {path === '/schedule' && (
           <EmptyPage title="Расписание" stage="этап 3" text="Расписание выхода серий появится вместе с каталогом и плеером на этапе 3." />
         )}
-        {path === '/profile' && (
-          <EmptyPage title="Профиль" stage="этап 4" text="Профиль, приглашения и настройки появятся на этапе 4, после backend и входа." />
-        )}
+        {path === '/profile' && <ProfilePage />}
         {path === '/login' && <LoginPage />}
         {path === '/register' && <RegisterPage />}
+        {path === '/auth/callback' && <DiscordCallbackPage />}
+        {path === '/auth/shikimori/callback' && <ShikimoriCallbackPage />}
         {path === '/about' && <AboutPage />}
         {path === null && <NotFoundPage />}
       </div>

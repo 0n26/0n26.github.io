@@ -72,20 +72,36 @@ try {
     () => document.activeElement?.getAttribute('data-testid') === 'source-select',
   ));
 
-  // Dialog на /login: фокус внутри, Tab не уходит, Esc и возврат фокуса
+  // Dialog отзыва приглашения в профиле админа (Gateway замокан):
+  // фокус внутри, Tab не уходит, Esc и возврат фокуса
+  const admin = { id: 'u1', username: 'admin', avatarUrl: null, role: 'admin' };
+  await page.route('https://anhub-gateway.pyw0w.workers.dev/**', async (route) => {
+    const url = route.request().url();
+    const json = (body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+    if (url.endsWith('/api/me')) return json({ user: admin });
+    if (url.endsWith('/api/invites')) {
+      return json({ invites: [{ id: 'i1', code: 'ANHUB-TEST', expiresAt: '2026-12-26T00:00:00Z' }] });
+    }
+    return json({ ok: true });
+  });
   await page.goto(`${BASE}/login`, { waitUntil: 'networkidle' });
-  await page.getByTestId('discord-login').click();
+  await page.evaluate((u) => sessionStorage.setItem('anhub.session',
+    JSON.stringify({ sessionToken: 'test-token', user: u })), admin);
+  await page.goto(`${BASE}/profile`, { waitUntil: 'networkidle' });
+  check('profile shows admin invites', await page.locator('text=ANHUB-TEST').isVisible().catch(() => false));
+  check('header shows user menu', await page.getByTestId('user-menu-trigger').isVisible().catch(() => false));
+  await page.getByTestId('invite-revoke').click();
   await page.waitForTimeout(600);
-  check('dialog opens', await page.locator('text=Вход подключим на этапе 2').isVisible().catch(() => false));
+  check('dialog opens', await page.locator('text=Отозвать приглашение?').isVisible().catch(() => false));
   check('dialog focus inside', await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"][data-state="open"]')));
   for (let i = 0; i < 6; i++) await page.keyboard.press('Tab');
   check('dialog Tab stays inside', await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"][data-state="open"]')),
     await page.evaluate(() => document.activeElement?.textContent?.trim() ?? ''));
   await page.keyboard.press('Escape');
   await page.waitForTimeout(500);
-  check('dialog Esc closes', !(await page.locator('text=Вход подключим на этапе 2').isVisible().catch(() => false)));
+  check('dialog Esc closes', !(await page.locator('text=Отозвать приглашение?').isVisible().catch(() => false)));
   check('dialog focus returns', await page.evaluate(
-    () => document.activeElement?.getAttribute('data-testid') === 'discord-login',
+    () => document.activeElement?.getAttribute('data-testid') === 'invite-revoke',
   ));
 
   // Drawer на mobile

@@ -9,6 +9,8 @@ describe('router', () => {
     expect(matchRoute('/about')).toBe('/about');
     expect(matchRoute('/login')).toBe('/login');
     expect(matchRoute('/register')).toBe('/register');
+    expect(matchRoute('/auth/callback')).toBe('/auth/callback');
+    expect(matchRoute('/auth/shikimori/callback')).toBe('/auth/shikimori/callback');
   });
   it('normalizes trailing slash', () => {
     expect(normalizePath('/about/')).toBe('/about');
