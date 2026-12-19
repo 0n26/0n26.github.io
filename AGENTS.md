@@ -3,22 +3,27 @@
 ## С чего начать
 
 - Прочитать [правила участия](CONTRIBUTING.md). Они одинаковы для людей и агентов.
-- Node из `.nvmrc`, `npm ci`. Перед PR: `npm run check` (типы, тесты, production-сборка). Фронтенд этапа 2 подключён к Gateway (`src/app/api.ts`, `VITE_GATEWAY_URL`, по умолчанию `https://anhub-gateway.pyw0w.workers.dev`); пока OAuth-приложений нет, Gateway отвечает `oauth_not_configured` и вход честно показывает это участнику.
+- Node из `.nvmrc`, `npm ci`. Перед PR: `npm run check` (типы, тесты, production-сборка). Фронтенд подключён к Gateway (`src/app/api.ts`, `VITE_GATEWAY_URL`, по умолчанию `https://anhub-gateway.pyw0w.workers.dev`); сессия обязательна для каталога, расписания, тайтла и админки.
 - Работать в ветке от `main`, открыть PR с Conventional Commit в заголовке. Не пушить напрямую в `main`, не делать merge/approve, не менять защиту ветки и не выпускать релиз вручную. Merge выполняет сопровождающий.
 - Приватные Worker-репозитории закреплены в `services/gateway`, `services/identity` и `services/catalog`. Перед работой следовать [руководству по сервисам](docs/services.md) и прочитать `AGENTS.md` нужного сервиса. Не добавлять вложенные Git submodule в Gateway.
 
 ## Границы модулей
 
-AnHub, этап 2: оболочка, дизайн-система и вход через Gateway. Стек фронтенда — Vite + Preact + TypeScript,
-Chakra UI 3 через `preact/compat` (алиасы в `vite.config.ts`, `paths` в `tsconfig.json`),
-three.js ленивым чанком. Каталог и плеер появятся на следующих этапах;
-старый фронтенд заменён оболочкой, `services/` не тронуты.
+AnHub, этап 3: каталог на Shikimori ID, поиск/фильтры, расписание, страница
+тайтла, плеер с Anime4K, позиции просмотра, очередь матчинга. Стек фронтенда —
+Vite + Preact + TypeScript, Chakra UI 3 и Video.js React через `preact/compat`
+(алиасы в `vite.config.ts`, `paths` в `tsconfig.json`), three.js и плеер
+ленивыми чанками, Anime4K — ленивым импортом по включению. `services/` не тронуты.
 
 - `src/app/` — оболочка, шапка/футер, клиент Gateway `api.ts` (сессия только в
   `sessionStorage`, ключ `anhub.session`; `returnTo` валидируется в относительный
-  чистый путь) и собственный роутер чистых маршрутов на History API
-  (`/`, `/schedule`, `/profile`, `/about`, `/login`, `/register`,
-  `/auth/callback`, `/auth/shikimori/callback`; неизвестный путь — 404).
+  чистый путь; 401 авторизованного запроса чистит сессию), клиент каталога
+  `catalog.ts` (контракт этапа 3: канонические тайтлы, релизы, серии/потоки,
+  очередь матчинга), позиции просмотра `positions.ts` (localStorage, ключ
+  shikimoriId+source+sourceId+episode) и собственный роутер чистых маршрутов
+  на History API (`/`, `/schedule`, `/anime/<shikimori-id>` только цифры,
+  `/admin/matching` только admin, `/profile`, `/about`, `/login`, `/register`,
+  `/auth/callback`, `/auth/shikimori/callback`; неизвестный путь и мусор — 404).
   Hash-маршрутов нет, react-router нет.
 - `src/pages/` — экраны. Компоненты не импортируют страницы.
 - `src/ui/overlays/` — единственные обёртки Chakra-оверлеев (Menu, Dialog, Drawer, Select)
@@ -28,6 +33,10 @@ three.js ленивым чанком. Каталог и плеер появят�
   (класс `.dark` на `<html>`, выбор в `localStorage`).
 - `src/ui/Scene3D.tsx` — 3D-сцена входа и «О проекте», только динамическим импортом;
   WebGPURenderer с откатом WebGL2, статичный кадр при reduced motion, градиентный fallback.
+- `src/ui/player/` — плеер Video.js (HLS через hls.js, MP4, Kodik embed iframe),
+  только динамическим импортом со страницы тайтла; `anime4k.ts` — WebGPU-канвас
+  поверх видео с честным откатом, пакет грузится по включению переключателя.
+  Embed позицию просмотра не сохраняет.
 - `tests/` — все тесты (vitest + `focus.e2e.mjs` на headless Chromium); не размещать тесты в `src/`.
 - `services/` — отдельные Git-репозитории, не модули фронтенда. Не импортировать их код в клиент,
   не добавлять в корневой npm workspace и не давать публичному CI права на их чтение.
@@ -45,9 +54,9 @@ three.js ленивым чанком. Каталог и плеер появят�
 - Чистые маршруты — контракт: не менять адреса как побочный эффект рефакторинга.
   Изменение согласовать отдельно.
 - Новый Chakra-оверлей — только новой обёрткой в `src/ui/overlays/` с фокус-обходом
-  и фокус-тестом. Тяжёлые чанки (3D, позже плеер) — только динамическим импортом.
+  и фокус-тестом. Тяжёлые чанки (3D, плеер, Anime4K) — только динамическим импортом.
 - GitHub Pages и Cloudflare Pages публикуют одну сборку; индекс каталога в публичную
-  сборку не класть, его будет выдавать Gateway после проверки сессии (этап 2–3).
+  сборку не класть, его выдаёт Gateway после проверки сессии.
 
 ## Контекст ИИ
 

@@ -154,7 +154,8 @@ interface RequestOptions {
   auth?: boolean;
 }
 
-async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+/** Общий запрос к Gateway; каталог и админка этапа 3 ходят через него же. */
+export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { accept: 'application/json' };
   if (options.body !== undefined) headers['content-type'] = 'application/json';
   if (options.auth) {
@@ -185,6 +186,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   }
 
   if (!response.ok) {
+    if (response.status === 401 && options.auth) clearSession();
     const err = (data as { error?: { code?: unknown; message?: unknown } } | null)?.error;
     throw new ApiError(
       typeof err?.code === 'string' ? err.code : 'http_error',
@@ -202,7 +204,7 @@ export async function startDiscord(returnTo: string, inviteCode?: string): Promi
   const body: { returnTo: string; inviteCode?: string } = { returnTo: validateReturnTo(returnTo) };
   const code = inviteCode?.trim();
   if (code) body.inviteCode = code;
-  const data = await request<{ authorizeUrl: string }>('/api/auth/discord/start', {
+  const data = await apiRequest<{ authorizeUrl: string }>('/api/auth/discord/start', {
     method: 'POST',
     body,
   });
@@ -214,7 +216,7 @@ export async function handleDiscordCallback(
   code: string,
   state: string,
 ): Promise<{ user: User; returnTo: string }> {
-  const data = await request<{ sessionToken: string; user: User; returnTo?: string }>(
+  const data = await apiRequest<{ sessionToken: string; user: User; returnTo?: string }>(
     '/api/auth/discord/callback',
     { method: 'POST', body: { code, state } },
   );
@@ -228,7 +230,7 @@ export const handleCallback = handleDiscordCallback;
 export async function logout(): Promise<void> {
   try {
     if (getSession()) {
-      await request('/api/auth/logout', { method: 'POST', auth: true });
+      await apiRequest('/api/auth/logout', { method: 'POST', auth: true });
     }
   } catch {
     // Сервер мог не услышать, но локальный выход всё равно происходит.
@@ -242,7 +244,7 @@ export async function logout(): Promise<void> {
 export async function me(): Promise<User | null> {
   if (!getSession()) return null;
   try {
-    const data = await request<{ user: User }>('/api/me', { auth: true });
+    const data = await apiRequest<{ user: User }>('/api/me', { auth: true });
     updateSessionUser(data.user);
     return data.user;
   } catch (error) {
@@ -257,24 +259,24 @@ export async function me(): Promise<User | null> {
 // --- приглашения (admin) ---
 
 export async function listInvites(): Promise<Invite[]> {
-  const data = await request<{ invites: Invite[] } | Invite[]>('/api/invites', { auth: true });
+  const data = await apiRequest<{ invites: Invite[] } | Invite[]>('/api/invites', { auth: true });
   return Array.isArray(data) ? data : (data.invites ?? []);
 }
 
 export async function createInvite(): Promise<Invite> {
-  const data = await request<{ invite: Invite }>('/api/invites', { method: 'POST', auth: true });
+  const data = await apiRequest<{ invite: Invite }>('/api/invites', { method: 'POST', auth: true });
   return data.invite;
 }
 
 export async function deleteInvite(id: string): Promise<void> {
-  await request(`/api/invites/${encodeURIComponent(id)}`, { method: 'DELETE', auth: true });
+  await apiRequest(`/api/invites/${encodeURIComponent(id)}`, { method: 'DELETE', auth: true });
 }
 
 // --- Shikimori ---
 
 export async function startShikimori(returnTo = '/profile'): Promise<string> {
   const safe = validateReturnTo(returnTo);
-  const data = await request<{ authorizeUrl: string }>('/api/auth/shikimori/start', {
+  const data = await apiRequest<{ authorizeUrl: string }>('/api/auth/shikimori/start', {
     method: 'POST',
     auth: true,
     body: { returnTo: safe },
@@ -288,7 +290,7 @@ export async function handleShikimoriCallback(
   code: string,
   state: string,
 ): Promise<{ shikimori: ShikimoriAccount; returnTo: string }> {
-  const data = await request<{ shikimori: ShikimoriAccount }>('/api/auth/shikimori/callback', {
+  const data = await apiRequest<{ shikimori: ShikimoriAccount }>('/api/auth/shikimori/callback', {
     method: 'POST',
     auth: true,
     body: { code, state },
@@ -301,7 +303,7 @@ export async function handleShikimoriCallback(
 }
 
 export async function unlinkShikimori(): Promise<void> {
-  await request('/api/auth/shikimori', { method: 'DELETE', auth: true });
+  await apiRequest('/api/auth/shikimori', { method: 'DELETE', auth: true });
   const session = getSession();
   if (session) updateSessionUser({ ...session.user, shikimori: null });
 }

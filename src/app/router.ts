@@ -1,4 +1,6 @@
 // Лёгкий роутер чистых маршрутов на History API (без react-router).
+// Этап 3: динамический /anime/<shikimori-id> (только цифры, мусор — 404)
+// и /admin/matching (очередь матчинга, только admin).
 export const routes = [
   { path: '/', title: 'Каталог — AnHub', label: 'Каталог' },
   { path: '/schedule', title: 'Расписание — AnHub', label: 'Расписание' },
@@ -8,23 +10,41 @@ export const routes = [
   { path: '/register', title: 'Регистрация — AnHub', label: 'Регистрация' },
   { path: '/auth/callback', title: 'Вход — AnHub', label: 'Вход' },
   { path: '/auth/shikimori/callback', title: 'Привязка Shikimori — AnHub', label: 'Shikimori' },
+  { path: '/admin/matching', title: 'Очередь матчинга — AnHub', label: 'Матчинг' },
 ] as const;
 
-export type RoutePath = (typeof routes)[number]['path'];
+export type StaticRoutePath = (typeof routes)[number]['path'];
+/** '/anime/:shikimoriId' — шаблон динамического маршрута тайтла. */
+export type RoutePath = StaticRoutePath | '/anime/:shikimoriId';
 
 export function normalizePath(pathname: string): string {
   if (pathname.length > 1 && pathname.endsWith('/')) return pathname.slice(0, -1);
   return pathname || '/';
 }
 
+/** Shikimori ID из /anime/<id>; null — не маршрут тайтла или мусор. */
+export function parseAnimeId(pathname: string): number | null {
+  const match = /^\/anime\/(\d+)$/.exec(normalizePath(pathname));
+  if (!match) return null;
+  const id = Number(match[1]);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+export function animePath(shikimoriId: number): string {
+  return `/anime/${shikimoriId}`;
+}
+
 export function matchRoute(pathname: string): RoutePath | null {
   const path = normalizePath(pathname);
   const found = routes.find((r) => r.path === path);
-  return found ? found.path : null;
+  if (found) return found.path;
+  if (parseAnimeId(path) !== null) return '/anime/:shikimoriId';
+  return null;
 }
 
 export function titleFor(path: RoutePath | null): string {
   if (!path) return 'Страница не найдена — AnHub';
+  if (path === '/anime/:shikimoriId') return 'Аниме — AnHub';
   return routes.find((r) => r.path === path)?.title ?? 'AnHub';
 }
 

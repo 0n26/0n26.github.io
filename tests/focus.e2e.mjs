@@ -40,8 +40,33 @@ try {
   // popErrorScope — известное ограничение WebGPU/SwiftShader в headless (спайк этапа 0).
   page.on('pageerror', (e) => { if (!e.message.includes('popErrorScope')) errors.push(e.message); });
 
+  // Gateway замокан, сессия админа подставлена: каталог этапа 3 с карточками.
+  const admin = { id: 'u1', username: 'admin', avatarUrl: null, role: 'admin' };
+  const catalogTitle = {
+    shikimoriId: 52991,
+    titles: { ru: 'Фрирен', en: 'Frieren', original: 'Sousou no Frieren' },
+    posterUrl: null, year: 2023, type: 'tv', genres: ['Драма'], rating: 9.31,
+    status: 'released', episodes: 28, episodesAired: 28, nextEpisodeAt: null,
+    releases: [{ source: 'aniliberty', sourceId: 'frieren', dubLabel: 'AniLiberty',
+      episodesTotal: 28, posterUrl: null, year: 2023, type: 'tv', updatedAt: null, scheduleDay: null }],
+  };
+  await page.route('https://anhub-gateway.pyw0w.workers.dev/**', async (route) => {
+    const url = route.request().url();
+    const json = (body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+    if (url.includes('/api/catalog/index') || url.includes('/api/catalog/search')) {
+      return json({ version: 2, builtAt: null, total: 1, limit: 60, offset: 0, items: [catalogTitle] });
+    }
+    if (url.endsWith('/api/me')) return json({ user: admin });
+    if (url.endsWith('/api/invites')) {
+      return json({ invites: [{ id: 'i1', code: 'ANHUB-TEST', expiresAt: '2026-12-26T00:00:00Z' }] });
+    }
+    return json({ ok: true });
+  });
+  await page.addInitScript((u) => sessionStorage.setItem('anhub.session',
+    JSON.stringify({ sessionToken: 'test-token', user: u })), admin);
+
   await page.goto(BASE, { waitUntil: 'networkidle' });
-  check('catalog loads', await page.locator('text=Каталог появится на этапе 3').isVisible());
+  check('catalog loads cards', await page.locator('[data-testid="catalog-grid"] >> text=Фрирен').isVisible());
   check('title', (await page.title()).includes('Каталог'), await page.title());
 
   // Menu темы: открытие, стрелки, Enter, возврат фокуса
@@ -72,21 +97,8 @@ try {
     () => document.activeElement?.getAttribute('data-testid') === 'source-select',
   ));
 
-  // Dialog отзыва приглашения в профиле админа (Gateway замокан):
+  // Dialog отзыва приглашения в профиле админа (Gateway замокан выше):
   // фокус внутри, Tab не уходит, Esc и возврат фокуса
-  const admin = { id: 'u1', username: 'admin', avatarUrl: null, role: 'admin' };
-  await page.route('https://anhub-gateway.pyw0w.workers.dev/**', async (route) => {
-    const url = route.request().url();
-    const json = (body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
-    if (url.endsWith('/api/me')) return json({ user: admin });
-    if (url.endsWith('/api/invites')) {
-      return json({ invites: [{ id: 'i1', code: 'ANHUB-TEST', expiresAt: '2026-12-26T00:00:00Z' }] });
-    }
-    return json({ ok: true });
-  });
-  await page.goto(`${BASE}/login`, { waitUntil: 'networkidle' });
-  await page.evaluate((u) => sessionStorage.setItem('anhub.session',
-    JSON.stringify({ sessionToken: 'test-token', user: u })), admin);
   await page.goto(`${BASE}/profile`, { waitUntil: 'networkidle' });
   check('profile shows admin invites', await page.locator('text=ANHUB-TEST').isVisible().catch(() => false));
   check('header shows user menu', await page.getByTestId('user-menu-trigger').isVisible().catch(() => false));

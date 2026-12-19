@@ -4,12 +4,15 @@ import { system } from '../theme/system';
 import {
   applyTheme, loadThemeChoice, saveThemeChoice, type ThemeChoice,
 } from '../theme/theme';
-import { handleLinkClick, matchRoute, navigate, titleFor, type RoutePath } from './router';
+import { handleLinkClick, matchRoute, navigate, parseAnimeId, titleFor, type RoutePath } from './router';
 import { SESSION_EVENT, getSession, logout, me, type User } from './api';
 import { AppMenu } from '../ui/overlays/Menu';
 import { AppDrawer } from '../ui/overlays/Drawer';
 import { CatalogPage } from '../pages/Catalog';
-import { EmptyPage, NotFoundPage } from '../pages/Empty';
+import { SchedulePage } from '../pages/Schedule';
+import { TitlePage } from '../pages/Title';
+import { AdminMatchingPage } from '../pages/AdminMatching';
+import { NotFoundPage } from '../pages/Empty';
 import { DiscordCallbackPage, LoginPage, RegisterPage, ShikimoriCallbackPage } from '../pages/Auth';
 import { ProfilePage } from '../pages/Profile';
 import { AboutPage } from '../pages/About';
@@ -29,14 +32,26 @@ const themeLabel: Record<ThemeChoice, string> = {
   light: '☀ Светлая', dark: '☾ Тёмная', system: '◐ Системная',
 };
 
-function useRoute(): RoutePath | null {
-  const [path, setPath] = useState<RoutePath | null>(() => matchRoute(window.location.pathname));
+interface RouteState { path: RoutePath | null; animeId: number | null; location: string }
+
+function currentRoute(): RouteState {
+  return {
+    path: matchRoute(window.location.pathname),
+    animeId: parseAnimeId(window.location.pathname),
+    location: window.location.pathname + window.location.search,
+  };
+}
+
+function useRoute(): RouteState {
+  const [route, setRoute] = useState<RouteState>(currentRoute);
   useEffect(() => {
     const onPop = () => {
-      const next = matchRoute(window.location.pathname);
-      setPath(next);
-      document.title = titleFor(next);
-      window.scrollTo(0, 0);
+      const next = currentRoute();
+      setRoute((prev) => {
+        if (prev.location.split('?')[0] !== next.location.split('?')[0]) window.scrollTo(0, 0);
+        return next;
+      });
+      document.title = titleFor(next.path);
     };
     document.title = titleFor(matchRoute(window.location.pathname));
     window.addEventListener('popstate', onPop);
@@ -46,7 +61,7 @@ function useRoute(): RoutePath | null {
       document.removeEventListener('click', handleLinkClick);
     };
   }, []);
-  return path;
+  return route;
 }
 
 function useSessionUser(): User | null {
@@ -66,8 +81,10 @@ function Header({ path, theme, onTheme, user }: {
 }) {
   const onUserMenu = async (value: string) => {
     if (value === 'profile') navigate('/profile');
+    if (value === 'matching') navigate('/admin/matching');
     if (value === 'logout') { await logout(); navigate('/'); }
   };
+  const navPath = path === '/anime/:shikimoriId' ? '/' : path;
   return (
     <header className="header">
       <div className="container header-inner">
@@ -75,7 +92,7 @@ function Header({ path, theme, onTheme, user }: {
           <AppDrawer trigger="☰" ariaLabel="Открыть меню навигации" title="AnHub" testId="nav-drawer-trigger">
             <nav className="drawer-nav" aria-label="Основная навигация">
               {nav.map((item) => (
-                <a key={item.path} href={item.path} aria-current={path === item.path ? 'page' : undefined}>
+                <a key={item.path} href={item.path} aria-current={navPath === item.path ? 'page' : undefined}>
                   {item.label}
                 </a>
               ))}
@@ -92,8 +109,8 @@ function Header({ path, theme, onTheme, user }: {
             <a
               key={item.path}
               href={item.path}
-              className={path === item.path ? 'nav-link active' : 'nav-link'}
-              aria-current={path === item.path ? 'page' : undefined}
+              className={navPath === item.path ? 'nav-link active' : 'nav-link'}
+              aria-current={navPath === item.path ? 'page' : undefined}
             >
               {item.label}
             </a>
@@ -120,6 +137,9 @@ function Header({ path, theme, onTheme, user }: {
               ariaLabel={`Меню пользователя ${user.username}`}
               items={[
                 { value: 'profile', label: 'Профиль' },
+                ...(user.role === 'admin'
+                  ? [{ value: 'matching', label: 'Очередь матчинга' }]
+                  : []),
                 { value: 'logout', label: 'Выйти' },
               ]}
               onSelect={onUserMenu}
@@ -149,7 +169,7 @@ function Footer() {
 }
 
 export function App() {
-  const path = useRoute();
+  const { path, animeId } = useRoute();
   const [theme, setTheme] = useState<ThemeChoice>(() => loadThemeChoice());
   const user = useSessionUser();
 
@@ -169,9 +189,9 @@ export function App() {
       <Header path={path} theme={theme} onTheme={setTheme} user={user} />
       <div id="content">
         {path === '/' && <CatalogPage />}
-        {path === '/schedule' && (
-          <EmptyPage title="Расписание" stage="этап 3" text="Расписание выхода серий появится вместе с каталогом и плеером на этапе 3." />
-        )}
+        {path === '/schedule' && <SchedulePage />}
+        {path === '/anime/:shikimoriId' && animeId !== null && <TitlePage shikimoriId={animeId} />}
+        {path === '/admin/matching' && <AdminMatchingPage />}
         {path === '/profile' && <ProfilePage />}
         {path === '/login' && <LoginPage />}
         {path === '/register' && <RegisterPage />}
