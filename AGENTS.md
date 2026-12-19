@@ -33,10 +33,13 @@ Vite + Preact + TypeScript, Chakra UI 3 и Video.js React через `preact/com
   (класс `.dark` на `<html>`, выбор в `localStorage`).
 - `src/ui/Scene3D.tsx` — 3D-сцена входа и «О проекте», только динамическим импортом;
   WebGPURenderer с откатом WebGL2, статичный кадр при reduced motion, градиентный fallback.
-- `src/ui/player/` — плеер Video.js (HLS через hls.js, MP4, Kodik embed iframe),
-  только динамическим импортом со страницы тайтла; `anime4k.ts` — WebGPU-канвас
+- `src/ui/player/` — плеер Video.js (HLS через hls.js, MP4), только
+  динамическим импортом со страницы тайтла; `anime4k.ts` — WebGPU-канвас
   поверх видео с честным откатом, пакет грузится по включению переключателя.
-  Embed позицию просмотра не сохраняет.
+  Цепочка источников (ADR 0015, `chain.ts`): родные потоки первыми, нет
+  playable или родной упал — резервный скрытый провайдер прямого HLS одной
+  серии (`fetchReserveStream`), имя провайдера в UI не показывается, ошибка
+  участнику только когда цепочка исчерпана.
 - `tests/` — все тесты (vitest + `focus.e2e.mjs` на headless Chromium); не размещать тесты в `src/`.
 - `services/` — отдельные Git-репозитории, не модули фронтенда. Не импортировать их код в клиент,
   не добавлять в корневой npm workspace и не давать публичному CI права на их чтение.

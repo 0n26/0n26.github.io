@@ -175,6 +175,33 @@ export function fetchEpisodes(
   );
 }
 
+/**
+ * Резервный источник потока (ADR 0015): прямой HLS одной серии, когда у
+ * релиза нет playable-потоков или они упали. Провайдер скрыт: в UI его имени
+ * нет, ошибка цепочки — данные с кодом причины для лога, не исключение.
+ */
+export interface ReserveStreamResult {
+  ok: boolean;
+  dubLabel?: string | null;
+  streams?: Stream[];
+  code?: string;
+  message?: string;
+  cached?: boolean;
+}
+
+export function fetchReserveStream(
+  shikimoriId: number,
+  episode: number,
+  dubHint?: string | null,
+): Promise<ReserveStreamResult> {
+  const params = new URLSearchParams({ episode: String(episode) });
+  if (dubHint?.trim()) params.set('dub', dubHint.trim());
+  return apiRequest<ReserveStreamResult>(
+    `/api/catalog/title/${shikimoriId}/stream/kodik?${params.toString()}`,
+    { auth: true },
+  );
+}
+
 export function fetchMatchQueue(status = 'pending', limit = 50, offset = 0): Promise<MatchQueuePage> {
   const params = new URLSearchParams({ status, limit: String(limit), offset: String(offset) });
   return apiRequest<MatchQueuePage>(`/api/admin/match-queue?${params.toString()}`, { auth: true });

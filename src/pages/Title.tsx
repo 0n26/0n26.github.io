@@ -16,6 +16,7 @@ interface PlayerProps {
   episode: Episode;
   positionRef: PlayerPositionRef;
   autoPlay: boolean;
+  dubHint?: string | null;
   onEnded?: () => void;
 }
 
@@ -308,6 +309,7 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
             <Player
               episode={episode}
               autoPlay={autoPlay}
+              dubHint={release.dubLabel}
               positionRef={{
                 shikimoriId,
                 source: release.source,

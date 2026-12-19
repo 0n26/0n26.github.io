@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getSession, saveSession } from '../src/app/api';
 import {
-  fetchCatalog, fetchEpisodes, fetchMatchQueue, fetchSchedule, fetchTitle,
+  fetchCatalog, fetchEpisodes, fetchMatchQueue, fetchReserveStream, fetchSchedule, fetchTitle,
   rejectMatch, resolveMatch, sourceLabel, statusLabel, titleAltName,
   titleName, titleSources, typeLabel, type CanonicalTitle,
 } from '../src/app/catalog';
@@ -138,5 +138,31 @@ describe('catalog labels', () => {
     expect(statusLabel('ongoing')).toBe('Онгоинг');
     expect(sourceLabel('animevost')).toBe('AnimeVost');
     expect(sourceLabel('unknown')).toBe('unknown');
+  });
+});
+
+describe('reserve stream client (ADR 0015)', () => {
+  it('episode и подсказка озвучки уходят в query, ответ как данные', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({
+      ok: true, dubLabel: 'AnimeVost',
+      streams: [{ kind: 'hls', url: 'https://cdn.example/720.m3u8', quality: 720 }],
+    }));
+    const result = await fetchReserveStream(52991, 3, 'AnimeVost');
+    const [url] = fetchMock.mock.calls[0];
+    const parsed = new URL(url);
+    expect(parsed.pathname).toBe('/api/catalog/title/52991/stream/kodik');
+    expect(parsed.searchParams.get('episode')).toBe('3');
+    expect(parsed.searchParams.get('dub')).toBe('AnimeVost');
+    expect(result).toMatchObject({ ok: true, dubLabel: 'AnimeVost' });
+  });
+
+  it('отказ провайдера — ok:false с кодом, не исключение', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({
+      ok: false, code: 'geo_blocked', message: 'недоступен',
+    }));
+    await expect(fetchReserveStream(52991, 1)).resolves
+      .toMatchObject({ ok: false, code: 'geo_blocked' });
+    const [url] = fetchMock.mock.calls[0];
+    expect(new URL(url).searchParams.has('dub')).toBe(false);
   });
 });
