@@ -83,6 +83,28 @@ describe('changelog from root changelog.md', () => {
     });
   });
 
+  it('hides service phrases and personal names from published history', () => {
+    const [entry] = parseChangelog([
+      '## 3.0.0 (2027-01-02)',
+      '',
+      '### Возможности',
+      '',
+      '* Linear 0N2-166. Фронтенд-конвейер по решению Никиты: проверки перед публикацией',
+      '',
+      '  Поиск прощает опечатки.',
+      '',
+      '  Merge — за Никитой.',
+      '',
+      '  Тесты: всё зелёное.',
+    ].join('\n'));
+    expect(entry.items.join('\n')).toContain('Фронтенд-конвейер: проверки перед публикацией');
+    expect(entry.items.join('\n')).toContain('Поиск прощает опечатки.');
+    expect(entry.items.join('\n')).not.toMatch(/Linear|0N2-|Никит|Тесты:/);
+    expect(CHANGELOG.flatMap((value) => value.items).join('\n')).not.toMatch(/Linear|0N2-|Никит/);
+    expect(CHANGELOG.flatMap((value) => value.sections.map((section) => section.title)))
+      .not.toEqual(expect.arrayContaining(['Внутренние изменения', 'Документация']));
+  });
+
   it('formats dates in Russian, missing date is soon', () => {
     expect(formatChangelogDate('2026-12-15')).toBe('15 декабря 2026');
     expect(formatChangelogDate('2026-01-01')).toBe('1 января 2026');
