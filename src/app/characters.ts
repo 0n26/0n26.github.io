@@ -1,8 +1,13 @@
 // Персонажи тайтла с Shikimori: клиент контракта
 // GET /api/catalog/title/{shikimoriId}/characters (сессия обязательна).
-// Ответ нормализуется защитно: мусор контракта не должен ронять страницу
-// тайтла, блок персонажей просто покажет тихий откат.
-import { apiRequest } from './api';
+// Контракт: { status: 'ok' | 'empty' | 'error', retryable, characters,
+// degraded? } при HTTP 200 и валидной сессии. Пустой список и ошибка —
+// разные состояния: empty честно значит «персонажей нет» и кнопки
+// «Повторить» не показывает, error с retryable — ошибка с повтором,
+// degraded — частичный/устаревший список без повтора. Сетевой сбой и
+// 5xx трактуются как error. Ответы старого формата без status
+// нормализуются по characters/degraded (обратная совместимость).
+import { ApiError, apiRequest } from './api';
 import { normalizeDescription } from './catalog';
 
 export type CharacterRole = 'main' | 'supporting';
@@ -27,10 +32,32 @@ export interface TitleCharacter {
   spoiler: boolean;
 }
 
+export type TitleCharactersStatus = 'ok' | 'empty' | 'error';
+
 export interface TitleCharacters {
+  status: TitleCharactersStatus;
+  /** Повтор имеет смысл: true только у ошибки, которую можно перезапросить. */
+  retryable: boolean;
   characters: TitleCharacter[];
   /** Backend честно сказал, что данные неполные (Shikimori лёг/кэш частичный). */
   degraded: boolean;
+}
+
+/** Что показывает блок: список, честное пусто или ошибку (и нужна ли кнопка). */
+export interface CharactersView {
+  kind: 'list' | 'empty' | 'error';
+  showRetry: boolean;
+  degraded: boolean;
+}
+
+export function charactersView(data: TitleCharacters): CharactersView {
+  if (data.status === 'error') {
+    return { kind: 'error', showRetry: data.retryable, degraded: data.degraded };
+  }
+  if (data.status === 'empty' || data.characters.length === 0) {
+    return { kind: 'empty', showRetry: false, degraded: data.degraded };
+  }
+  return { kind: 'list', showRetry: false, degraded: data.degraded };
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -112,19 +139,70 @@ export function normalizeDegraded(raw: unknown): boolean {
 
 export function normalizeTitleCharacters(raw: unknown): TitleCharacters {
   const data = record(raw);
-  if (!data) return { characters: [], degraded: false };
-  return {
-    characters: normalizeCharacters(data.characters),
-    degraded: normalizeDegraded(data.degraded),
-  };
+  if (!data) {
+    // Не объект контракта — это сбой, а не честное «персонажей нет».
+    return { status: 'error', retryable: true, characters: [], degraded: false };
+  }
+  const characters = normalizeCharacters(data.characters);
+  const degraded = normalizeDegraded(data.degraded);
+  const declared = data.status === 'ok' || data.status === 'empty' || data.status === 'error'
+    ? data.status
+    : null;
+
+  if (characters.length > 0 && declared !== 'empty') {
+    // Список есть — показываем его, даже если статус сказал error:
+    // частичные данные честнее пустой ошибки, пометим их degraded.
+    return {
+      status: 'ok',
+      retryable: false,
+      characters,
+      degraded: degraded || declared === 'error',
+    };
+  }
+  if (declared === 'error') {
+    return {
+      status: 'error',
+      // retryable по контракту boolean; отсутствие поля у ошибки —
+      // старый формат, повтор разрешён, явный false уважаем.
+      retryable: data.retryable !== false,
+      characters: [],
+      degraded,
+    };
+  }
+  if (characters.length === 0 && degraded && declared !== 'empty') {
+    // Пусто + degraded — «данные временно не отдаются», а не честное
+    // «персонажей нет»: это ошибка, и повтор тут уместен. Явный empty
+    // контракта уважаем как честное пусто даже со stray degraded.
+    return {
+      status: 'error',
+      retryable: data.retryable !== false,
+      characters: [],
+      degraded: true,
+    };
+  }
+  // declared empty/ok без списка и старый формат без degraded — честное пусто.
+  return { status: 'empty', retryable: false, characters: [], degraded };
 }
 
 export async function fetchTitleCharacters(shikimoriId: number): Promise<TitleCharacters> {
-  const data = await apiRequest<unknown>(
-    `/api/catalog/title/${shikimoriId}/characters`,
-    { auth: true },
-  );
-  return normalizeTitleCharacters(data);
+  try {
+    const data = await apiRequest<unknown>(
+      `/api/catalog/title/${shikimoriId}/characters`,
+      { auth: true },
+    );
+    return normalizeTitleCharacters(data);
+  } catch (error) {
+    // Сетевой сбой (status 0) и 5xx — временная ошибка с повтором.
+    // 401/403/404 повтором не лечатся: сессия уже сброшена в apiRequest
+    // либо тайтла нет, кнопка только зациклила бы запрос.
+    const status = error instanceof ApiError ? error.status : 0;
+    return {
+      status: 'error',
+      retryable: status === 0 || status >= 500,
+      characters: [],
+      degraded: false,
+    };
+  }
 }
 
 /** Отображаемое имя: русское, если backend его отдал. */

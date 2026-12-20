@@ -1,13 +1,17 @@
 // Блок «Персонажи» на странице тайтла: ленивый чанк, запрос стартует,
 // когда блок приближается к вьюпорту, — плеер и шапка тайтла не ждут.
-// Ошибка/пустой ответ не роняют страницу: тихая строка вместо простыни.
+// Состояния различаются честно: честное пусто без кнопки, ошибка с
+// «Повторить» (реальный перезапрос), частичный список — с пометкой и
+// без кнопки. Смена тайтла сбрасывает состояние и observer, ответ
+// прежнего тайтла не может показать чужих персонажей (токен запроса).
 // Описание открывается в AppDialog (единственная обёртка оверлеев,
 // фокус-обход внутри); спойлерный персонаж до клика не показывает
 // ни имя, ни постер, ни сэйю — клик по карточке и есть согласие.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import {
-  characterAltName, characterName, fetchTitleCharacters, groupCharacters,
-  roleLabel, seiyuName, type TitleCharacter, type TitleCharacters,
+  characterAltName, characterName, charactersView, fetchTitleCharacters,
+  groupCharacters, roleLabel, seiyuName,
+  type TitleCharacter, type TitleCharacters,
 } from '../app/characters';
 import { descriptionParagraphs } from '../app/catalog';
 import { AppDialog } from './overlays/Dialog';
@@ -17,30 +21,53 @@ import { Poster } from './TitleCard';
 const PAGE_SIZE = 24;
 
 type State =
-  | { kind: 'idle' }
-  | { kind: 'loading' }
-  | { kind: 'ready'; data: TitleCharacters }
-  | { kind: 'error' };
+  | { kind: 'idle'; forId: number }
+  | { kind: 'loading'; forId: number }
+  | { kind: 'ready'; forId: number; data: TitleCharacters };
 
 export function TitleCharacters({ shikimoriId }: { shikimoriId: number }) {
-  const [state, setState] = useState<State>({ kind: 'idle' });
-  const [selected, setSelected] = useState<TitleCharacter | null>(null);
+  const [state, setState] = useState<State>({ kind: 'idle', forId: shikimoriId });
+  const [selected, setSelected] = useState<{ forId: number; character: TitleCharacter } | null>(null);
   const sectionRef = useRef<HTMLElement>(null);
   const startedRef = useRef(false);
+  const requestRef = useRef(0);
+  const currentIdRef = useRef(shikimoriId);
 
   const load = () => {
-    setState({ kind: 'loading' });
-    fetchTitleCharacters(shikimoriId)
-      .then((data) => setState({ kind: 'ready', data }))
-      .catch(() => setState({ kind: 'error' }));
+    const forId = shikimoriId;
+    const token = ++requestRef.current;
+    setState({ kind: 'loading', forId });
+    fetchTitleCharacters(forId)
+      .then((data) => {
+        // Гонка: ответ прежнего тайтла или устаревшего повтора не
+        // перезаписывает текущее состояние.
+        if (token !== requestRef.current || currentIdRef.current !== forId) return;
+        setState({ kind: 'ready', forId, data });
+      })
+      .catch(() => {
+        if (token !== requestRef.current || currentIdRef.current !== forId) return;
+        setState({
+          kind: 'ready',
+          forId,
+          data: { status: 'error', retryable: true, characters: [], degraded: false },
+        });
+      });
   };
 
   // Ленивый старт: блок ниже плеера, запрос не конкурирует с потоками.
+  // Смена тайтла — полный сброс: started, выбор, состояние и observer
+  // прежнего тайтла не должны блокировать или подменять новый запрос.
   useEffect(() => {
+    currentIdRef.current = shikimoriId;
+    startedRef.current = false;
+    requestRef.current += 1;
+    setSelected(null);
+    setState({ kind: 'idle', forId: shikimoriId });
     const section = sectionRef.current;
     if (!section || typeof IntersectionObserver === 'undefined') {
-      if (!startedRef.current) { startedRef.current = true; load(); }
-      return;
+      startedRef.current = true;
+      load();
+      return () => { requestRef.current += 1; };
     }
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting) && !startedRef.current) {
@@ -50,11 +77,18 @@ export function TitleCharacters({ shikimoriId }: { shikimoriId: number }) {
       }
     }, { rootMargin: '400px 0px' });
     observer.observe(section);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      requestRef.current += 1;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shikimoriId]);
 
-  const busy = state.kind === 'idle' || state.kind === 'loading';
+  // До эффекта сброса рендер с новым id не показывает данные прежнего.
+  const current = state.forId === shikimoriId ? state : null;
+  const busy = current === null || current.kind !== 'ready';
+  const view = current?.kind === 'ready' ? charactersView(current.data) : null;
+  const selectedCharacter = selected?.forId === shikimoriId ? selected.character : null;
 
   return (
     <section
@@ -65,7 +99,7 @@ export function TitleCharacters({ shikimoriId }: { shikimoriId: number }) {
       data-testid="title-characters"
     >
       <h2 id="characters-title" className="section-title">Персонажи</h2>
-      {busy ? (
+      {busy || !view || current?.kind !== 'ready' ? (
         <>
           <p className="sr-only" role="status">Загружаем персонажей…</p>
           <div className="character-grid" aria-hidden="true">
@@ -78,44 +112,50 @@ export function TitleCharacters({ shikimoriId }: { shikimoriId: number }) {
             ))}
           </div>
         </>
-      ) : state.kind === 'error' ? (
-        <p className="muted character-quiet" data-testid="characters-error">
-          Персонажи не загрузились.{' '}
-          <button type="button" className="btn btn-ghost character-retry" onClick={load}>
-            Повторить
-          </button>
+      ) : view.kind === 'error' ? (
+        <p className="muted character-quiet" role="alert" data-testid="characters-error">
+          Персонажи не загрузились.{view.showRetry ? ' ' : null}
+          {view.showRetry ? (
+            <button
+              type="button"
+              className="btn btn-ghost character-retry"
+              data-testid="characters-retry"
+              onClick={load}
+            >
+              Повторить
+            </button>
+          ) : null}
         </p>
-      ) : state.data.characters.length === 0 ? (
+      ) : view.kind === 'empty' ? (
         <p className="muted character-quiet" data-testid="characters-empty">
-          {state.data.degraded
-            ? 'Персонажи временно недоступны: данные Shikimori сейчас не отдаются.'
-            : 'Для этого тайтла персонажи пока не указаны.'}
+          Для этого тайтла персонажи пока не указаны.
         </p>
       ) : (
         <>
           <CharacterGroups
-            characters={state.data.characters}
-            onSelect={setSelected}
+            key={shikimoriId}
+            characters={current.data.characters}
+            onSelect={(character) => setSelected({ forId: shikimoriId, character })}
           />
-          {state.data.degraded ? (
+          {view.degraded ? (
             <p className="muted small character-quiet" data-testid="characters-degraded">
-              Список может быть неполным: часть данных Shikimori временно недоступна.
+              Список может быть неполным: часть данных временно недоступна.
             </p>
           ) : null}
         </>
       )}
 
       <AppDialog
-        open={selected !== null}
+        open={selectedCharacter !== null}
         onOpenChange={(open) => { if (!open) setSelected(null); }}
-        title={selected ? characterName(selected) : 'Персонаж'}
+        title={selectedCharacter ? characterName(selectedCharacter) : 'Персонаж'}
         testId="character-dialog"
         className="character-dialog"
-        footer={selected ? (
+        footer={selectedCharacter ? (
           <>
             <a
               className="btn btn-ghost"
-              href={`https://shikimori.one/characters/${selected.id}`}
+              href={`https://shikimori.one/characters/${selectedCharacter.id}`}
               target="_blank"
               rel="noreferrer"
             >
@@ -132,7 +172,7 @@ export function TitleCharacters({ shikimoriId }: { shikimoriId: number }) {
           </>
         ) : undefined}
       >
-        {selected ? <CharacterDetails character={selected} /> : null}
+        {selectedCharacter ? <CharacterDetails character={selectedCharacter} /> : null}
       </AppDialog>
     </section>
   );
