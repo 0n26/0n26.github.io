@@ -1,11 +1,12 @@
 // Общие соц-компоненты (0N2-94): карточка участника, кнопки дружбы,
 // списки/активность/статистика профиля. Экраны страниц сюда не импортируются.
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import { normalizeRole, roleLabel } from '../app/admin';
 import { animePath, memberPath } from '../app/router';
 import {
   LIST_STATUSES, LIST_STATUS_LABELS, closedSectionText, displayNameOf,
+  removeFriendConfirmText,
   episodesLabel, fetchCatalogTitleMap, formatActivity, formatMeanScore,
   formatSocialDate, groupListsByStatus, socialErrorMessage,
   type ActivityItem, type CatalogTitleRef, type FriendAction,
@@ -53,14 +54,32 @@ export function FriendshipButtons({ friendship, name, onAction }: {
 }) {
   const [busy, setBusy] = useState<FriendAction | null>(null);
   const [error, setError] = useState('');
+  // Удаление из друзей — редкое разрушительное действие: сначала тихое
+  // подтверждение на месте, фокус на безопасной «Отмене», отмена
+  // возвращает фокус на кнопку удаления.
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
+  const removeRef = useRef<HTMLButtonElement>(null);
+  const cancelRemoveRef = useRef<HTMLButtonElement>(null);
 
-  const run = async (action: FriendAction) => {
+  useEffect(() => {
+    if (confirmingRemove) cancelRemoveRef.current?.focus();
+  }, [confirmingRemove]);
+
+  const cancelRemove = () => {
+    setConfirmingRemove(false);
+    // Кнопка удаления вернётся в DOM после рендера.
+    window.requestAnimationFrame(() => removeRef.current?.focus());
+  };
+
+  const run = async (action: FriendAction): Promise<boolean> => {
     setBusy(action);
     setError('');
     try {
       await onAction(action);
+      return true;
     } catch (e) {
       setError(socialErrorMessage(e));
+      return false;
     } finally {
       setBusy(null);
     }
@@ -95,12 +114,36 @@ export function FriendshipButtons({ friendship, name, onAction }: {
               {busy === 'decline' ? 'Отклоняем…' : 'Отклонить'}
             </button>
           </>
+        ) : confirmingRemove ? (
+          <span className="friendship-confirm" role="group"
+            aria-label={removeFriendConfirmText(name)}>
+            <span className="friendship-confirm-text">
+              {removeFriendConfirmText(name)}
+            </span>
+            <button type="button" className="btn btn-ghost btn-small btn-danger"
+              disabled={busy !== null}
+              aria-label={`Подтвердить: удалить ${name} из друзей`}
+              data-testid="friendship-remove-confirm"
+              onClick={() => void run('remove').then((ok) => { if (ok) setConfirmingRemove(false); })}>
+              {busy === 'remove' ? 'Удаляем…' : 'Да, удалить'}
+            </button>
+            <button type="button" ref={cancelRemoveRef}
+              className="btn btn-ghost btn-small" disabled={busy !== null}
+              aria-label={`Отменить удаление ${name} из друзей`}
+              data-testid="friendship-remove-cancel"
+              onClick={cancelRemove}>
+              Отмена
+            </button>
+          </span>
         ) : (
           <>
             <span className="badge friendship-badge friendship-badge-friends">Друзья</span>
-            <button type="button" className="btn btn-ghost btn-small friendship-remove" disabled={busy !== null}
-              aria-label={`Удалить ${name} из друзей`} onClick={() => void run('remove')}>
-              {busy === 'remove' ? 'Удаляем…' : 'Удалить из друзей'}
+            <button type="button" ref={removeRef}
+              className="btn btn-ghost btn-small friendship-remove" disabled={busy !== null}
+              aria-label={`Удалить ${name} из друзей`}
+              data-testid="friendship-remove"
+              onClick={() => setConfirmingRemove(true)}>
+              Удалить из друзей
             </button>
           </>
         )}
@@ -118,7 +161,8 @@ export function MemberRow({ card, children }: {
   const name = displayNameOf(card);
   return (
     <li className="member-row">
-      <a className="member-main" href={card.friendship === 'self' ? '/profile' : memberPath(card.id)}>
+      <a className="member-main" href={card.friendship === 'self' ? '/profile' : memberPath(card.id)}
+        aria-label={`Открыть профиль: ${name}`}>
         <MemberAvatar person={card} />
         <span className="member-text">
           <span className="member-name">{name}</span>
@@ -126,6 +170,9 @@ export function MemberRow({ card, children }: {
           {card.statusLine ? (
             <span className="muted small member-status">{card.statusLine}</span>
           ) : null}
+          <span className="member-profile-hint" aria-hidden="true">
+            Открыть профиль <span className="member-profile-chevron">›</span>
+          </span>
         </span>
       </a>
       <RoleBadge role={card.role} />
