@@ -20,6 +20,7 @@ import {
   type CatalogVersionResponse,
 } from './catalog';
 import { catalogIndexFor, fuzzyPositions, searchTokens } from './catalog-index';
+import { foldSearchText } from './search-translit';
 
 /** Локальная копия снимка каталога целиком. */
 export interface CatalogSnapshotData {
@@ -338,20 +339,22 @@ export interface LocalCatalogFilters {
 }
 
 /**
- * Поиск и фильтры по локальной копии с той же семантикой, что backend
- * /index и /search: q — подстрока без учёта регистра в ru/en/original,
- * год — равенство, тип/статус/жанр — равенство без учёта регистра.
- * Порядок — порядок снимка, как в ответах backend. Названия нормализует
- * поисковый индекс один раз на снимок (catalog-index.ts).
+ * Поиск и фильтры по локальной копии: q — подстрока без учёта регистра
+ * в ru/en/original и их транслит/ромадзи-вариантах из поискового индекса
+ * («ataka titanov» находит «Атаку титанов», «шингеки» — Shingeki,
+ * «soso» и «sōsō» — Sousou), год — равенство, тип/статус/жанр —
+ * равенство без учёта регистра. Порядок — порядок снимка, как в ответах
+ * backend. Названия нормализует поисковый индекс один раз на снимок
+ * (catalog-index.ts), запрос сворачивается той же foldSearchText.
  * Если точный поиск пуст, второй проход ищет с опечатками по словам
- * названия («фрирн» находит Фрирен): точные результаты опечатки не
- * разбавляют, а пустой экран при одной опечатке больше не тупик.
+ * названия и их вариантам («фрирн» находит Фрирен): точные результаты
+ * опечатки не разбавляют, а пустой экран при одной опечатке не тупик.
  */
 export function filterCatalogItems(
   items: CanonicalTitle[],
   filters: LocalCatalogFilters,
 ): CanonicalTitle[] {
-  const q = filters.q?.trim().toLowerCase() ?? '';
+  const q = foldSearchText(filters.q?.trim() ?? '');
   const year = filters.year ? Number(filters.year) : null;
   const type = filters.type?.toLowerCase() ?? null;
   const genre = filters.genre?.toLowerCase() ?? null;
@@ -367,7 +370,7 @@ export function filterCatalogItems(
   };
   const exact: CanonicalTitle[] = [];
   index.entries.forEach((entry, position) => {
-    if (passes(position) && (!q || entry.haystacks.some((name) => name.includes(q)))) {
+    if (passes(position) && (!q || entry.haystack.includes(q))) {
       exact.push(entry.title);
     }
   });

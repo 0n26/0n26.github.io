@@ -1,12 +1,17 @@
 // Локальный поисковый индекс снимка каталога: названия нормализуются один
 // раз на версию снимка, а не на каждый запрос. Точный поиск идёт по
 // готовому haystack, fuzzy — по уникальным токенам инвертированного
-// индекса вместо перетокенизации всех карточек.
+// индекса вместо перетокенизации всех карточек. Транслит и ромадзи-
+// варианты названий (search-translit.ts) кладутся в тот же индекс при
+// построении: запрос не расширяется, опечатки поверх вариантов ловит
+// тот же fuzzy-проход.
 import type { CanonicalTitle } from './catalog';
+import { foldSearchText, nameSearchVariants, tokenSearchVariants } from './search-translit';
 
 export interface CatalogIndexEntry {
   title: CanonicalTitle;
-  haystacks: string[];
+  /** Все варианты названий одной строкой через \n: один includes на карточку. */
+  haystack: string;
   tokens: string[];
   genres: Set<string>;
   type: string | null;
@@ -20,16 +25,41 @@ export interface CatalogIndex {
 }
 
 export function searchTokens(text: string): string[] {
-  return text.toLowerCase().replace(/ё/g, 'е').split(/[^a-zа-я0-9]+/i).filter(Boolean);
+  return foldSearchText(text).split(/[^a-zа-я0-9]+/).filter(Boolean);
 }
 
-function entryOf(title: CanonicalTitle): CatalogIndexEntry {
+function entryOf(
+  title: CanonicalTitle,
+  variantCache: Map<string, string[]>,
+  nameCache: Map<string, string[]>,
+): CatalogIndexEntry {
   const names = [title.titles.ru, title.titles.en, title.titles.original]
     .filter((name): name is string => Boolean(name));
+  const tokens = new Set<string>();
+  for (const token of names.flatMap(searchTokens)) {
+    tokens.add(token);
+    // Варианты считаются на уникальный токен, а не на каждое вхождение:
+    // словарь названий на порядки меньше числа карточек.
+    let variants = variantCache.get(token);
+    if (!variants) {
+      variants = tokenSearchVariants(token);
+      variantCache.set(token, variants);
+    }
+    for (const variant of variants) tokens.add(variant);
+  }
+  const haystacks = new Set<string>();
+  for (const name of names) {
+    let variants = nameCache.get(name);
+    if (!variants) {
+      variants = nameSearchVariants(name);
+      nameCache.set(name, variants);
+    }
+    for (const variant of variants) haystacks.add(variant);
+  }
   return {
     title,
-    haystacks: names.map((name) => name.toLowerCase()),
-    tokens: [...new Set(names.flatMap(searchTokens))],
+    haystack: [...haystacks].join('\n'),
+    tokens: [...tokens],
     genres: new Set(title.genres.map((genre) => genre.toLowerCase())),
     type: title.type?.toLowerCase() ?? null,
     status: title.status?.toLowerCase() ?? null,
@@ -37,7 +67,9 @@ function entryOf(title: CanonicalTitle): CatalogIndexEntry {
 }
 
 export function buildCatalogIndex(items: CanonicalTitle[]): CatalogIndex {
-  const entries = items.map(entryOf);
+  const variantCache = new Map<string, string[]>();
+  const nameCache = new Map<string, string[]>();
+  const entries = items.map((title) => entryOf(title, variantCache, nameCache));
   const tokenPositions = new Map<string, number[]>();
   entries.forEach((entry, position) => {
     for (const token of entry.tokens) {
