@@ -27,8 +27,8 @@ const FRIEREN_EP1 = {
 describe('parseSkipTimes', () => {
   it('разбирает живой ответ Фрирен в сегменты op и ed', () => {
     expect(parseSkipTimes(FRIEREN_EP1)).toEqual([
-      { kind: 'op', start: 3.221, end: 93.221 },
-      { kind: 'ed', start: 1378.647, end: 1470 },
+      { kind: 'op', start: 3.221, end: 93.221, episodeLength: 1559.949 },
+      { kind: 'ed', start: 1378.647, end: 1470, episodeLength: 1470.1013 },
     ]);
   });
 
@@ -62,6 +62,37 @@ describe('activeSkipSegment', () => {
     const late = [{ kind: 'op' as const, start: 900, end: 990 }];
     expect(activeSkipSegment(late, 950, 1423)).toBeNull();
     expect(activeSkipSegment(late, 950, null)?.kind).toBe('op');
+  });
+
+  it('реальные перекрытия AniSkip: эндинг в начале серии кнопкой не становится', () => {
+    // Живые ответы 2026-12-20: Атака титанов ep.1 и Jujutsu Kaisen ep.1 —
+    // mixed-ed в первой половине серии, рядом настоящий опенинг.
+    const aot = [
+      { kind: 'mixed-ed' as const, start: 24.4, end: 114.4, episodeLength: 1464 },
+      { kind: 'op' as const, start: 47.4, end: 137.4, episodeLength: 1540 },
+      { kind: 'mixed-op' as const, start: 75, end: 135, episodeLength: 1420 },
+      { kind: 'ed' as const, start: 1342.8, end: 1430.6, episodeLength: 1447 },
+    ];
+    expect(activeSkipSegment(aot, 30, 1440)).toBeNull();
+    expect(activeSkipSegment(aot, 60, 1440)?.kind).toBe('op');
+    expect(activeSkipSegment(aot, 90, 1440)?.kind).toBe('op');
+    expect(activeSkipSegment(aot, 1400, 1440)?.kind).toBe('ed');
+    const jjk = [
+      { kind: 'op' as const, start: 54.7, end: 145.1, episodeLength: 1435 },
+      { kind: 'mixed-ed' as const, start: 224, end: 314, episodeLength: 1492 },
+      { kind: 'ed' as const, start: 1338.3, end: 1428.3, episodeLength: 1435 },
+    ];
+    expect(activeSkipSegment(jjk, 260, 1435)).toBeNull();
+  });
+
+  it('перекрывающиеся варианты опенинга: чистый тип важнее смешанного', () => {
+    // Фрирен ep.1 живой ответ: op 3–93 и mixed-op 59–149.
+    const frieren = [
+      { kind: 'op' as const, start: 3.2, end: 93.2, episodeLength: 1560 },
+      { kind: 'mixed-op' as const, start: 58.7, end: 148.7, episodeLength: 1470 },
+    ];
+    expect(activeSkipSegment(frieren, 70, 1423)?.kind).toBe('op');
+    expect(activeSkipSegment(frieren, 120, 1423)?.kind).toBe('mixed-op');
   });
 });
 
@@ -108,5 +139,21 @@ describe('fetchSkipSegments', () => {
     const fetchFn = vi.fn(async () => { throw new Error('offline'); });
     await expect(fetchSkipSegments(52991, 2, fetchFn as never, 1000))
       .resolves.toEqual([]);
+  });
+
+  it('сбой сети и 5xx не кэшируются пустотой на сутки', async () => {
+    const flaky = vi.fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(new Response(JSON.stringify(FRIEREN_EP1)));
+    expect(await fetchSkipSegments(52991, 3, flaky as never, 1000)).toEqual([]);
+    expect(await fetchSkipSegments(52991, 3, flaky as never, 2000)).toHaveLength(2);
+    expect(flaky).toHaveBeenCalledTimes(2);
+
+    const fiveHundred = vi.fn()
+      .mockResolvedValueOnce(new Response('err', { status: 503 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(FRIEREN_EP1)));
+    expect(await fetchSkipSegments(52991, 4, fiveHundred as never, 1000)).toEqual([]);
+    expect(await fetchSkipSegments(52991, 4, fiveHundred as never, 2000)).toHaveLength(2);
+    expect(fiveHundred).toHaveBeenCalledTimes(2);
   });
 });

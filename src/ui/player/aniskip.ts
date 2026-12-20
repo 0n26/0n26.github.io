@@ -18,6 +18,8 @@ export interface SkipSegment {
   kind: SkipKind;
   start: number;
   end: number;
+  /** Длина разреза, по которому размечали сегмент, если API её дал. */
+  episodeLength?: number;
 }
 
 export const SKIP_LABELS: Record<SkipKind, string> = {
@@ -97,6 +99,7 @@ export function parseSkipTimes(raw: unknown): SkipSegment[] {
     const row = item as {
       skipType?: unknown;
       interval?: { startTime?: unknown; endTime?: unknown };
+      episodeLength?: unknown;
     };
     if (typeof row.skipType !== 'string' || !SKIP_KINDS.includes(row.skipType)) {
       continue;
@@ -106,32 +109,59 @@ export function parseSkipTimes(raw: unknown): SkipSegment[] {
     if (typeof start !== 'number' || typeof end !== 'number') continue;
     if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
     if (start < 0 || end <= start || end - start > 600) continue;
-    segments.push({ kind: row.skipType as SkipKind, start, end });
+    const episodeLength = typeof row.episodeLength === 'number'
+      && Number.isFinite(row.episodeLength) && row.episodeLength > 0
+      ? row.episodeLength
+      : undefined;
+    segments.push({
+      kind: row.skipType as SkipKind, start, end,
+      ...(episodeLength ? { episodeLength } : {}),
+    });
   }
   return segments.sort((a, b) => a.start - b.start);
 }
 
 /**
- * Сегмент, в котором сейчас находится секунда просмотра. Санити против
- * чужого разреза: сегмент целиком внутри длительности (эндинг может
- * упираться в конец), опенинг/рекап не начинаются глубже середины серии.
+ * Сегмент, в котором сейчас находится секунда просмотра. Проверка на
+ * реальных сериях 2026-12-20 показала, что AniSkip отдаёт несколько
+ * вариантов разметки одной серии под разные разрезы, и они перекрываются:
+ * у Фрирен ep.1 op 3–93 и mixed-op 59–149, у Атаки титанов ep.1
+ * mixed-ed 24–114 в самом начале, у Jujutsu Kaisen ep.1 mixed-ed
+ * 224–314. Поэтому санити симметричная: опенинг/рекап не начинаются
+ * глубже середины, эндинг не начинается раньше середины. Из оставшихся
+ * перекрывающихся кандидатов предпочитаем чистый тип смешанному, затем
+ * разрез, ближайший по длине к фактической длительности серии.
  */
 export function activeSkipSegment(
   segments: readonly SkipSegment[],
   seconds: number,
   duration: number | null,
 ): SkipSegment | null {
-  for (const segment of segments) {
-    if (seconds < segment.start || seconds >= segment.end) continue;
-    if (duration && Number.isFinite(duration) && duration > 0) {
-      if (segment.start >= duration) continue;
-      const opening = segment.kind === 'op' || segment.kind === 'mixed-op'
-        || segment.kind === 'recap';
-      if (opening && segment.start > duration / 2) continue;
+  const knownDuration = duration && Number.isFinite(duration) && duration > 0
+    ? duration
+    : null;
+  const candidates = segments.filter((segment) => {
+    if (seconds < segment.start || seconds >= segment.end) return false;
+    if (!knownDuration) return true;
+    if (segment.start >= knownDuration) return false;
+    const opening = segment.kind === 'op' || segment.kind === 'mixed-op'
+      || segment.kind === 'recap';
+    return opening
+      ? segment.start <= knownDuration / 2
+      : segment.start >= knownDuration / 2;
+  });
+  candidates.sort((a, b) => {
+    const mixed = Number(a.kind.startsWith('mixed-'))
+      - Number(b.kind.startsWith('mixed-'));
+    if (mixed !== 0) return mixed;
+    if (knownDuration && a.episodeLength && b.episodeLength) {
+      const closeness = Math.abs(a.episodeLength - knownDuration)
+        - Math.abs(b.episodeLength - knownDuration);
+      if (closeness !== 0) return closeness;
     }
-    return segment;
-  }
-  return null;
+    return a.start - b.start;
+  });
+  return candidates[0] ?? null;
 }
 
 export function skipTimesUrl(malId: number, episode: number): string {
@@ -168,10 +198,22 @@ export async function fetchSkipSegments(
     const response = await fetchFn(skipTimesUrl(malId, episode), {
       credentials: 'omit',
       headers: { accept: 'application/json' },
+      // Замер 2026-12-20: живой AniSkip отвечает за 0,65–1,1 с. Висящий
+      // запрос не должен держать кнопку в неопределённости дольше 5 с.
+      signal: AbortSignal.timeout(5000),
     });
-    if (response.ok) segments = parseSkipTimes(await response.json());
+    if (response.ok) {
+      segments = parseSkipTimes(await response.json());
+    } else if (response.status !== 404) {
+      // 5xx и прочие сбои API — не «таймингов нет»: не кэшируем пустоту
+      // на сутки, следующая серия попробует снова. 404 — честный пустой
+      // ответ, он кэшируется ниже.
+      return [];
+    }
   } catch {
-    segments = [];
+    // Сеть/таймаут — тоже не кэшируем: раньше один сбой прятал кнопку
+    // пропуска на 24 часа из-за кэша пустого ответа.
+    return [];
   }
   const entry: CacheEntry = { at: now, segments };
   memoryCache.set(id, entry);
