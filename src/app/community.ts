@@ -67,6 +67,12 @@ export interface ReviewsData {
   items: Review[];
   summary: { recommended: number; notRecommended: number };
   myReview: Review | null;
+  nextCursor: string | null;
+}
+
+export interface CommentsPage {
+  items: TitleComment[];
+  nextCursor: string | null;
 }
 
 export interface TitleComment {
@@ -277,6 +283,7 @@ export function normalizeReviews(raw: unknown): ReviewsData {
         : items.filter((r) => !r.recommended).length,
     },
     myReview,
+    nextCursor: str(data.nextCursor, data.next_cursor, data.cursor),
   };
 }
 
@@ -301,6 +308,14 @@ export function normalizeComments(raw: unknown): TitleComment[] {
   return itemsOf(raw, 'comments')
     .map(normalizeComment)
     .filter((item): item is TitleComment => item !== null);
+}
+
+export function normalizeCommentsPage(raw: unknown): CommentsPage {
+  const data = asRecord(unwrap(raw));
+  return {
+    items: normalizeComments(raw),
+    nextCursor: str(data.nextCursor, data.next_cursor, data.cursor),
+  };
 }
 
 export function normalizeReport(raw: unknown): Report | null {
@@ -548,10 +563,13 @@ export type ReviewSort = 'helpful' | 'new';
 export async function fetchReviews(
   titleId: number,
   sort: ReviewSort = 'helpful',
+  cursor?: string | null,
 ): Promise<ReviewsData> {
+  const params = new URLSearchParams({ sort });
+  if (cursor) params.set('cursor', cursor);
   return normalizeReviews(
     await apiRequest<unknown>(
-      `/api/social/titles/${titleId}/reviews?sort=${sort}`,
+      `/api/social/titles/${titleId}/reviews?${params.toString()}`,
       { auth: true },
     ),
   );
@@ -595,9 +613,18 @@ export async function toggleReviewHelpful(
   return normalizeToggle(data, 'helpful');
 }
 
-export async function fetchComments(titleId: number): Promise<TitleComment[]> {
-  return normalizeComments(
-    await apiRequest<unknown>(`/api/social/titles/${titleId}/comments`, { auth: true }),
+export async function fetchComments(
+  titleId: number,
+  cursor?: string | null,
+): Promise<CommentsPage> {
+  const params = new URLSearchParams();
+  if (cursor) params.set('cursor', cursor);
+  const query = params.toString();
+  return normalizeCommentsPage(
+    await apiRequest<unknown>(
+      `/api/social/titles/${titleId}/comments${query ? `?${query}` : ''}`,
+      { auth: true },
+    ),
   );
 }
 

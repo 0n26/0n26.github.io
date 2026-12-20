@@ -234,6 +234,9 @@ export function TitleReviews({ shikimoriId }: { shikimoriId: number }) {
   const [error, setError] = useState<unknown>(null);
   const [helpfulError, setHelpfulError] = useState('');
   const [sort, setSort] = useState<ReviewSort>('helpful');
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState('');
   const sortName = useId();
   const helpfulBusy = useRef<Set<string>>(new Set());
 
@@ -242,6 +245,7 @@ export function TitleReviews({ shikimoriId }: { shikimoriId: number }) {
     try {
       const data = await fetchReviews(shikimoriId, sort);
       setItems(data.items);
+      setNextCursor(data.nextCursor);
       setSummary(data.summary);
       setMyReview(data.myReview
         ?? data.items.find((r) => isMine(r.author.id, r.mine)) ?? null);
@@ -255,11 +259,34 @@ export function TitleReviews({ shikimoriId }: { shikimoriId: number }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shikimoriId, sort]);
 
-  const refreshSummary = (list: Review[]) => {
-    setSummary({
-      recommended: list.filter((r) => r.recommended).length,
-      notRecommended: list.filter((r) => !r.recommended).length,
-    });
+  // Сводка — агрегат backend по всем отзывам, а не по загруженной странице:
+  // правка и удаление корректируют её дельтой, а не пересчётом страницы.
+  const adjustSummary = (was: boolean | null, now: boolean | null) => {
+    setSummary((prev) => ({
+      recommended: Math.max(0, prev.recommended
+        + (now === true ? 1 : 0) - (was === true ? 1 : 0)),
+      notRecommended: Math.max(0, prev.notRecommended
+        + (now === false ? 1 : 0) - (was === false ? 1 : 0)),
+    }));
+  };
+
+  const loadMore = async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    setMoreError('');
+    try {
+      const data = await fetchReviews(shikimoriId, sort, nextCursor);
+      setItems((prev) => {
+        const seen = new Set((prev ?? []).map((item) => item.id));
+        return [...(prev ?? []), ...data.items.filter((item) => !seen.has(item.id))];
+      });
+      setNextCursor(data.nextCursor);
+      setSummary(data.summary);
+    } catch (e) {
+      setMoreError(communityErrorMessage(e));
+    } finally {
+      setLoadingMore(false);
+    }
   };
 
   const onHelpful = (review: Review) => {
@@ -283,20 +310,22 @@ export function TitleReviews({ shikimoriId }: { shikimoriId: number }) {
   };
 
   const onChanged = (updated: Review) => {
-    setItems((prev) => {
-      const next = (prev ?? []).map((item) => (item.id === updated.id ? updated : item));
-      refreshSummary(next);
-      return next;
-    });
+    const was = items?.find((item) => item.id === updated.id)
+      ?? (myReview?.id === updated.id ? myReview : null);
+    if (was && was.recommended !== updated.recommended) {
+      adjustSummary(was.recommended, updated.recommended);
+    }
+    setItems((prev) => (prev ?? []).map(
+      (item) => (item.id === updated.id ? updated : item),
+    ));
     if (myReview?.id === updated.id) setMyReview(updated);
   };
 
   const onDeleted = (id: string) => {
-    setItems((prev) => {
-      const next = (prev ?? []).filter((item) => item.id !== id);
-      refreshSummary(next);
-      return next;
-    });
+    const was = items?.find((item) => item.id === id)
+      ?? (myReview?.id === id ? myReview : null);
+    if (was) adjustSummary(was.recommended, null);
+    setItems((prev) => (prev ?? []).filter((item) => item.id !== id));
     if (myReview?.id === id) setMyReview(null);
   };
 
@@ -363,17 +392,30 @@ export function TitleReviews({ shikimoriId }: { shikimoriId: number }) {
               Отзывов пока нет. Ваш может стать первым.
             </p>
           ) : (
-            <ul className="community-list">
-              {items.map((review) => (
-                <ReviewCard
-                  key={review.id}
-                  review={review}
-                  onHelpful={onHelpful}
-                  onChanged={onChanged}
-                  onDeleted={onDeleted}
-                />
-              ))}
-            </ul>
+            <>
+              <ul className="community-list">
+                {items.map((review) => (
+                  <ReviewCard
+                    key={review.id}
+                    review={review}
+                    onHelpful={onHelpful}
+                    onChanged={onChanged}
+                    onDeleted={onDeleted}
+                  />
+                ))}
+              </ul>
+              {moreError ? <p className="error" role="alert">{moreError}</p> : null}
+              {nextCursor ? (
+                <div className="feed-more">
+                  <button
+                    type="button" className="btn btn-ghost" disabled={loadingMore}
+                    data-testid="reviews-more" onClick={() => void loadMore()}
+                  >
+                    {loadingMore ? 'Загружаем…' : 'Показать ещё отзывы'}
+                  </button>
+                </div>
+              ) : null}
+            </>
           )}
         </>
       )}
@@ -537,14 +579,37 @@ function CommentCard({ comment, onChanged, onDeleted }: {
 
 export function TitleComments({ shikimoriId }: { shikimoriId: number }) {
   const [items, setItems] = useState<TitleComment[] | null>(null);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState('');
   const [error, setError] = useState<unknown>(null);
 
   const load = async () => {
     setError(null);
     try {
-      setItems(await fetchComments(shikimoriId));
+      const page = await fetchComments(shikimoriId);
+      setItems(page.items);
+      setNextCursor(page.nextCursor);
     } catch (e) {
       setError(e);
+    }
+  };
+
+  const loadMore = async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    setMoreError('');
+    try {
+      const page = await fetchComments(shikimoriId, nextCursor);
+      setItems((prev) => {
+        const seen = new Set((prev ?? []).map((item) => item.id));
+        return [...(prev ?? []), ...page.items.filter((item) => !seen.has(item.id))];
+      });
+      setNextCursor(page.nextCursor);
+    } catch (e) {
+      setMoreError(communityErrorMessage(e));
+    } finally {
+      setLoadingMore(false);
     }
   };
 
@@ -556,7 +621,7 @@ export function TitleComments({ shikimoriId }: { shikimoriId: number }) {
   return (
     <section aria-labelledby="comments-title" className="title-section" data-testid="title-comments">
       <h2 id="comments-title" className="section-title">
-        Комментарии{items ? ` · ${items.length}` : ''}
+        Комментарии{items ? ` · ${items.length}${nextCursor ? '+' : ''}` : ''}
       </h2>
       {error && !items ? (
         <CommunityError error={error} onRetry={() => void load()} />
@@ -572,7 +637,8 @@ export function TitleComments({ shikimoriId }: { shikimoriId: number }) {
               onSubmit={async (input) => {
                 const created = await createComment(shikimoriId, input);
                 if (created) {
-                  setItems((prev) => [...(prev ?? []), created]);
+                  // Список — новые сверху: свой комментарий тоже сверху.
+                  setItems((prev) => [created, ...(prev ?? [])]);
                 } else {
                   await load();
                 }
@@ -584,20 +650,33 @@ export function TitleComments({ shikimoriId }: { shikimoriId: number }) {
               Комментариев пока нет. Начните обсуждение.
             </p>
           ) : (
-            <ul className="community-list">
-              {items.map((comment) => (
-                <CommentCard
-                  key={comment.id}
-                  comment={comment}
-                  onChanged={(updated) => setItems((prev) => (
-                    (prev ?? []).map((item) => (item.id === updated.id ? updated : item))
-                  ))}
-                  onDeleted={(id) => setItems((prev) => (
-                    (prev ?? []).filter((item) => item.id !== id)
-                  ))}
-                />
-              ))}
-            </ul>
+            <>
+              <ul className="community-list">
+                {items.map((comment) => (
+                  <CommentCard
+                    key={comment.id}
+                    comment={comment}
+                    onChanged={(updated) => setItems((prev) => (
+                      (prev ?? []).map((item) => (item.id === updated.id ? updated : item))
+                    ))}
+                    onDeleted={(id) => setItems((prev) => (
+                      (prev ?? []).filter((item) => item.id !== id)
+                    ))}
+                  />
+                ))}
+              </ul>
+              {moreError ? <p className="error" role="alert">{moreError}</p> : null}
+              {nextCursor ? (
+                <div className="feed-more">
+                  <button
+                    type="button" className="btn btn-ghost" disabled={loadingMore}
+                    data-testid="comments-more" onClick={() => void loadMore()}
+                  >
+                    {loadingMore ? 'Загружаем…' : 'Показать ещё комментарии'}
+                  </button>
+                </div>
+              ) : null}
+            </>
           )}
         </>
       )}
