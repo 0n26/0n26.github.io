@@ -148,7 +148,22 @@ const catalogBlock = {
   voices: { distinct: 55, releasesWithVoice: 1500, top: [] },
   matching: {
     queue: { total: 4, pending: 4, resolved: 21, rejected: 36, bySource: [] },
-    links: { total: 1600, auto: 1500, manual: 100, distinctTitles: 1200, avgConfidence: 0.97, bySource: [] },
+    links: {
+      total: 1600, auto: 1500, manual: 100, distinctTitles: 1200, avgConfidence: 0.97,
+      bySource: [{
+        source: 'aniliberty', total: 1600, auto: 1500, manual: 100, titles: 1200,
+        avgConfidence: 0.97, lowConfidence: 12, linkedPercent: 97.5,
+      }],
+    },
+    quality: {
+      knownReleases: 1640, linkedPercent: 97.6, autoPercent: 93.8, manualPercent: 6.3,
+      lowConfidence: 12, lowConfidencePercent: 0.8,
+      confidenceBuckets: [{ key: '0.98+', count: 1400 }],
+      queueResolutionPercent: 36.8, pendingPercent: 0.2,
+      oldestPendingAt: '2026-12-01T00:00:00.000Z',
+      pendingOlderThan7Days: 3, pendingOlderThan30Days: 0,
+      titlesWithReleasesPercent: 99.1,
+    },
   },
   errors: [],
   providers: {
@@ -212,6 +227,12 @@ describe('клиент админки по контракту', () => {
 
     const catalog = await fetchAdminCatalog();
     expect(catalog.catalog?.matching.queue.pending).toBe(4);
+    expect(catalog.catalog?.matching.quality).toMatchObject({
+      linkedPercent: 97.6, lowConfidence: 12, pendingOlderThan7Days: 3,
+    });
+    expect(catalog.catalog?.matching.links.bySource[0]).toMatchObject({
+      linkedPercent: 97.5, lowConfidence: 12,
+    });
 
     const system = await fetchAdminSystem();
     expect(system.providers[0].provider).toBe('kodik');

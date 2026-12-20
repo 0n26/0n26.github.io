@@ -45,6 +45,22 @@ export interface AnalyticsProviderRow {
   countingSince: string | null;
 }
 
+export interface MatchingQuality {
+  knownReleases: number;
+  linkedPercent: number | null;
+  autoPercent: number | null;
+  manualPercent: number | null;
+  lowConfidence: number;
+  lowConfidencePercent: number | null;
+  confidenceBuckets: { key: string; count: number }[];
+  queueResolutionPercent: number | null;
+  pendingPercent: number | null;
+  oldestPendingAt: string | null;
+  pendingOlderThan7Days: number;
+  pendingOlderThan30Days: number;
+  titlesWithReleasesPercent: number | null;
+}
+
 export interface CatalogAnalytics {
   snapshot: {
     present: boolean;
@@ -73,8 +89,14 @@ export interface CatalogAnalytics {
     links: {
       total: number; auto: number; manual: number; distinctTitles: number;
       avgConfidence: number | null;
-      bySource: { source: string; total: number; auto: number; manual: number; titles: number }[];
+      bySource: {
+        source: string; total: number; auto: number; manual: number; titles: number;
+        avgConfidence?: number | null; lowConfidence?: number;
+        linkedPercent?: number | null;
+      }[];
     };
+    /** Качество связок долями; optional — старый backend без блока читается. */
+    quality?: MatchingQuality | null;
   };
   errors: { source: string; message: string; at: string }[];
   providers: { items: AnalyticsProviderRow[] };
@@ -161,4 +183,10 @@ export function percentOfLimit(used: number | null | undefined, limit: number): 
   if (used === null || used === undefined || !limit) return null;
   const percent = (used / limit) * 100;
   return `${percent.toLocaleString('ru-RU', { maximumFractionDigits: percent >= 10 ? 0 : 2 })}% лимита`;
+}
+
+/** Процент с одним знаком; null/мусор — честный прочерк. */
+export function formatPercent(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '—';
+  return `${value.toLocaleString('ru-RU', { maximumFractionDigits: 1 })}%`;
 }
