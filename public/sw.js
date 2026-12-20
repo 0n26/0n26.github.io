@@ -41,6 +41,17 @@ const POSTER_MAX_BYTES = 50331648; // 48 МиБ
 const POSTER_MAX_SINGLE_BYTES = 2097152; // 2 МиБ
 const POSTER_MAX_OPAQUE_ENTRIES = 60;
 const POSTER_OPAQUE_ESTIMATED_BYTES = 524288; // 512 КиБ
+// SYNC: src/app/sw-rules.ts POSTER_REVALIDATE_MS / POSTER_TRIM_EVERY_WRITES.
+const POSTER_REVALIDATE_MS = 604800000; // 7 дней
+const POSTER_TRIM_EVERY_WRITES = 20;
+function shouldRevalidatePoster(dateHeader, now = Date.now()) {
+  if (!dateHeader) return true;
+  const cachedAt = Date.parse(dateHeader);
+  return !Number.isFinite(cachedAt) || now - cachedAt >= POSTER_REVALIDATE_MS;
+}
+function shouldTrimPosterCache(entryCount, writesSinceTrim) {
+  return entryCount > POSTER_MAX_ENTRIES || writesSinceTrim >= POSTER_TRIM_EVERY_WRITES;
+}
 
 const SHELL = [
   '/',
@@ -176,6 +187,7 @@ async function trimPosterCache(cache) {
 // Записи и вытеснение сериализуем: страница каталога грузит десятки
 // постеров разом, параллельные trim-ы гонялись бы за одними ключами.
 let posterWriteChain = Promise.resolve();
+let posterWritesSinceTrim = 0;
 function queuePosterWrite(task) {
   posterWriteChain = posterWriteChain.then(task, task).catch(() => {});
   return posterWriteChain;
@@ -193,7 +205,12 @@ async function storePoster(cache, key, res) {
     }
   }
   await cache.put(key, res);
-  await trimPosterCache(cache);
+  posterWritesSinceTrim += 1;
+  // Полный скан кэша пачками, а не после каждого постера страницы.
+  if (shouldTrimPosterCache((await cache.keys()).length, posterWritesSinceTrim)) {
+    posterWritesSinceTrim = 0;
+    await trimPosterCache(cache);
+  }
 }
 
 // Хосты, где CORS-проба уже падала, а no-cors сработал: не дёргаем их
@@ -257,6 +274,8 @@ async function posterFetch(request, url, registerBackground) {
   }
 
   if (cached) {
+    // Свежий кэшированный постер сеть не дёргает вовсе.
+    if (!shouldRevalidatePoster(cached.headers.get('date'))) return cached;
     // Сеть ревалидации не сериализуем (десятки постеров страницы), в
     // очередь ставим только саму запись в кэш с вытеснением.
     registerBackground((async () => {

@@ -31,6 +31,8 @@ import {
   shouldCacheCatalogResponse,
   shouldCachePosterResponse,
   shouldFallbackToCatalogCache,
+  shouldRevalidatePoster,
+  shouldTrimPosterCache,
 } from '../src/app/sw-rules';
 
 const SELF = 'https://0n26.pages.dev';
@@ -317,6 +319,8 @@ describe('public/sw.js синхронизирован с sw-rules.ts', () => {
     expect(sw).toContain("request.destination !== 'image'");
     expect(sw).toContain('isPosterRequest(request, url)');
     expect(sw).toContain('planPosterEviction(entries)');
+    expect(sw).toContain('shouldRevalidatePoster(cached.headers.get');
+    expect(sw).toContain('shouldTrimPosterCache(');
     expect(sw).toContain("res.type === 'opaque'");
   });
 });
@@ -344,5 +348,21 @@ describe('public/manifest.webmanifest', () => {
   it('shortcuts ведут на реальные маршруты, скриншоты не выдуманы', () => {
     expect(manifest.shortcuts?.map((s) => s.url)).toEqual(['/', '/schedule', '/profile']);
     expect(manifest.screenshots).toBeUndefined();
+  });
+});
+
+
+describe('sw-rules: экономные постеры', () => {
+  it('свежий постер не ревалидирует, старый и без даты — да', () => {
+    const now = Date.parse('2026-12-20T00:00:00Z');
+    expect(shouldRevalidatePoster('Sat, 19 Dec 2026 00:00:00 GMT', now)).toBe(false);
+    expect(shouldRevalidatePoster('Sat, 12 Dec 2026 00:00:00 GMT', now)).toBe(true);
+    expect(shouldRevalidatePoster(null, now)).toBe(true);
+  });
+
+  it('trim пачками или при превышении числа записей', () => {
+    expect(shouldTrimPosterCache(60, 1)).toBe(false);
+    expect(shouldTrimPosterCache(60, 20)).toBe(true);
+    expect(shouldTrimPosterCache(241, 1)).toBe(true);
   });
 });
