@@ -55,7 +55,16 @@ Vite + Preact + TypeScript, Chakra UI 3 и Video.js React через `preact/com
   товара восстанавливается при чтении по `SHOP_ITEM_LABELS` в
   `src/app/economy.ts`, внутренние коды участнику не показываются), страница
   `/feed` и жалобы `/admin/reports` (moderator+) — ленивые чанки,
-  отзывы/комментарии на тайтле — ленивый `src/ui/TitleCommunity.tsx`.
+  отзывы/комментарии на тайтле — ленивый `src/ui/TitleCommunity.tsx`
+  (разделы-якоря `#reviews`/`#comments`). Под шапкой тайтла — карточка
+  описания и быстрые переходы со счётчиками `src/ui/TitleIntro.tsx`:
+  описание абзацами, длинное — line-clamp 6/5 с кнопкой только при реальном
+  переполнении (измерение scrollHeight), ссылка Shikimori в заголовке
+  карточки (без описания карточки нет, ссылка остаётся в шапке); счётчики —
+  лёгкий клиент `src/app/community-summary.ts`
+  (`GET /api/social/titles/:id/community-summary`, сессия обязательна,
+  comments только title context; битый ответ — прочерк и повтор, не нули;
+  запрос плеер не блокирует, ответ прежнего тайтла отбрасывается).
   Персонажи тайтла: клиент `src/app/characters.ts`
   (`GET /api/catalog/title/<id>/characters`, контракт
   `{status: ok|empty|error, retryable, characters, degraded?}`: пусто и
