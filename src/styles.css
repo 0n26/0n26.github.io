@@ -330,7 +330,12 @@ a:hover { color: var(--accent-hover); }
 .badge-link { display: inline-flex; align-items: center; min-height: 28px; }
 .badge-link:hover { color: var(--accent); border-color: var(--accent); }
 .badge-today { background: var(--accent); color: var(--on-accent); border-color: transparent; }
-.load-more { display: flex; justify-content: center; margin-top: 32px; }
+.load-more {
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  margin-top: 32px;
+}
+.load-more .btn { min-width: min(320px, 100%); }
+.load-more-shown { margin: 0; font-variant-numeric: tabular-nums; }
 
 .continue-block { margin: 24px 0 8px; }
 .continue-row {

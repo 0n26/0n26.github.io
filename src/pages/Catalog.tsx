@@ -24,6 +24,10 @@ import {
 import {
   CATALOG_SORT_ITEMS, catalogSortHint, parseCatalogSort, sortCatalogItems, type CatalogSort,
 } from '../app/catalog-sort';
+import {
+  catalogLoadMoreAriaLabel, catalogLoadMoreLabel, catalogShownLabel,
+  formatCatalogCount,
+} from '../app/catalog-pagination';
 import { formatTime, listContinue, type WatchPosition } from '../app/positions';
 import { animePath } from '../app/router';
 import { AppSelect } from '../ui/overlays/Select';
@@ -508,7 +512,7 @@ export function CatalogPage() {
       ) : (
         <>
           <p className="muted small" role="status">
-            {filters.q.trim() ? 'Найдено' : 'Тайтлов в каталоге'}: {total}
+            {filters.q.trim() ? 'Найдено' : 'Тайтлов в каталоге'}: {formatCatalogCount(total)}
           </p>
           <div className="poster-grid" data-testid="catalog-grid">
             {items.map((title, index) => (
@@ -529,19 +533,26 @@ export function CatalogPage() {
               </button>
             </p>
           ) : null}
-          {items.length < total ? (
-            <div className="load-more">
+          <div className="load-more">
+            {catalogLoadMoreLabel(items.length, total, PAGE_SIZE) ? (
               <button
                 type="button"
                 className="btn btn-ghost"
                 disabled={loadingMore}
+                aria-label={catalogLoadMoreAriaLabel(items.length, total, PAGE_SIZE) ?? undefined}
                 data-testid="catalog-more"
                 onClick={loadMore}
               >
-                {loadingMore ? 'Загружаем…' : `Показать ещё (${total - items.length})`}
+                {loadingMore
+                  ? 'Загружаем…'
+                  : catalogLoadMoreLabel(items.length, total, PAGE_SIZE)}
               </button>
-            </div>
-          ) : null}
+            ) : null}
+            <p className="muted small load-more-shown" role="status"
+              data-testid="catalog-shown">
+              {catalogShownLabel(items.length, total)}
+            </p>
+          </div>
         </>
       )}
     </main>
