@@ -1,85 +1,127 @@
-// Лента версий для страницы /changelog (этап 4). Нумерация продолжается от
-// старого приложения: релиз переключения — 2.0.0.
-// История ниже 2.0.0 сжата до последних вех старого приложения по
-// корневому changelog.md, детали старых релизов там же.
+// История релизов — только корневой changelog.md. Его собирает
+// scripts/release.mjs из squash-коммитов (заголовков и описаний PR) при
+// merge в main; сюда файл попадает как есть на этапе сборки, ручной ленты
+// в коде нет и быть не должно.
+import changelogMarkdown from '../../changelog.md?raw';
 
 export { APP_VERSION, APP_VERSION_LABEL } from './version';
 
-export type ChangelogStatus = 'preview' | 'released';
+export interface ChangelogChange {
+  title: string;
+  /** Ссылка на PR или коммит из заголовка изменения, если есть. */
+  link: { label: string; url: string } | null;
+  /** Абзацы и пункты описания из тела коммита, markdown-обёртка снята. */
+  body: string[];
+}
+
+export interface ChangelogSection {
+  title: string;
+  changes: ChangelogChange[];
+}
 
 export interface ChangelogEntry {
   version: string;
-  /** ISO-дата релиза; null — ещё не вышел. */
+  /** ISO-дата релиза из заголовка changelog.md. */
   date: string | null;
-  status: ChangelogStatus;
-  title: string;
+  /** Ссылка compare предыдущего тега, если заголовок её несёт. */
+  compareUrl: string | null;
+  sections: ChangelogSection[];
+  /** Все изменения плоским текстом — для поиска по истории в тестах. */
   items: string[];
 }
 
-export const CHANGELOG: readonly ChangelogEntry[] = [
-  {
-    version: '2.0.1',
-    date: null,
-    status: 'preview',
-    title: 'Каталог: полнота и качество матчинга',
-    items: [
-      'Каталог догружается быстрее: начальное перечисление источников больше не встаёт в ожидании ежечасного расписания, фазы загрузки идут по трафику и каждые полчаса.',
-      'Матчинг точнее: релизы с дословным названием больше не зависают в очереди из-за похожего сиквела, а названия вида «Kingdom 3», «Second Season» и «11 eyes» связываются с карточкой автоматически — в каталоге появляется больше тайтлов без ручного разбора.',
-      'Поиск прощает опечатки: если точный поиск ничего не нашёл, каталог ищет по словам названия с одной-двумя опечатками («фрирн» находит Фрирен).',
-    ],
-  },
-  {
-    version: '2.0.0',
-    date: '2026-12-20',
-    status: 'released',
-    title: 'AnHub: релиз переключения',
-    items: [
-      'Новое имя AnHub и полностью новый backend: каталог, аккаунты и админка переписаны, а не перенесены.',
-      'Аккаунты и локальные данные — с чистого листа: регистрация заново по приглашениям, старые позиции просмотра и настройки автоматически не переносятся.',
-      'Каталог на Shikimori ID: один тайтл — одна карточка, источники прикрепляются к ней релизами, спорные совпадения разбираются в очереди админки.',
-      'Один плеер на странице тайтла: озвучки, серии и качество выбираются внутри плеера, источники участнику не показываются; Anime4K, картинка в картинке и позиции просмотра на месте.',
-      'Роли в админке: разработчик, администратор, модератор и участник; приглашения, очередь матчинга и разделы админки доступны по ролям.',
-      'Экономика на очках: очки начисляются за просмотр серий и достижения, баланс виден в шапке и профиле, журнал операций — в инвентаре.',
-      'Магазин очков: фоны и рамки профиля, слоты витрин, значки и наборы карточек; экипированный фон и рамка видны в профиле, своём и чужом.',
-      'Инвентарь и карточки: карточки выпадают при просмотре серий, полный набор одного тайтла крафтится в значок, предметы и значки живут на витринах профиля.',
-      'Торговая площадка: предметы и карточки продаются другим участникам по минимальной цене лота, комиссия площадки 10% с продавца.',
-      'Исправлен досчёт очков за прошлую активность: магазин и баланс больше не падают у участников с большой историей просмотра и списков.',
-      'Лента друзей: события участников (списки, оценки, достижения, уровень, покупки и карточки) с лайками и подгрузкой истории.',
-      'Отзывы на странице тайтла в стиле Steam: рекомендую или не рекомендую, сводка мнений, отметка «полезно» и скрытые спойлеры.',
-      'Комментарии к тайтлам со спойлерами, жалобами на отзывы и комментарии и очередью жалоб для модераторов в админке.',
-      'Рекомендации: отдельная страница с витринами «Тебе понравится», «Друзья смотрят», «Популярное» и «Новинки»; подбор считается локально по вашим спискам, оценкам и жанрам, у каждой карточки объяснена причина.',
-      'Кнопки «Скрыть» и «Не интересно» в рекомендациях: выбор сохраняется на сервере и синхронизируется между устройствами, отмена возвращает тайтл.',
-      'Умный каталог: сортировка по рейтингу, году и названию поверх поиска и фильтров, выбор сортировки сохраняется в адресе страницы.',
-      'Исправлена загрузка каталога на выросшем снимке: каталог скачивается частями, ошибка 502 при обновлении локальной копии больше не должна появляться.',
-      'Пропуск опенинга и эндинга в плеере по таймингам AniSkip: кнопка «Пропустить» внутри сегмента и автопропуск настройкой профиля; где таймингов нет, кнопки просто нет.',
-      'Плашки плеера больше не висят: «Продолжаем с позиции» закрывается кликом и сама через несколько секунд, кнопка пропуска опенинга/эндинга прячется после нажатия и при игноре по таймауту.',
-      'Персонажи на странице тайтла: главные и второстепенные сеткой карточек с постером, ролью и сэйю, описание открывается по клику, спойлерные персонажи скрыты до клика; блок грузится лениво и не тормозит плеер.',
-      'Чистые адреса страниц, светлая/тёмная/системная темы и два зеркала одной сборки: 0n26.pages.dev и 0n26.github.io.',
-      'Старая версия выключена полностью: её воркеры, базы и репозитории удалены, AnHub работает на новом backend из отдельного репозитория.',
-      'Обновления AnHub анонсируются в Telegram-беседе идей rich-постами: Мия сама публикует пост напрямую через бота @miaaaa_bot после каждого завершённого обновления — заголовок, суть, список изменений, скриншоты, сворачиваемые подробности и кнопки preview и changelog внутри поста, с защитой от дублей.',
-    ],
-  },
-  {
-    version: '1.10.0',
-    date: '2026-12-15',
-    status: 'released',
-    title: 'Последняя версия старого приложения',
-    items: [
-      'Источники LibSocial объединены в общий каталог старого приложения.',
-    ],
-  },
-  {
-    version: '1.9.0 и раньше',
-    date: null,
-    status: 'released',
-    title: 'История старого приложения',
-    items: [
-      'Каталог аниме из AniLiberty и AnimeVost, позже — сайты LibSocial с ридером манги и ранобэ.',
-      'Вход через Discord и регистрация по приглашениям, привязка аккаунта Shikimori в профиле.',
-      'Плеер на Video.js с выбором качества, восстановлением позиции и Anime4K.',
-    ],
-  },
-];
+const RELEASE_HEADING = /^##\s+(?:\[(\d+\.\d+\.\d+)\]\(([^)]+)\)|(\d+\.\d+\.\d+))(?:\s+\((\d{4}-\d{2}-\d{2})\))?\s*$/;
+const SECTION_HEADING = /^###\s+(.+?)\s*$/;
+const CHANGE_LINE = /^\*\s+(.+?)\s*$/;
+const TRAILING_LINK = /\s*\(\[([^\]]+)\]\(([^)]+)\)\)\s*$/;
+
+function plainText(markdown: string): string {
+  return markdown
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .trim();
+}
+
+/** Разбирает changelog.md формата release.mjs в записи релизов. */
+export function parseChangelog(markdown: string): ChangelogEntry[] {
+  const entries: ChangelogEntry[] = [];
+  let entry: ChangelogEntry | null = null;
+  let section: ChangelogSection | null = null;
+  let change: ChangelogChange | null = null;
+  let block: string[] = [];
+
+  const flushBlock = () => {
+    if (change && block.length) change.body.push(plainText(block.join(' ')));
+    block = [];
+  };
+  const flushEntry = () => {
+    flushBlock();
+    if (!entry) return;
+    entry.items = entry.sections.flatMap((item) =>
+      item.changes.map((value) => [value.title, ...value.body].join('\n')));
+    entries.push(entry);
+  };
+
+  for (const rawLine of markdown.replaceAll('\r\n', '\n').split('\n')) {
+    const release = RELEASE_HEADING.exec(rawLine);
+    if (release) {
+      flushEntry();
+      entry = {
+        version: release[1] ?? release[3],
+        compareUrl: release[2] ?? null,
+        date: release[4] ?? null,
+        sections: [],
+        items: [],
+      };
+      section = null;
+      change = null;
+      continue;
+    }
+    if (!entry) continue;
+
+    const sectionMatch = SECTION_HEADING.exec(rawLine);
+    if (sectionMatch) {
+      flushBlock();
+      section = { title: plainText(sectionMatch[1]), changes: [] };
+      entry.sections.push(section);
+      change = null;
+      continue;
+    }
+
+    const changeMatch = CHANGE_LINE.exec(rawLine);
+    if (changeMatch) {
+      flushBlock();
+      if (!section) {
+        section = { title: 'Изменения', changes: [] };
+        entry.sections.push(section);
+      }
+      const link = TRAILING_LINK.exec(changeMatch[1]);
+      change = {
+        title: plainText(link ? changeMatch[1].slice(0, link.index) : changeMatch[1]),
+        link: link ? { label: link[1], url: link[2] } : null,
+        body: [],
+      };
+      section.changes.push(change);
+      continue;
+    }
+
+    if (!change) continue;
+    const line = rawLine.replace(/^ {2}/, '');
+    if (!line.trim()) {
+      flushBlock();
+      continue;
+    }
+    // Вложенный пункт описания начинает новый блок, перенос строки внутри
+    // абзаца склеивается пробелом.
+    if (/^[-*]\s+/.test(line.trim()) && block.length) flushBlock();
+    block.push(line.trim());
+  }
+  flushEntry();
+  return entries;
+}
+
+export const CHANGELOG: readonly ChangelogEntry[] = parseChangelog(changelogMarkdown);
 
 export function latestChangelogEntry(): ChangelogEntry {
   return CHANGELOG[0];

@@ -132,12 +132,9 @@ describe('economy routes and changelog', () => {
     expect(titleFor('/market')).toContain('площадка');
   });
 
-  it('2.0.0 changelog draft describes the economy', () => {
+  it('2.0.0 root changelog describes the economy', () => {
     const text = CHANGELOG.find((entry) => entry.version === '2.0.0')!.items.join('\n');
-    expect(text).toContain('Экономика на очках');
-    expect(text).toContain('Магазин очков');
-    expect(text).toContain('Инвентарь и карточки');
-    expect(text).toContain('Торговая площадка');
-    expect(text).toContain('комиссия площадки 10%');
+    expect(text).toContain('экономика и торговая площадка');
+    expect(text).toContain('профили, друзья и списки');
   });
 });

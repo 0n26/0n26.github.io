@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import preact from '@preact/preset-vite';
 import { normalizePath } from 'vite';
@@ -27,7 +28,15 @@ const mirrorFallback = {
   },
 };
 
+// Версия интерфейса — первый релиз корневого changelog.md. Файл собирает
+// release.mjs из коммитов; Pages CI materialize кладёт changelog тега до
+// сборки, Cloudflare/preview собираются из синхронизированного в main файла.
+const changelogMarkdown = readFileSync(new URL('./changelog.md', import.meta.url), 'utf8');
+const appVersion = /^##\s+\[?(\d+\.\d+\.\d+)\b/m.exec(changelogMarkdown)?.[1];
+if (!appVersion) throw new Error('В changelog.md нет заголовка релиза для версии интерфейса');
+
 export default defineConfig({
+  define: { __ANHUB_VERSION__: JSON.stringify(appVersion) },
   plugins: [
     preact(),
     {
