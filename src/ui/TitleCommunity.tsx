@@ -1,10 +1,10 @@
-// Отзывы (в стиле Steam: рекомендую/не рекомендую, полезность) и
-// комментарии на странице тайтла. Грузится ленивым чанком со страницы
-// тайтла, в главный бандл не входит.
+// Отзывы (в стиле Steam: рекомендую/не рекомендую, полезность), отдельная
+// ветка ответов к каждому отзыву и комментарии тайтла с ответами на
+// странице тайтла. Грузится ленивым чанком, в главный бандл не входит.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, getSession } from '../app/api';
-import { adjustReviewSummary, canModerateCommunity, communityErrorMessage, createComment, createReview, deleteComment, deleteReview, fetchComments, fetchReviews, formatFullDate, formatRelativeTime, mergeReviewPage, reviewEmptyState, reviewMatchesFilter, reviewSummaryLabel, toggleReviewHelpful, updateComment, updateReview, type Review, type ReviewFilter, type ReviewInput, type ReviewSort, type ReviewSummary, type ReviewsData, type TitleComment } from '../app/community';
-import { publishReviewSummary } from '../app/community-summary';
+import { adjustReviewSummary, canModerateCommunity, communityErrorMessage, createComment, createReview, createReviewReply, deleteComment, deleteReview, deleteReviewReply, fetchComments, fetchReviewReplies, fetchReviews, formatFullDate, formatRelativeTime, markReplyParentDeleted, mergeMessagePage, mergeReviewPage, reviewEmptyState, reviewMatchesFilter, reviewSummaryLabel, toggleReviewHelpful, updateComment, updateReview, updateReviewReply, type CommentInput, type ReplyTo, type Review, type ReviewFilter, type ReviewInput, type ReviewReply, type ReviewSort, type ReviewSummary, type ReviewsData, type TitleComment } from '../app/community';
+import { fetchCommunitySummary, publishCommentsSummary, publishReviewSummary } from '../app/community-summary';
 import {
   ActorLink, CommunityError, CommunitySkeleton, ConfirmDeleteButton,
   ReportButton, SpoilerBody, ThumbIcon,
@@ -26,6 +26,519 @@ function TimeLabel({ value }: { value: string | null }) {
     <time className="muted small" dateTime={value ?? undefined} title={formatFullDate(value)}>
       {relative}
     </time>
+  );
+}
+
+// --- сообщения обсуждения: комментарии тайтла и ответы к отзыву ---
+// Один визуальный уровень вложенности: ответ сдвигается один раз и несёт
+// плашку адресата, ответ на ответ ссылается на исходное сообщение и
+// глубже не уезжает ни на desktop, ни на mobile.
+
+interface MessageLike {
+  id: string;
+  author: Review['author'];
+  body: string;
+  spoiler: boolean;
+  replyToId: string | null;
+  replyTo: ReplyTo | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  mine: boolean;
+}
+
+function MessageForm({ title, label, placeholder, spoilerLabel, submitLabel, initialBody, initialSpoiler, loginHref, onSubmit, onCancel }: {
+  title: string;
+  label: string;
+  placeholder: string;
+  spoilerLabel: string;
+  submitLabel: string;
+  initialBody: string;
+  initialSpoiler: boolean;
+  loginHref: string;
+  onSubmit: (input: CommentInput) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [body, setBody] = useState(initialBody);
+  const [spoiler, setSpoiler] = useState(initialSpoiler);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [unauthorized, setUnauthorized] = useState(false);
+  const bodyId = useId();
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
+
+  // Форма появляется только по кнопке: фокус сразу в текст.
+  useLayoutEffect(() => {
+    bodyRef.current?.focus();
+  }, []);
+
+  const submit = async () => {
+    if (!body.trim()) {
+      setError('Напишите текст сообщения.');
+      setUnauthorized(false);
+      bodyRef.current?.focus();
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setUnauthorized(false);
+    try {
+      await onSubmit({ body: body.trim(), spoiler });
+    } catch (e) {
+      // Ошибка отправки форму не сбрасывает: текст и спойлер на месте.
+      setError(reviewErrorMessage(e));
+      setUnauthorized(e instanceof ApiError && e.status === 401);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form
+      className="community-form message-form"
+      onSubmit={(event) => { event.preventDefault(); void submit(); }}
+    >
+      <h3 className="community-form-title">{title}</h3>
+      <div className="field">
+        <label className="field-label" htmlFor={bodyId}>{label}</label>
+        <textarea
+          ref={bodyRef}
+          id={bodyId}
+          className="input community-textarea"
+          rows={3}
+          value={body}
+          maxLength={2000}
+          disabled={busy}
+          placeholder={placeholder}
+          aria-invalid={error ? true : undefined}
+          onInput={(event) => setBody((event.target as HTMLTextAreaElement).value)}
+        />
+      </div>
+      <label className="settings-check community-spoiler-check">
+        <input
+          type="checkbox" checked={spoiler} disabled={busy}
+          onChange={(event) => setSpoiler((event.target as HTMLInputElement).checked)}
+        />
+        <span>{spoilerLabel}</span>
+      </label>
+      {error ? (
+        <p className="error" role="alert">
+          {error}{' '}
+          {unauthorized ? <a href={loginHref}>Войти снова</a> : null}
+        </p>
+      ) : null}
+      <div className="community-form-actions">
+        <button type="submit" className="btn btn-primary btn-small" disabled={busy}>
+          {busy ? 'Отправляем…' : submitLabel}
+        </button>
+        <button
+          type="button" className="btn btn-ghost btn-small" disabled={busy}
+          onClick={onCancel}
+        >
+          Отмена
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function ReplyChip({ replyTo }: { replyTo: ReplyTo }) {
+  return (
+    <span
+      className={`message-reply-to${replyTo.deleted ? ' is-deleted' : ''}`}
+      data-testid="message-reply-to"
+    >
+      в ответ @{replyTo.author.displayName}
+      {replyTo.deleted ? ' · сообщение удалено' : ''}
+    </span>
+  );
+}
+
+function MessageRow<T extends MessageLike>({ message, kind, loginHref, onReply, onChanged, onDeleted }: {
+  message: T;
+  /** Контекст: комментарий тайтла или ответ к отзыву (жалобы/подписи). */
+  kind: 'comment' | 'review_reply';
+  loginHref: string;
+  /** Создание ответа на это сообщение; форма — inline под строкой. */
+  onReply: (parent: T, input: CommentInput) => Promise<void>;
+  onChanged: (message: T) => void;
+  onDeleted: (id: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [replyOpen, setReplyOpen] = useState(false);
+  const replyButtonRef = useRef<HTMLButtonElement>(null);
+  const editButtonRef = useRef<HTMLButtonElement>(null);
+  const mine = isMine(message.author.id, message.mine);
+  const moderator = canModerateCommunity(currentUser()?.role);
+  const noun = kind === 'comment' ? 'комментарий' : 'ответ к отзыву';
+  const edited = Boolean(
+    message.createdAt && message.updatedAt
+    && new Date(message.updatedAt).getTime() - new Date(message.createdAt).getTime() > 60_000,
+  );
+
+  const closeReply = () => {
+    setReplyOpen(false);
+    window.setTimeout(() => replyButtonRef.current?.focus(), 0);
+  };
+  const closeEditor = () => {
+    setEditing(false);
+    window.setTimeout(() => editButtonRef.current?.focus(), 0);
+  };
+  const remove = async () => {
+    if (kind === 'comment') await deleteComment(message.id);
+    else await deleteReviewReply(message.id);
+    onDeleted(message.id);
+  };
+
+  return (
+    <li
+      className={`message-row${message.replyToId ? ' is-reply' : ''}${mine ? ' is-mine' : ''}`}
+      data-testid={kind === 'comment' ? 'comment-row' : 'review-reply-row'}
+      data-message-id={message.id}
+      tabIndex={-1}
+    >
+      <div className="message-head">
+        <ActorLink actor={message.author} size={36} />
+        {message.replyTo ? <ReplyChip replyTo={message.replyTo} /> : null}
+        <TimeLabel value={message.createdAt} />
+        {edited ? <span className="muted small">изменено</span> : null}
+      </div>
+      {editing ? (
+        <MessageForm
+          title={`Редактировать ${noun}`}
+          label={kind === 'comment' ? 'Ваш комментарий' : 'Ваш ответ'}
+          placeholder="Текст сообщения…"
+          spoilerLabel={kind === 'comment'
+            ? 'В комментарии есть спойлеры'
+            : 'В ответе есть спойлеры'}
+          submitLabel="Сохранить"
+          initialBody={message.body}
+          initialSpoiler={message.spoiler}
+          loginHref={loginHref}
+          onCancel={closeEditor}
+          onSubmit={async (input) => {
+            const updated = kind === 'comment'
+              ? await updateComment(message.id, input)
+              : await updateReviewReply(message.id, input);
+            onChanged((updated ?? { ...message, ...input }) as T);
+            closeEditor();
+          }}
+        />
+      ) : (
+        <>
+          <SpoilerBody
+            body={message.body}
+            spoiler={message.spoiler}
+            label={`${noun} участника ${message.author.displayName}`}
+          />
+          <div className="message-actions">
+            <button
+              ref={replyButtonRef}
+              type="button"
+              className="message-action"
+              aria-expanded={replyOpen}
+              aria-label={`Ответить участнику ${message.author.displayName}`}
+              onClick={() => (replyOpen ? closeReply() : setReplyOpen(true))}
+            >
+              Ответить
+            </button>
+            {mine ? (
+              <>
+                <button
+                  ref={editButtonRef}
+                  type="button" className="message-action"
+                  aria-label={`Редактировать свой ${noun}`}
+                  onClick={() => setEditing(true)}
+                >
+                  Редактировать
+                </button>
+                <ConfirmDeleteButton
+                  label={`Удалить свой ${noun}`}
+                  onConfirm={remove}
+                />
+              </>
+            ) : (
+              <>
+                <ReportButton
+                  targetType={kind} targetId={message.id}
+                  label={`${noun} участника ${message.author.displayName}`}
+                  loginHref={loginHref}
+                />
+                {moderator ? (
+                  <ConfirmDeleteButton
+                    label={`Удалить ${noun} участника ${message.author.displayName} как модератор`}
+                    onConfirm={remove}
+                  />
+                ) : null}
+              </>
+            )}
+          </div>
+          {replyOpen ? (
+            <MessageForm
+              title={`Ответ участнику ${message.author.displayName}`}
+              label="Ваш ответ"
+              placeholder="Написать ответ…"
+              spoilerLabel="В ответе есть спойлеры"
+              submitLabel="Отправить ответ"
+              initialBody=""
+              initialSpoiler={false}
+              loginHref={loginHref}
+              onCancel={closeReply}
+              onSubmit={async (input) => {
+                await onReply(message, { ...input, replyToId: message.id });
+                closeReply();
+              }}
+            />
+          ) : null}
+        </>
+      )}
+    </li>
+  );
+}
+
+/**
+ * Отдельная ветка ответов к отзыву внутри его карточки: заголовок с
+ * контекстом, цитата отзыва, список по хронологии, компактная форма.
+ * В комментарии тайтла и их счётчик ветка не попадает.
+ */
+function ReviewThread({ shikimoriId, review, loginHref, onCountDelta, onClose }: {
+  shikimoriId: number;
+  review: Review;
+  loginHref: string;
+  onCountDelta: (delta: number) => void;
+  onClose: () => void;
+}) {
+  const [items, setItems] = useState<ReviewReply[] | null>(null);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState('');
+  const [formOpen, setFormOpen] = useState(false);
+  const [status, setStatus] = useState('');
+  const requestSeq = useRef(0);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const composerRef = useRef<HTMLButtonElement>(null);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
+  const threadRef = useRef<HTMLDivElement>(null);
+
+  const load = async () => {
+    const seq = ++requestSeq.current;
+    setLoadError(null);
+    try {
+      const page = await fetchReviewReplies(shikimoriId, review.id, {
+        sort: 'old', limit: 20,
+      });
+      if (seq !== requestSeq.current) return;
+      setItems(page.items);
+      setNextCursor(page.nextCursor);
+    } catch (e) {
+      if (seq === requestSeq.current) setLoadError(e);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+    // Ветка монтируется по открытию и пересоздаётся с карточкой отзыва.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shikimoriId, review.id]);
+
+  const loadMore = async () => {
+    if (!nextCursor || loadingMore) return;
+    const seq = ++requestSeq.current;
+    const scrollY = window.scrollY;
+    setLoadingMore(true);
+    setMoreError('');
+    try {
+      const page = await fetchReviewReplies(shikimoriId, review.id, {
+        sort: 'old', cursor: nextCursor, limit: 20,
+      });
+      if (seq !== requestSeq.current) return;
+      const existing = items ?? [];
+      const known = new Set(existing.map((item) => item.id));
+      const firstNew = page.items.find((item) => !known.has(item.id));
+      const merged = mergeMessagePage(existing, page.items);
+      setItems(merged);
+      setNextCursor(page.nextCursor);
+      const added = merged.length - existing.length;
+      setStatus(added > 0
+        ? `Загружено ещё ответов: ${added}.`
+        : 'Новых ответов на следующей странице не оказалось.');
+      window.setTimeout(() => {
+        window.scrollTo(0, scrollY);
+        if (firstNew) {
+          threadRef.current?.querySelector<HTMLElement>(
+            `[data-message-id="${CSS.escape(firstNew.id)}"]`,
+          )?.focus({ preventScroll: true });
+        } else if (page.nextCursor) {
+          moreButtonRef.current?.focus({ preventScroll: true });
+        } else {
+          headingRef.current?.focus({ preventScroll: true });
+        }
+      }, 0);
+    } catch (e) {
+      if (seq === requestSeq.current) setMoreError(reviewErrorMessage(e));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const addCreated = (created: ReviewReply | null) => {
+    onCountDelta(1);
+    if (created && !nextCursor) {
+      setItems((prev) => mergeMessagePage(prev ?? [], [created]));
+      setStatus('Ответ опубликован.');
+      window.setTimeout(() => {
+        threadRef.current?.querySelector<HTMLElement>(
+          `[data-message-id="${CSS.escape(created.id)}"]`,
+        )?.focus({ preventScroll: true });
+      }, 0);
+    } else if (created) {
+      // Хронология: новый ответ — в конце ветки, а хвост ещё не загружен.
+      // Не вставляем его посреди списка и не дублируем при подгрузке.
+      setStatus('Ответ опубликован в конце ветки — он появится после загрузки остальных ответов.');
+    } else {
+      setStatus('Ответ опубликован. Обновляем ветку…');
+      void load();
+    }
+  };
+
+  const closeForm = () => {
+    setFormOpen(false);
+    window.setTimeout(() => composerRef.current?.focus(), 0);
+  };
+
+  const quote = review.spoiler
+    ? 'Отзыв со спойлером — его текст скрыт в карточке выше.'
+    : review.body.length > 240
+      ? `${review.body.slice(0, 240).trimEnd()}…`
+      : review.body;
+
+  return (
+    <div
+      ref={threadRef}
+      className="review-thread"
+      data-testid="review-thread"
+      data-review-id={review.id}
+    >
+      <div className="review-thread-head">
+        <h3 ref={headingRef} tabIndex={-1} className="review-thread-title">
+          Ответы к отзыву участника {review.author.displayName}
+        </h3>
+        <button
+          type="button" className="btn btn-ghost btn-small"
+          onClick={onClose}
+        >
+          Закрыть
+        </button>
+      </div>
+      <blockquote className="review-thread-quote">
+        <span className="review-thread-quote-author">
+          {review.author.displayName} · {review.recommended ? 'рекомендует' : 'не рекомендует'}
+        </span>
+        <span>{quote}</span>
+      </blockquote>
+      <p className="sr-only" role="status">{status}</p>
+      {loadError && !items ? (
+        <div className="review-inline-error" role="alert">
+          <span>Ответы к отзыву не загрузились: {reviewErrorMessage(loadError)}</span>
+          <button
+            type="button" className="btn btn-ghost btn-small"
+            onClick={() => void load()}
+          >
+            Повторить
+          </button>
+          {loadError instanceof ApiError && loadError.status === 401 ? (
+            <a className="btn btn-ghost btn-small" href={loginHref}>Войти снова</a>
+          ) : null}
+        </div>
+      ) : !items ? (
+        <p className="muted small" role="status">Загружаем ответы…</p>
+      ) : (
+        <>
+          {items.length === 0 ? (
+            <p className="message-empty" role="status">
+              <strong>Ответов пока нет</strong>
+              <span>Ваш может стать первым в этой ветке.</span>
+            </p>
+          ) : (
+            <ul className="message-list">
+              {items.map((reply) => (
+                <MessageRow
+                  key={reply.id}
+                  message={reply}
+                  kind="review_reply"
+                  loginHref={loginHref}
+                  onReply={async (_parent, input) => {
+                    addCreated(await createReviewReply(shikimoriId, review.id, input));
+                  }}
+                  onChanged={(updated) => setItems((prev) => (
+                    (prev ?? []).map((item) => (item.id === updated.id ? updated : item))
+                  ))}
+                  onDeleted={(id) => {
+                    onCountDelta(-1);
+                    setItems((prev) => markReplyParentDeleted(
+                      (prev ?? []).filter((item) => item.id !== id), id,
+                    ));
+                    setStatus('Ответ удалён.');
+                    window.setTimeout(() => headingRef.current?.focus(), 0);
+                  }}
+                />
+              ))}
+            </ul>
+          )}
+          {moreError ? (
+            <p className="error" role="alert">
+              {moreError}{' '}
+              <button
+                type="button" className="message-action"
+                onClick={() => void loadMore()}
+              >
+                Повторить
+              </button>
+            </p>
+          ) : null}
+          {nextCursor ? (
+            <div className="message-more">
+              <button
+                ref={moreButtonRef}
+                type="button" className="btn btn-ghost btn-small"
+                disabled={loadingMore}
+                data-testid="review-replies-more"
+                onClick={() => void loadMore()}
+              >
+                {loadingMore ? 'Загружаем…' : 'Показать ещё ответы'}
+              </button>
+            </div>
+          ) : null}
+          {formOpen ? (
+            <MessageForm
+              title="Ответ в этой ветке"
+              label="Ваш ответ к отзыву"
+              placeholder="Ответить на отзыв…"
+              spoilerLabel="В ответе есть спойлеры"
+              submitLabel="Отправить ответ"
+              initialBody=""
+              initialSpoiler={false}
+              loginHref={loginHref}
+              onCancel={closeForm}
+              onSubmit={async (input) => {
+                addCreated(await createReviewReply(shikimoriId, review.id, input));
+                setFormOpen(false);
+              }}
+            />
+          ) : (
+            <button
+              ref={composerRef}
+              type="button"
+              className="message-composer"
+              aria-expanded={false}
+              onClick={() => setFormOpen(true)}
+            >
+              Ответить в этой ветке…
+            </button>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -286,16 +799,21 @@ function ReviewBody({ review }: { review: Review }) {
   );
 }
 
-function ReviewCard({ review, pinned, loginHref, onHelpful, onChanged, onDeleted }: {
+function ReviewCard({ shikimoriId, review, pinned, loginHref, onHelpful, onChanged, onDeleted, onRepliesCountDelta }: {
+  shikimoriId: number;
   review: Review;
   pinned: boolean;
   loginHref: string;
   onHelpful: (review: Review) => void;
   onChanged: (review: Review) => void;
   onDeleted: (id: string) => void;
+  onRepliesCountDelta: (reviewId: string, delta: number) => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const [repliesOpen, setRepliesOpen] = useState(false);
   const editButtonRef = useRef<HTMLButtonElement>(null);
+  const repliesButtonRef = useRef<HTMLButtonElement>(null);
+  const threadId = useId();
   const mine = isMine(review.author.id, review.mine);
   const moderator = canModerateCommunity(currentUser()?.role);
   const verdict = review.recommended ? 'Рекомендует' : 'Не рекомендует';
@@ -368,15 +886,19 @@ function ReviewCard({ review, pinned, loginHref, onHelpful, onChanged, onDeleted
         >
           Полезно · {review.helpful.count}
         </button>
-        {/* Ветка ответов — следующая задача: счётчик виден честно, но
-            мёртвую кнопку без действия не рисуем. */}
-        <span
-          className="review-replies-count"
-          data-testid="review-replies-count"
+        <button
+          ref={repliesButtonRef}
+          type="button"
+          className="btn btn-ghost btn-small community-action-btn review-replies-toggle"
+          aria-expanded={repliesOpen}
+          aria-controls={threadId}
+          aria-label={`Ответы к отзыву участника ${review.author.displayName}: ${review.repliesCount}`}
+          data-testid="review-replies-toggle"
           data-review-id={review.id}
+          onClick={() => setRepliesOpen((open) => !open)}
         >
           Ответы к отзыву · {review.repliesCount}
-        </span>
+        </button>
         <span className="review-secondary-actions">
           {mine ? (
             <>
@@ -400,6 +922,7 @@ function ReviewCard({ review, pinned, loginHref, onHelpful, onChanged, onDeleted
               <ReportButton
                 targetType="review" targetId={review.id}
                 label={`отзыв участника ${review.author.displayName}`}
+                loginHref={loginHref}
               />
               {moderator ? (
                 <ConfirmDeleteButton
@@ -414,6 +937,20 @@ function ReviewCard({ review, pinned, loginHref, onHelpful, onChanged, onDeleted
           )}
         </span>
       </div>
+      {repliesOpen ? (
+        <div id={threadId}>
+          <ReviewThread
+            shikimoriId={shikimoriId}
+            review={review}
+            loginHref={loginHref}
+            onCountDelta={(delta) => onRepliesCountDelta(review.id, delta)}
+            onClose={() => {
+              setRepliesOpen(false);
+              window.setTimeout(() => repliesButtonRef.current?.focus(), 0);
+            }}
+          />
+        </div>
+      ) : null}
     </li>
   );
 }
@@ -691,15 +1228,25 @@ export function TitleReviews({ shikimoriId }: { shikimoriId: number }) {
     : 'none';
   const ready = summary !== null && items !== null;
 
+  const onRepliesCountDelta = (reviewId: string, delta: number) => {
+    const patch = (item: Review) => (item.id === reviewId
+      ? { ...item, repliesCount: Math.max(0, item.repliesCount + delta) }
+      : item);
+    setItems((prev) => (prev ?? []).map(patch));
+    setMyReview((prev) => (prev ? patch(prev) : prev));
+  };
+
   const renderCard = (review: Review, isPinned: boolean) => (
     <ReviewCard
       key={review.id}
+      shikimoriId={shikimoriId}
       review={review}
       pinned={isPinned}
       loginHref={loginHref}
       onHelpful={onHelpful}
       onChanged={onChanged}
       onDeleted={onDeleted}
+      onRepliesCountDelta={onRepliesCountDelta}
     />
   );
 
@@ -921,254 +1468,292 @@ export function TitleReviews({ shikimoriId }: { shikimoriId: number }) {
   );
 }
 
-// --- комментарии ---
-
-function CommentForm({ initialBody, initialSpoiler, submitLabel, onSubmit, onCancel }: {
-  initialBody: string;
-  initialSpoiler: boolean;
-  submitLabel: string;
-  onSubmit: (input: { body: string; spoiler: boolean }) => Promise<void>;
-  onCancel?: () => void;
-}) {
-  const [body, setBody] = useState(initialBody);
-  const [spoiler, setSpoiler] = useState(initialSpoiler);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const bodyId = useId();
-
-  const submit = async () => {
-    if (!body.trim()) {
-      setError('Напишите комментарий.');
-      return;
-    }
-    setBusy(true);
-    setError('');
-    try {
-      await onSubmit({ body: body.trim(), spoiler });
-      if (!onCancel) {
-        setBody('');
-        setSpoiler(false);
-      }
-    } catch (e) {
-      setError(communityErrorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <form
-      className="community-form"
-      onSubmit={(event) => { event.preventDefault(); void submit(); }}
-    >
-      <div className="field">
-        <label className="field-label" htmlFor={bodyId}>
-          {onCancel ? 'Редактировать комментарий' : 'Ваш комментарий'}
-        </label>
-        <textarea
-          id={bodyId}
-          className="input community-textarea"
-          rows={3}
-          value={body}
-          maxLength={2000}
-          placeholder="Обсудить серии, озвучку, финал…"
-          aria-invalid={error ? true : undefined}
-          onInput={(event) => setBody((event.target as HTMLTextAreaElement).value)}
-        />
-      </div>
-      <label className="settings-check community-spoiler-check">
-        <input
-          type="checkbox" checked={spoiler}
-          onChange={(event) => setSpoiler((event.target as HTMLInputElement).checked)}
-        />
-        <span>В комментарии есть спойлеры</span>
-      </label>
-      {error ? <p className="error" role="alert">{error}</p> : null}
-      <div className="community-form-actions">
-        <button type="submit" className="btn btn-primary btn-small" disabled={busy}>
-          {busy ? 'Сохраняем…' : submitLabel}
-        </button>
-        {onCancel ? (
-          <button type="button" className="btn btn-ghost btn-small" disabled={busy} onClick={onCancel}>
-            Отмена
-          </button>
-        ) : null}
-      </div>
-    </form>
-  );
-}
-
-function CommentCard({ comment, onChanged, onDeleted }: {
-  comment: TitleComment;
-  onChanged: (comment: TitleComment) => void;
-  onDeleted: (id: string) => void;
-}) {
-  const [editing, setEditing] = useState(false);
-  const mine = isMine(comment.author.id, comment.mine);
-  const moderator = canModerateCommunity(currentUser()?.role);
-
-  if (editing) {
-    return (
-      <li className="community-card" data-testid="comment-card">
-        <CommentForm
-          initialBody={comment.body}
-          initialSpoiler={comment.spoiler}
-          submitLabel="Сохранить комментарий"
-          onCancel={() => setEditing(false)}
-          onSubmit={async (input) => {
-            const updated = await updateComment(comment.id, input);
-            onChanged(updated ?? { ...comment, ...input });
-            setEditing(false);
-          }}
-        />
-      </li>
-    );
-  }
-
-  return (
-    <li className="community-card" data-testid="comment-card">
-      <div className="community-card-head">
-        <ActorLink actor={comment.author} size={36} />
-        <TimeLabel value={comment.createdAt} />
-      </div>
-      <SpoilerBody
-        body={comment.body}
-        spoiler={comment.spoiler}
-        label={`комментарий участника ${comment.author.displayName}`}
-      />
-      <div className="community-card-actions">
-        {mine ? (
-          <>
-            <button
-              type="button" className="btn btn-ghost btn-small community-action-btn"
-              aria-label="Редактировать свой комментарий" onClick={() => setEditing(true)}
-            >
-              Редактировать
-            </button>
-            <ConfirmDeleteButton
-              label="Удалить свой комментарий"
-              onConfirm={async () => {
-                await deleteComment(comment.id);
-                onDeleted(comment.id);
-              }}
-            />
-          </>
-        ) : (
-          <>
-            <ReportButton
-              targetType="comment" targetId={comment.id}
-              label={`комментарий участника ${comment.author.displayName}`}
-            />
-            {moderator ? (
-              <ConfirmDeleteButton
-                label={`Удалить комментарий участника ${comment.author.displayName} как модератор`}
-                onConfirm={async () => {
-                  await deleteComment(comment.id);
-                  onDeleted(comment.id);
-                }}
-              />
-            ) : null}
-          </>
-        )}
-      </div>
-    </li>
-  );
-}
+// --- комментарии тайтла ---
+// Строки легче карточек отзывов: разделители вместо рамок, форма скрыта
+// до кнопки, список — существующая сортировка backend (новые сверху),
+// подгрузка курсором без дублей и скачка прокрутки.
 
 export function TitleComments({ shikimoriId }: { shikimoriId: number }) {
   const [items, setItems] = useState<TitleComment[] | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [total, setTotal] = useState<number | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState('');
   const [error, setError] = useState<unknown>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [status, setStatus] = useState('');
+  const requestSeq = useRef(0);
+  const sectionRef = useRef<HTMLElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const headerActionRef = useRef<HTMLButtonElement>(null);
+  const emptyActionRef = useRef<HTMLButtonElement>(null);
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
+  const loginHref = `/login?returnTo=${encodeURIComponent(`/anime/${shikimoriId}`)}`;
 
   const load = async () => {
+    const seq = ++requestSeq.current;
     setError(null);
     try {
-      const page = await fetchComments(shikimoriId);
+      const page = await fetchComments(shikimoriId, null, 20);
+      if (seq !== requestSeq.current) return;
       setItems(page.items);
       setNextCursor(page.nextCursor);
     } catch (e) {
-      setError(e);
-    }
-  };
-
-  const loadMore = async () => {
-    if (!nextCursor || loadingMore) return;
-    setLoadingMore(true);
-    setMoreError('');
-    try {
-      const page = await fetchComments(shikimoriId, nextCursor);
-      setItems((prev) => {
-        const seen = new Set((prev ?? []).map((item) => item.id));
-        return [...(prev ?? []), ...page.items.filter((item) => !seen.has(item.id))];
-      });
-      setNextCursor(page.nextCursor);
-    } catch (e) {
-      setMoreError(communityErrorMessage(e));
-    } finally {
-      setLoadingMore(false);
+      if (seq === requestSeq.current) setError(e);
     }
   };
 
   useEffect(() => {
     void load();
+    // Счётчик заголовка — авторитетный из community-summary (только
+    // комментарии тайтла); ошибка счётчика список не блокирует.
+    let cancelled = false;
+    fetchCommunitySummary(shikimoriId)
+      .then((summary) => {
+        if (!cancelled && summary.titleId === shikimoriId) {
+          setTotal(summary.comments.total);
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+    // Компонент пересоздаётся по ключу тайтла в TitleCommunity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shikimoriId]);
 
+  // Быстрый счётчик под шапкой обновляется сразу после создания/удаления.
+  // Если авторитетный total ещё не известен — перечитываем summary.
+  const bumpTotal = (delta: number) => {
+    if (total !== null) {
+      const next = Math.max(0, total + delta);
+      setTotal(next);
+      publishCommentsSummary(shikimoriId, next);
+      return;
+    }
+    fetchCommunitySummary(shikimoriId)
+      .then((summary) => {
+        if (summary.titleId !== shikimoriId) return;
+        setTotal(summary.comments.total);
+        publishCommentsSummary(shikimoriId, summary.comments.total);
+      })
+      .catch(() => {});
+  };
+
+  const loadMore = async () => {
+    if (!nextCursor || loadingMore) return;
+    const seq = ++requestSeq.current;
+    const scrollY = window.scrollY;
+    setLoadingMore(true);
+    setMoreError('');
+    try {
+      const page = await fetchComments(shikimoriId, nextCursor, 20);
+      if (seq !== requestSeq.current) return;
+      const existing = items ?? [];
+      const known = new Set(existing.map((item) => item.id));
+      const firstNew = page.items.find((item) => !known.has(item.id));
+      const merged = mergeMessagePage(existing, page.items);
+      setItems(merged);
+      setNextCursor(page.nextCursor);
+      const added = merged.length - existing.length;
+      setStatus(added > 0
+        ? `Загружено ещё комментариев: ${added}.`
+        : 'Новых комментариев на следующей странице не оказалось.');
+      window.setTimeout(() => {
+        window.scrollTo(0, scrollY);
+        if (firstNew) {
+          sectionRef.current?.querySelector<HTMLElement>(
+            `[data-message-id="${CSS.escape(firstNew.id)}"]`,
+          )?.focus({ preventScroll: true });
+        } else if (page.nextCursor) {
+          moreButtonRef.current?.focus({ preventScroll: true });
+        } else {
+          headingRef.current?.focus({ preventScroll: true });
+        }
+      }, 0);
+    } catch (e) {
+      if (seq === requestSeq.current) setMoreError(reviewErrorMessage(e));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const addCreated = (created: TitleComment | null) => {
+    bumpTotal(1);
+    if (created) {
+      // Сортировка списка — новые сверху: созданный комментарий сверху,
+      // ответ тоже (адресат виден плашкой, вложенность один уровень).
+      setItems((prev) => mergeMessagePage([created], prev ?? []));
+      setStatus(created.replyToId ? 'Ответ опубликован.' : 'Комментарий опубликован.');
+      window.setTimeout(() => {
+        sectionRef.current?.querySelector<HTMLElement>(
+          `[data-message-id="${CSS.escape(created.id)}"]`,
+        )?.focus({ preventScroll: true });
+      }, 0);
+    } else {
+      setStatus('Комментарий опубликован. Обновляем список…');
+      void load();
+    }
+  };
+
+  const closeForm = () => {
+    setFormOpen(false);
+    window.setTimeout(() => {
+      if (total === 0 || (items !== null && items.length === 0 && !nextCursor)) {
+        emptyActionRef.current?.focus();
+      } else {
+        headerActionRef.current?.focus();
+      }
+    }, 0);
+  };
+
+  const empty = items !== null && items.length === 0 && !nextCursor;
+  const headingCount = total !== null
+    ? reviewCountFormat.format(total)
+    : items !== null
+      ? `${reviewCountFormat.format(items.length)}${nextCursor ? '+' : ''}`
+      : null;
+
   return (
-    <section id="comments" aria-labelledby="comments-title" className="title-section title-anchor" data-testid="title-comments">
-      <h2 id="comments-title" className="section-title">
-        Комментарии{items ? ` · ${items.length}${nextCursor ? '+' : ''}` : ''}
-      </h2>
+    <section
+      ref={sectionRef}
+      id="comments"
+      aria-labelledby="comments-title"
+      aria-busy={items === null && !error}
+      className="title-section title-anchor"
+      data-testid="title-comments"
+    >
+      <div className="review-section-head">
+        <h2
+          id="comments-title" ref={headingRef} tabIndex={-1}
+          className="section-title review-section-title"
+        >
+          Комментарии{headingCount !== null ? ` · ${headingCount}` : ''}
+        </h2>
+        {empty && !formOpen ? null : (
+          <button
+            ref={headerActionRef}
+            type="button"
+            className="btn btn-primary btn-small review-header-action"
+            aria-expanded={formOpen}
+            aria-controls="comment-create-form"
+            disabled={items === null && !formOpen}
+            onClick={() => (formOpen ? closeForm() : setFormOpen(true))}
+          >
+            {formOpen ? 'Скрыть форму' : 'Написать комментарий'}
+          </button>
+        )}
+      </div>
+      <p className="sr-only" role="status">{status}</p>
+
+      {formOpen ? (
+        <div id="comment-create-form" className="message-create-card">
+          <MessageForm
+            title="Комментарий к тайтлу"
+            label="Ваш комментарий"
+            placeholder="Обсудить серии, озвучку, финал…"
+            spoilerLabel="В комментарии есть спойлеры"
+            submitLabel="Отправить комментарий"
+            initialBody=""
+            initialSpoiler={false}
+            loginHref={loginHref}
+            onCancel={closeForm}
+            onSubmit={async (input) => {
+              addCreated(await createComment(shikimoriId, input));
+              setFormOpen(false);
+            }}
+          />
+        </div>
+      ) : null}
+
       {error && !items ? (
-        <CommunityError error={error} onRetry={() => void load()} />
+        <CommunityError
+          error={error}
+          message={reviewErrorMessage(error)}
+          onRetry={() => void load()}
+        >
+          {error instanceof ApiError && error.status === 401 ? (
+            <a className="btn btn-ghost btn-small" href={loginHref}>Войти снова</a>
+          ) : null}
+        </CommunityError>
       ) : !items ? (
         <CommunitySkeleton label="Загружаем комментарии…" rows={2} />
       ) : (
         <>
-          <div className="community-card community-my-comment">
-            <CommentForm
-              initialBody=""
-              initialSpoiler={false}
-              submitLabel="Отправить комментарий"
-              onSubmit={async (input) => {
-                const created = await createComment(shikimoriId, input);
-                if (created) {
-                  // Список — новые сверху: свой комментарий тоже сверху.
-                  setItems((prev) => [created, ...(prev ?? [])]);
-                } else {
-                  await load();
-                }
-              }}
-            />
-          </div>
-          {items.length === 0 ? (
-            <p className="muted" role="status">
-              Комментариев пока нет. Начните обсуждение.
-            </p>
+          {error ? (
+            <div className="review-inline-error" role="alert">
+              <span>Список комментариев не обновился: {reviewErrorMessage(error)}</span>
+              <button
+                type="button" className="btn btn-ghost btn-small"
+                onClick={() => void load()}
+              >
+                Повторить
+              </button>
+              {error instanceof ApiError && error.status === 401 ? (
+                <a className="btn btn-ghost btn-small" href={loginHref}>Войти снова</a>
+              ) : null}
+            </div>
+          ) : null}
+          {empty ? (
+            formOpen ? null : (
+              <div className="review-empty" role="status" data-testid="comments-empty">
+                <strong>Комментариев пока нет</strong>
+                <span>Начните обсуждение кнопкой ниже.</span>
+                <button
+                  ref={emptyActionRef}
+                  type="button"
+                  className="btn btn-primary btn-small"
+                  aria-expanded={formOpen}
+                  aria-controls="comment-create-form"
+                  onClick={() => setFormOpen(true)}
+                >
+                  Написать комментарий
+                </button>
+              </div>
+            )
           ) : (
             <>
-              <ul className="community-list">
+              <ul className="message-list comment-list">
                 {items.map((comment) => (
-                  <CommentCard
+                  <MessageRow
                     key={comment.id}
-                    comment={comment}
+                    message={comment}
+                    kind="comment"
+                    loginHref={loginHref}
+                    onReply={async (_parent, input) => {
+                      addCreated(await createComment(shikimoriId, input));
+                    }}
                     onChanged={(updated) => setItems((prev) => (
                       (prev ?? []).map((item) => (item.id === updated.id ? updated : item))
                     ))}
-                    onDeleted={(id) => setItems((prev) => (
-                      (prev ?? []).filter((item) => item.id !== id)
-                    ))}
+                    onDeleted={(id) => {
+                      bumpTotal(-1);
+                      setItems((prev) => markReplyParentDeleted(
+                        (prev ?? []).filter((item) => item.id !== id), id,
+                      ));
+                      setStatus('Комментарий удалён.');
+                      window.setTimeout(() => headingRef.current?.focus(), 0);
+                    }}
                   />
                 ))}
               </ul>
-              {moreError ? <p className="error" role="alert">{moreError}</p> : null}
-              {nextCursor ? (
-                <div className="feed-more">
+              {moreError ? (
+                <p className="error" role="alert">
+                  {moreError}{' '}
                   <button
-                    type="button" className="btn btn-ghost" disabled={loadingMore}
-                    data-testid="comments-more" onClick={() => void loadMore()}
+                    type="button" className="message-action"
+                    onClick={() => void loadMore()}
+                  >
+                    Повторить
+                  </button>
+                </p>
+              ) : null}
+              {nextCursor ? (
+                <div className="message-more">
+                  <button
+                    ref={moreButtonRef}
+                    type="button" className="btn btn-ghost"
+                    disabled={loadingMore}
+                    data-testid="comments-more"
+                    onClick={() => void loadMore()}
                   >
                     {loadingMore ? 'Загружаем…' : 'Показать ещё комментарии'}
                   </button>
@@ -1186,8 +1771,8 @@ export function TitleComments({ shikimoriId }: { shikimoriId: number }) {
 export function TitleCommunity({ shikimoriId }: { shikimoriId: number }) {
   return (
     <>
-      <TitleReviews key={shikimoriId} shikimoriId={shikimoriId} />
-      <TitleComments shikimoriId={shikimoriId} />
+      <TitleReviews key={`reviews-${shikimoriId}`} shikimoriId={shikimoriId} />
+      <TitleComments key={`comments-${shikimoriId}`} shikimoriId={shikimoriId} />
     </>
   );
 }

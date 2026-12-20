@@ -13,7 +13,15 @@
 //   POST   /api/social/titles/:id/reviews { recommended, body, spoiler }
 //   PATCH/DELETE /api/social/reviews/:id
 //   POST   /api/social/reviews/:id/helpful           toggle
-//   GET/POST /api/social/titles/:id/comments; PATCH/DELETE /api/social/comments/:id
+//   GET/POST /api/social/titles/:id/comments (POST {body, spoiler?,
+//          replyToId?}); PATCH/DELETE /api/social/comments/:id
+//   GET/POST /api/social/titles/:id/reviews/:reviewId/replies
+//          ?sort=old|new&cursor=&limit= (POST {body, spoiler?, replyToId?});
+//          PATCH/DELETE /api/social/review-replies/:id
+// Ответ ссылается на исходное сообщение (один визуальный уровень),
+// replyTo хранит снимок адресата: удалённый родитель — deleted=true,
+// сам ответ сохраняется. Ответы к отзыву — отдельный контекст: в
+// комментарии тайтла и их счётчик не входят.
 //   POST   /api/social/reports { targetType, targetId, reason }
 //   GET    /api/social/admin/reports?status=open
 //   POST   /api/social/admin/reports/:id/resolve { action }
@@ -87,18 +95,46 @@ export interface CommentsPage {
   nextCursor: string | null;
 }
 
+export interface ReplyTo {
+  id: string;
+  author: { id: string; displayName: string; avatarUrl: string | null };
+  /** Родительское сообщение удалено: адресат виден, текста родителя нет. */
+  deleted: boolean;
+}
+
 export interface TitleComment {
   id: string;
   titleId: number | null;
   author: CommunityActor;
   body: string;
   spoiler: boolean;
+  replyToId: string | null;
+  replyTo: ReplyTo | null;
   createdAt: string | null;
   updatedAt: string | null;
   mine: boolean;
 }
 
-export type ReportTargetType = 'review' | 'comment';
+export interface ReviewReply {
+  id: string;
+  reviewId: string | null;
+  titleId: number | null;
+  author: CommunityActor;
+  body: string;
+  spoiler: boolean;
+  replyToId: string | null;
+  replyTo: ReplyTo | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  mine: boolean;
+}
+
+export interface ReviewRepliesPage {
+  items: ReviewReply[];
+  nextCursor: string | null;
+}
+
+export type ReportTargetType = 'review' | 'comment' | 'review_reply';
 export type ReportAction = 'dismiss' | 'delete';
 
 export interface Report {
@@ -312,20 +348,66 @@ export function normalizeReviews(raw: unknown): ReviewsData {
   };
 }
 
-export function normalizeComment(raw: unknown): TitleComment | null {
+export function normalizeReplyTo(raw: unknown): ReplyTo | null {
   const record = asRecord(unwrap(raw));
-  const id = str(record.id, record.commentId, record.comment_id);
+  const id = str(record.id, record.replyToId, record.reply_to_id);
   if (!id) return null;
+  const authorRaw = asRecord(record.author ?? record.actor ?? record.user);
   return {
     id,
-    titleId: titleIdOf(record),
+    author: {
+      id: str(authorRaw.id, authorRaw.userId, authorRaw.user_id) ?? '',
+      displayName: str(
+        authorRaw.displayName, authorRaw.display_name,
+        authorRaw.username, authorRaw.name,
+      ) ?? 'Участник',
+      avatarUrl: str(authorRaw.avatarUrl, authorRaw.avatar_url, authorRaw.avatar),
+    },
+    deleted: bool(record.deleted, record.isDeleted, record.is_deleted),
+  };
+}
+
+function messageFields(record: Raw) {
+  const replyTo = normalizeReplyTo(record.replyTo ?? record.reply_to);
+  return {
     author: actorOf(record),
     body: typeof record.body === 'string' ? record.body
       : typeof record.text === 'string' ? record.text : '',
     spoiler: bool(record.spoiler, record.hasSpoiler, record.has_spoiler, record.isSpoiler),
+    replyToId: str(record.replyToId, record.reply_to_id) ?? replyTo?.id ?? null,
+    replyTo,
     createdAt: str(record.createdAt, record.created_at),
     updatedAt: str(record.updatedAt, record.updated_at),
     mine: bool(record.mine, record.isMine, record.is_mine, record.isOwn),
+  };
+}
+
+export function normalizeComment(raw: unknown): TitleComment | null {
+  const record = asRecord(unwrap(raw));
+  const id = str(record.id, record.commentId, record.comment_id);
+  if (!id) return null;
+  return { id, titleId: titleIdOf(record), ...messageFields(record) };
+}
+
+export function normalizeReviewReply(raw: unknown): ReviewReply | null {
+  const record = asRecord(unwrap(raw));
+  const id = str(record.id, record.replyId, record.reply_id);
+  if (!id) return null;
+  return {
+    id,
+    reviewId: str(record.reviewId, record.review_id),
+    titleId: titleIdOf(record),
+    ...messageFields(record),
+  };
+}
+
+export function normalizeReviewRepliesPage(raw: unknown): ReviewRepliesPage {
+  const data = asRecord(unwrap(raw));
+  return {
+    items: itemsOf(raw, 'replies')
+      .map(normalizeReviewReply)
+      .filter((item): item is ReviewReply => item !== null),
+    nextCursor: str(data.nextCursor, data.next_cursor, data.cursor),
   };
 }
 
@@ -349,7 +431,7 @@ export function normalizeReport(raw: unknown): Report | null {
   if (!id) return null;
   const targetRaw = asRecord(record.target);
   // Цель может лежать вложенно: target: { review: {...} } / { comment: {...} }.
-  const target = { ...asRecord(targetRaw.review ?? targetRaw.comment), ...targetRaw };
+  const target = { ...asRecord(targetRaw.review ?? targetRaw.comment ?? targetRaw.reply ?? targetRaw.reviewReply), ...targetRaw };
   return {
     id,
     targetType: str(record.targetType, record.target_type, target.type) ?? 'review',
@@ -604,6 +686,34 @@ export function mergeReviewPage(existing: Review[], incoming: Review[]): Review[
   return merged;
 }
 
+/** Следующая страница сообщений без дублей и перестановки видимых строк. */
+export function mergeMessagePage<T extends { id: string }>(
+  existing: T[], incoming: T[],
+): T[] {
+  const seen = new Set(existing.map((item) => item.id));
+  const merged = [...existing];
+  for (const item of incoming) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    merged.push(item);
+  }
+  return merged;
+}
+
+/**
+ * Родитель удалён: ответы на него остаются, адресат помечается deleted
+ * (tombstone-плашка), а не исчезает вместе с родителем.
+ */
+export function markReplyParentDeleted<T extends {
+  replyToId: string | null; replyTo: ReplyTo | null;
+}>(items: T[], parentId: string): T[] {
+  return items.map((item) => (
+    item.replyToId === parentId && item.replyTo && !item.replyTo.deleted
+      ? { ...item, replyTo: { ...item.replyTo, deleted: true } }
+      : item
+  ));
+}
+
 /**
  * Дельта сводки после создания (was=null), правки вердикта или удаления
  * (now=null). total никогда не уходит ниже суммы частей.
@@ -732,16 +842,18 @@ export async function toggleReviewHelpful(
   return normalizeToggle(data, 'helpful');
 }
 
+export type CommentSort = 'new' | 'old';
+
 export async function fetchComments(
   titleId: number,
   cursor?: string | null,
+  limit = 20,
 ): Promise<CommentsPage> {
-  const params = new URLSearchParams();
+  const params = new URLSearchParams({ limit: String(limit) });
   if (cursor) params.set('cursor', cursor);
-  const query = params.toString();
   return normalizeCommentsPage(
     await apiRequest<unknown>(
-      `/api/social/titles/${titleId}/comments${query ? `?${query}` : ''}`,
+      `/api/social/titles/${titleId}/comments?${params.toString()}`,
       { auth: true },
     ),
   );
@@ -750,6 +862,14 @@ export async function fetchComments(
 export interface CommentInput {
   body: string;
   spoiler: boolean;
+  /** Ответ на сообщение того же обсуждения; нет — обычный комментарий. */
+  replyToId?: string | null;
+}
+
+function messageBody(input: CommentInput): Record<string, unknown> {
+  const body: Record<string, unknown> = { body: input.body, spoiler: input.spoiler };
+  if (input.replyToId) body.replyToId = input.replyToId;
+  return body;
 }
 
 export async function createComment(
@@ -757,7 +877,7 @@ export async function createComment(
   input: CommentInput,
 ): Promise<TitleComment | null> {
   const data = await apiRequest<unknown>(`/api/social/titles/${titleId}/comments`, {
-    method: 'POST', auth: true, body: input,
+    method: 'POST', auth: true, body: messageBody(input),
   });
   const record = asRecord(unwrap(data));
   return normalizeComment(record.comment ?? data);
@@ -768,7 +888,7 @@ export async function updateComment(
   input: CommentInput,
 ): Promise<TitleComment | null> {
   const data = await apiRequest<unknown>(`/api/social/comments/${encodeURIComponent(id)}`, {
-    method: 'PATCH', auth: true, body: input,
+    method: 'PATCH', auth: true, body: { body: input.body, spoiler: input.spoiler },
   });
   const record = asRecord(unwrap(data));
   return normalizeComment(record.comment ?? data);
@@ -776,6 +896,57 @@ export async function updateComment(
 
 export async function deleteComment(id: string): Promise<void> {
   await apiRequest(`/api/social/comments/${encodeURIComponent(id)}`, {
+    method: 'DELETE', auth: true,
+  });
+}
+
+export type ReviewReplySort = 'old' | 'new';
+
+export async function fetchReviewReplies(
+  titleId: number,
+  reviewId: string,
+  options: { sort?: ReviewReplySort; cursor?: string | null; limit?: number } = {},
+): Promise<ReviewRepliesPage> {
+  const params = new URLSearchParams({
+    sort: options.sort ?? 'old',
+    limit: String(options.limit ?? 20),
+  });
+  if (options.cursor) params.set('cursor', options.cursor);
+  return normalizeReviewRepliesPage(
+    await apiRequest<unknown>(
+      `/api/social/titles/${titleId}/reviews/${encodeURIComponent(reviewId)}/replies?${params.toString()}`,
+      { auth: true },
+    ),
+  );
+}
+
+export async function createReviewReply(
+  titleId: number,
+  reviewId: string,
+  input: CommentInput,
+): Promise<ReviewReply | null> {
+  const data = await apiRequest<unknown>(
+    `/api/social/titles/${titleId}/reviews/${encodeURIComponent(reviewId)}/replies`,
+    { method: 'POST', auth: true, body: messageBody(input) },
+  );
+  const record = asRecord(unwrap(data));
+  return normalizeReviewReply(record.reply ?? data);
+}
+
+export async function updateReviewReply(
+  id: string,
+  input: CommentInput,
+): Promise<ReviewReply | null> {
+  const data = await apiRequest<unknown>(
+    `/api/social/review-replies/${encodeURIComponent(id)}`,
+    { method: 'PATCH', auth: true, body: { body: input.body, spoiler: input.spoiler } },
+  );
+  const record = asRecord(unwrap(data));
+  return normalizeReviewReply(record.reply ?? data);
+}
+
+export async function deleteReviewReply(id: string): Promise<void> {
+  await apiRequest(`/api/social/review-replies/${encodeURIComponent(id)}`, {
     method: 'DELETE', auth: true,
   });
 }

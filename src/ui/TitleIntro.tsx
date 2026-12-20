@@ -8,8 +8,8 @@
 // запрос упал, вместо числа скелетон/прочерк — ложный «0» не показываем.
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import {
-  applyReviewSummaryUpdate, COMMUNITY_SUMMARY_EVENT, fetchCommunitySummary,
-  parseReviewSummaryUpdate, type ReviewSummaryUpdate,
+  applyCommunitySummaryUpdate, COMMUNITY_SUMMARY_EVENT, fetchCommunitySummary,
+  parseCommunitySummaryUpdate, type CommunitySummaryUpdate,
   type TitleCommunitySummary,
 } from '../app/community-summary';
 
@@ -154,20 +154,25 @@ function QuickLink({
 export function TitleQuickLinks({ shikimoriId }: { shikimoriId: number }) {
   const [state, setState] = useState<SummaryState>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
-  // Сводка отзывов, опубликованная секцией отзывов после создания/
-  // удаления: применяется сразу и не затирается ответом запроса,
-  // стартовавшего раньше этого обновления.
-  const latestReviewUpdate = useRef<{ update: ReviewSummaryUpdate; at: number } | null>(null);
+  // Сводка, опубликованная секциями отзывов/комментариев после создания
+  // или удаления: применяется сразу и не затирается ответом запроса,
+  // стартовавшего раньше этого обновления. Части (отзывы/комментарии)
+  // копятся раздельно: обновление одного счётчика не теряет другой.
+  const latestUpdate = useRef<{ update: CommunitySummaryUpdate; at: number } | null>(null);
 
   useEffect(() => {
     const onUpdate = (event: Event) => {
-      const update = parseReviewSummaryUpdate(
+      const update = parseCommunitySummaryUpdate(
         (event as CustomEvent<unknown>).detail,
       );
       if (!update || update.titleId !== shikimoriId) return;
-      latestReviewUpdate.current = { update, at: Date.now() };
+      const prevLatest = latestUpdate.current;
+      latestUpdate.current = {
+        update: { ...prevLatest?.update, ...update },
+        at: Date.now(),
+      };
       setState((prev) => (prev.status === 'ready'
-        ? { status: 'ready', summary: applyReviewSummaryUpdate(prev.summary, update) }
+        ? { status: 'ready', summary: applyCommunitySummaryUpdate(prev.summary, update) }
         : prev));
     };
     window.addEventListener(COMMUNITY_SUMMARY_EVENT, onUpdate);
@@ -182,11 +187,11 @@ export function TitleQuickLinks({ shikimoriId }: { shikimoriId: number }) {
       .then((summary) => {
         // Ответ прежнего тайтла после смены страницы не применяем.
         if (cancelled || summary.titleId !== shikimoriId) return;
-        const latest = latestReviewUpdate.current;
+        const latest = latestUpdate.current;
         setState({
           status: 'ready',
           summary: latest && latest.at >= startedAt
-            ? applyReviewSummaryUpdate(summary, latest.update)
+            ? applyCommunitySummaryUpdate(summary, latest.update)
             : summary,
         });
       })
