@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { saveSession } from '../src/app/api';
 import {
+  applyCommentsSummaryUpdate, applyCommunitySummaryUpdate,
   applyReviewSummaryUpdate, COMMUNITY_SUMMARY_EVENT, fetchCommunitySummary,
-  normalizeCommunitySummary, parseReviewSummaryUpdate, publishReviewSummary,
+  normalizeCommunitySummary, parseCommunitySummaryUpdate,
+  parseReviewSummaryUpdate, publishCommentsSummary, publishReviewSummary,
 } from '../src/app/community-summary';
 
 function memoryStorage(): Storage {
@@ -203,5 +205,57 @@ describe('обновление счётчиков отзывов без пере
       titleId: 28977,
       reviews: { total: 1, recommended: 2, notRecommended: 1 },
     })?.reviews.total).toBe(3);
+  });
+});
+
+describe('обновление счётчика комментариев без перезагрузки', () => {
+  it('публикует событие только со счётчиком комментариев', () => {
+    const events: Event[] = [];
+    publishCommentsSummary(28977, 3, {
+      dispatchEvent: (event: Event) => { events.push(event); return true; },
+    });
+    expect(events).toHaveLength(1);
+    expect(events[0].type).toBe(COMMUNITY_SUMMARY_EVENT);
+    expect((events[0] as CustomEvent).detail).toEqual({
+      titleId: 28977,
+      comments: { total: 3 },
+    });
+  });
+
+  it('применяет только к своему тайтлу и не трогает отзывы', () => {
+    const current = {
+      titleId: 28977,
+      reviews: { total: 2, recommended: 1, notRecommended: 1 },
+      comments: { total: 4 },
+    };
+    expect(applyCommentsSummaryUpdate(current, {
+      titleId: 28977, comments: { total: 5 },
+    })).toEqual({ ...current, comments: { total: 5 } });
+    expect(applyCommentsSummaryUpdate(current, {
+      titleId: 52991, comments: { total: 9 },
+    })).toBe(current);
+    // Объединённое обновление несёт обе части независимо.
+    expect(applyCommunitySummaryUpdate(current, {
+      titleId: 28977,
+      reviews: { total: 3, recommended: 2, notRecommended: 1 },
+      comments: { total: 5 },
+    })).toEqual({
+      titleId: 28977,
+      reviews: { total: 3, recommended: 2, notRecommended: 1 },
+      comments: { total: 5 },
+    });
+  });
+
+  it('парсит части по отдельности, битая часть не роняет другую', () => {
+    expect(parseCommunitySummaryUpdate({
+      titleId: 28977, comments: { total: 7 },
+    })).toEqual({ titleId: 28977, comments: { total: 7 } });
+    expect(parseCommunitySummaryUpdate({
+      titleId: 28977,
+      reviews: { total: -1, recommended: 0, notRecommended: 0 },
+      comments: { total: 7 },
+    })).toEqual({ titleId: 28977, comments: { total: 7 } });
+    expect(parseCommunitySummaryUpdate({ titleId: 28977 })).toBeNull();
+    expect(parseCommunitySummaryUpdate(null)).toBeNull();
   });
 });

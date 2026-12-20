@@ -2,12 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { saveSession } from '../src/app/api';
 import {
   adjustReviewSummary, canModerateCommunity, createComment, createReport,
-  createReview, deleteComment, deleteReview, fetchComments, fetchFeed,
-  fetchReports, fetchReviews, formatFeedEvent, formatRelativeTime,
-  mergeReviewPage, normalizeComments, normalizeCommentsPage,
-  normalizeFeedPage, normalizeReports, normalizeReviews, normalizeToggle,
+  createReview, createReviewReply, deleteComment, deleteReview,
+  deleteReviewReply, fetchComments, fetchFeed, fetchReports, fetchReviewReplies,
+  fetchReviews, formatFeedEvent, formatRelativeTime, markReplyParentDeleted,
+  mergeMessagePage, mergeReviewPage, normalizeComments, normalizeCommentsPage,
+  normalizeFeedPage, normalizeReports, normalizeReviewReply,
+  normalizeReviewRepliesPage, normalizeReviews, normalizeToggle,
   resolveReport, reviewEmptyState, reviewMatchesFilter, reviewSummaryLabel,
   toggleFeedLike, toggleReviewHelpful, updateComment, updateReview,
+  updateReviewReply,
   type Review,
 } from '../src/app/community';
 
@@ -383,6 +386,83 @@ describe('комментарии и жалобы: нормализация', () 
   });
 });
 
+describe('ответы: адресат, tombstone, страницы без дублей', () => {
+  it('комментарий-ответ несёт replyTo со снимком адресата', () => {
+    const items = normalizeComments({
+      items: [{
+        id: 'c2', titleId: 52991,
+        author: { id: 'u3', displayName: 'Борис', role: 'member' },
+        body: 'Ответ', spoiler: false, replyToId: 'c1',
+        replyTo: {
+          id: 'c1',
+          author: { id: 'u2', displayName: 'Аня', avatarUrl: null },
+          deleted: false,
+        },
+        mine: true, createdAt: '2026-12-20T10:00:00Z',
+      }],
+    });
+    expect(items[0].replyToId).toBe('c1');
+    expect(items[0].replyTo).toEqual({
+      id: 'c1',
+      author: { id: 'u2', displayName: 'Аня', avatarUrl: null },
+      deleted: false,
+    });
+    expect(items[0].mine).toBe(true);
+  });
+
+  it('удалённый родитель: ответ сохраняется, адресат deleted', () => {
+    const reply = normalizeReviewReply({
+      id: 'rr2', reviewId: 'r1', titleId: 52991, body: 'Ответ на ответ',
+      spoiler: true, replyToId: 'rr1',
+      replyTo: {
+        id: 'rr1',
+        author: { id: 'u2', displayName: 'Аня', avatarUrl: 'https://x/a.jpg' },
+        deleted: true,
+      },
+    });
+    expect(reply?.reviewId).toBe('r1');
+    expect(reply?.replyTo?.deleted).toBe(true);
+    expect(reply?.replyTo?.author.displayName).toBe('Аня');
+    const page = normalizeReviewRepliesPage({
+      items: [{ id: 'rr1', reviewId: 'r1', body: 'Первый' }],
+      nextCursor: 'replies-cursor-2',
+    });
+    expect(page.items[0].replyTo).toBeNull();
+    expect(page.nextCursor).toBe('replies-cursor-2');
+    expect(normalizeReviewRepliesPage(null)).toEqual({ items: [], nextCursor: null });
+  });
+
+  it('mergeMessagePage без дублей и перестановки, tombstone локально', () => {
+    const row = (id: string, replyToId: string | null = null) => ({
+      id, replyToId,
+      replyTo: replyToId
+        ? { id: replyToId, author: { id: 'u2', displayName: 'Аня', avatarUrl: null }, deleted: false }
+        : null,
+    });
+    expect(mergeMessagePage([row('a'), row('b')], [row('b'), row('c'), row('c')])
+      .map((item) => item.id)).toEqual(['a', 'b', 'c']);
+    const marked = markReplyParentDeleted([row('a'), row('b', 'a'), row('c', 'x')], 'a');
+    expect(marked[1].replyTo?.deleted).toBe(true);
+    expect(marked[2].replyTo?.deleted).toBe(false);
+  });
+
+  it('жалоба на ответ к отзыву: targetType review_reply со снапшотом', () => {
+    const items = normalizeReports({
+      items: [{
+        id: 'rep9', targetType: 'review_reply', targetId: 'rr1',
+        reason: 'Спойлер', status: 'open',
+        target: {
+          body: 'Текст ответа',
+          author: { id: 'u3', displayName: 'Борис', role: 'member' },
+          titleId: 52991,
+        },
+      }],
+    });
+    expect(items[0].targetType).toBe('review_reply');
+    expect(items[0].targetBody).toBe('Текст ответа');
+  });
+});
+
 describe('API-маршруты контракта', () => {
   it('лента с курсором и лимитом, лайк toggle', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ items: [], nextCursor: null }));
@@ -468,6 +548,68 @@ describe('API-маршруты контракта', () => {
     fetchMock.mockResolvedValue(jsonResponse({ ok: true }));
     await deleteComment('c1');
     expect(lastCall().init.method).toBe('DELETE');
+  });
+
+  it('ответы к отзыву: список, создать с адресатом, изменить, удалить', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ items: [], nextCursor: 'rc2' }));
+    const page = await fetchReviewReplies(52991, 'r1');
+    expect(page.nextCursor).toBe('rc2');
+    expect(lastCall().url).toContain(
+      '/api/social/titles/52991/reviews/r1/replies?sort=old&limit=20',
+    );
+    fetchMock.mockResolvedValue(jsonResponse({ items: [], nextCursor: null }));
+    await fetchReviewReplies(52991, 'r1', { sort: 'new', cursor: 'cur:2', limit: 5 });
+    expect(lastCall().url).toContain('sort=new');
+    expect(lastCall().url).toContain('cursor=cur%3A2');
+    expect(lastCall().url).toContain('limit=5');
+
+    fetchMock.mockResolvedValue(jsonResponse({
+      reply: {
+        id: 'rr2', reviewId: 'r1', titleId: 52991, body: 'Ответ', spoiler: true,
+        replyToId: 'rr1',
+        replyTo: {
+          id: 'rr1',
+          author: { id: 'u2', displayName: 'Аня', avatarUrl: null },
+          deleted: false,
+        },
+      },
+    }));
+    const created = await createReviewReply(52991, 'r1', {
+      body: 'Ответ', spoiler: true, replyToId: 'rr1',
+    });
+    expect(created?.replyTo?.author.displayName).toBe('Аня');
+    expect(lastCall().init.method).toBe('POST');
+    expect(JSON.parse(lastCall().init.body as string))
+      .toEqual({ body: 'Ответ', spoiler: true, replyToId: 'rr1' });
+
+    fetchMock.mockResolvedValue(jsonResponse({
+      reply: { id: 'rr2', reviewId: 'r1', body: 'Правка', spoiler: false },
+    }));
+    await updateReviewReply('rr2', { body: 'Правка', spoiler: false });
+    expect(lastCall().url).toContain('/api/social/review-replies/rr2');
+    expect(lastCall().init.method).toBe('PATCH');
+    expect(JSON.parse(lastCall().init.body as string))
+      .toEqual({ body: 'Правка', spoiler: false });
+
+    fetchMock.mockResolvedValue(jsonResponse({ ok: true }));
+    await deleteReviewReply('rr2');
+    expect(lastCall().url).toContain('/api/social/review-replies/rr2');
+    expect(lastCall().init.method).toBe('DELETE');
+  });
+
+  it('комментарий-ответ отправляет replyToId, обычный — без него', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({
+      comment: { id: 'c2', body: 'Ответ', spoiler: false, replyToId: 'c1' },
+    }));
+    await createComment(52991, { body: 'Ответ', spoiler: false, replyToId: 'c1' });
+    expect(JSON.parse(lastCall().init.body as string))
+      .toEqual({ body: 'Ответ', spoiler: false, replyToId: 'c1' });
+    fetchMock.mockResolvedValue(jsonResponse({
+      comment: { id: 'c3', body: 'Обычный', spoiler: false },
+    }));
+    await createComment(52991, { body: 'Обычный', spoiler: false });
+    expect(JSON.parse(lastCall().init.body as string))
+      .toEqual({ body: 'Обычный', spoiler: false });
   });
 
   it('жалобы: создать, очередь, resolve dismiss/delete', async () => {

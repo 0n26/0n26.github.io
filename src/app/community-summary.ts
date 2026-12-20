@@ -96,10 +96,12 @@ export async function fetchCommunitySummary(
 }
 
 /**
- * Локальное обновление счётчиков отзывов после создания/правки/удаления:
- * секция отзывов публикует авторитетную сводку, быстрые переходы под
- * шапкой применяют её сразу, а не показывают устаревшее число до
- * перезагрузки страницы. Счётчик комментариев событие не трогает.
+ * Локальное обновление счётчиков после создания/правки/удаления: секции
+ * отзывов и комментариев публикуют авторитетную сводку своего счётчика,
+ * быстрые переходы под шапкой применяют её сразу, а не показывают
+ * устаревшее число до перезагрузки страницы. Обновление отзывов не
+ * трогает комментарии и наоборот; ответы к отзывам счётчик комментариев
+ * не публикуют вовсе — он считает только комментарии тайтла.
  */
 export const COMMUNITY_SUMMARY_EVENT = 'anhub:community-summary';
 
@@ -147,5 +149,67 @@ export function parseReviewSummaryUpdate(value: unknown): ReviewSummaryUpdate | 
       recommended,
       notRecommended,
     },
+  };
+}
+
+export interface CommentsSummaryUpdate {
+  titleId: number;
+  comments: { total: number };
+}
+
+/** Объединённое обновление: может нести отзывы, комментарии или оба. */
+export interface CommunitySummaryUpdate {
+  titleId: number;
+  reviews?: TitleCommunitySummary['reviews'];
+  comments?: { total: number };
+}
+
+export function publishCommentsSummary(
+  titleId: number,
+  total: number,
+  target: Pick<EventTarget, 'dispatchEvent'> | undefined =
+    typeof window !== 'undefined' ? window : undefined,
+): void {
+  target?.dispatchEvent(new CustomEvent<CommentsSummaryUpdate>(
+    COMMUNITY_SUMMARY_EVENT,
+    { detail: { titleId, comments: { total: Math.max(0, Math.floor(total)) } } },
+  ));
+}
+
+/** Применить обновление комментариев только к своему тайтлу. */
+export function applyCommentsSummaryUpdate(
+  current: TitleCommunitySummary,
+  update: CommentsSummaryUpdate,
+): TitleCommunitySummary {
+  if (current.titleId !== update.titleId) return current;
+  return { ...current, comments: update.comments };
+}
+
+export function applyCommunitySummaryUpdate(
+  current: TitleCommunitySummary,
+  update: CommunitySummaryUpdate,
+): TitleCommunitySummary {
+  if (current.titleId !== update.titleId) return current;
+  return {
+    ...current,
+    ...(update.reviews ? { reviews: update.reviews } : {}),
+    ...(update.comments ? { comments: update.comments } : {}),
+  };
+}
+
+/** Проверка detail события целиком: битая часть отбрасывается, не вся сводка. */
+export function parseCommunitySummaryUpdate(
+  value: unknown,
+): CommunitySummaryUpdate | null {
+  const record = asRecord(value);
+  const titleId = count(record.titleId);
+  if (!titleId) return null;
+  const reviews = parseReviewSummaryUpdate(value)?.reviews;
+  const commentsTotal = count(asRecord(record.comments).total);
+  if (!reviews && commentsTotal === null) return null;
+  return {
+    titleId,
+    ...(reviews ? { reviews } : {}),
+    ...(commentsTotal !== null ? { comments: { total: commentsTotal } } : {}),
   };
 }
