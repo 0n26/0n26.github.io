@@ -10,10 +10,12 @@ interface Props {
   children: ComponentChildren;
   footer?: ComponentChildren;
   testId?: string;
+  /** Дополнительный класс поверхности (например, шире обычной модалки). */
+  className?: string;
 }
 
 /** Единственный способ показать Dialog в AnHub (см. README папки). */
-export function AppDialog({ open, onOpenChange, title, children, footer, testId }: Props) {
+export function AppDialog({ open, onOpenChange, title, children, footer, testId, className }: Props) {
   // При внешнем controlled-open Chakra не вызывает onOpenChange: фокус по эффекту.
   useEffect(() => { if (open) focusOnOpen(OPEN_DIALOG)({ open: true }); }, [open ]);
   return (
@@ -31,7 +33,7 @@ export function AppDialog({ open, onOpenChange, title, children, footer, testId 
       <Portal>
         <ChakraDialog.Backdrop className="overlay-backdrop" />
         <ChakraDialog.Positioner>
-          <ChakraDialog.Content className="overlay-surface dialog-surface" data-testid={testId}>
+          <ChakraDialog.Content className={`overlay-surface dialog-surface${className ? ` ${className}` : ''}`} data-testid={testId}>
             <ChakraDialog.Header>
               <ChakraDialog.Title className="dialog-title">{title}</ChakraDialog.Title>
             </ChakraDialog.Header>

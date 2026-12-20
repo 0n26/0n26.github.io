@@ -1,35 +1,36 @@
-// Позиции просмотра (0N2-23): localStorage, ключ
-// shikimoriId + source + sourceId + episode. Синхронизации нет (решение
-// этапа: локальные данные с чистого листа), «продолжить» строится из этих же
-// записей. Резервный поток играет в том же плеере и позицию сохраняет.
+// Позиции просмотра (пересборка плеера): localStorage, одна запись на тайтл
+// по shikimoriId — текущие voiceId, episode и seconds плюс секунды по
+// сериям, чтобы смена серии продолжала с её сохранённой позиции, а смена
+// озвучки сохраняла серию и секунду. Синхронизации нет (локальные данные),
+// «продолжить» в каталоге строится из этих же записей. Старые записи этапа 3
+// (shikimoriId+source+sourceId+episode) мигрируют при первом чтении:
+// озвучка у них неизвестна, плеер возьмёт первую, серия и секунда сохранятся.
 
 export interface WatchPosition {
   shikimoriId: number;
-  source: string;
-  sourceId: string;
+  /** Выбранная озвучка; null у мигрированных записей этапа 3. */
+  voiceId: string | null;
   episode: number;
-  /** Секунды от начала серии. */
-  time: number;
+  /** Секунды от начала текущей серии. */
+  seconds: number;
   duration: number | null;
   title: string;
   posterUrl: string | null;
   updatedAt: number;
+  /** Сохранённые секунды по номерам серий (ключ — номер строкой). */
+  episodeSeconds: Record<string, number>;
 }
 
-const PREFIX = 'anhub.position.';
-/** Не копим мусор бесконечно: держим последние записи. */
+const PREFIX = 'anhub.watch.';
+const LEGACY_PREFIX = 'anhub.position.';
+/** Не копим мусор бесконечно: держим последние тайтлы. */
 const MAX_ENTRIES = 200;
 /** Ближе к концу серии позиция не нужна — серия считается досмотренной. */
 const END_MARGIN_SECONDS = 20;
 const MIN_SAVE_SECONDS = 5;
 
-export function positionKey(
-  shikimoriId: number,
-  source: string,
-  sourceId: string,
-  episode: number,
-): string {
-  return `${PREFIX}${shikimoriId}:${source}:${encodeURIComponent(sourceId)}:${episode}`;
+export function positionKey(shikimoriId: number): string {
+  return `${PREFIX}${shikimoriId}`;
 }
 
 function storage(): Storage | null {
@@ -40,22 +41,74 @@ function storage(): Storage | null {
   }
 }
 
+function cleanEpisodeSeconds(value: unknown): Record<string, number> {
+  const result: Record<string, number> = {};
+  if (!value || typeof value !== 'object') return result;
+  for (const [key, seconds] of Object.entries(value as Record<string, unknown>)) {
+    const episode = Number(key);
+    if (
+      Number.isSafeInteger(episode) && episode > 0
+      && typeof seconds === 'number' && seconds >= MIN_SAVE_SECONDS
+    ) {
+      result[String(episode)] = Math.floor(seconds);
+    }
+  }
+  return result;
+}
+
 function parse(raw: string | null): WatchPosition | null {
   if (!raw) return null;
   try {
     const value = JSON.parse(raw) as Partial<WatchPosition>;
     if (
       typeof value.shikimoriId === 'number'
-      && typeof value.source === 'string'
-      && typeof value.sourceId === 'string'
+      && typeof value.episode === 'number'
+      && value.episode > 0
+    ) {
+      const episodeSeconds = cleanEpisodeSeconds(value.episodeSeconds);
+      const seconds = typeof value.seconds === 'number' && value.seconds > 0
+        ? Math.floor(value.seconds)
+        : episodeSeconds[String(value.episode)] ?? 0;
+      return {
+        shikimoriId: value.shikimoriId,
+        voiceId: typeof value.voiceId === 'string' && value.voiceId ? value.voiceId : null,
+        episode: value.episode,
+        seconds,
+        duration: typeof value.duration === 'number' && value.duration > 0 ? value.duration : null,
+        title: typeof value.title === 'string' ? value.title : 'Без названия',
+        posterUrl: typeof value.posterUrl === 'string' ? value.posterUrl : null,
+        updatedAt: typeof value.updatedAt === 'number' ? value.updatedAt : 0,
+        episodeSeconds,
+      };
+    }
+  } catch {
+    /* битая запись игнорируется */
+  }
+  return null;
+}
+
+interface LegacyPosition {
+  shikimoriId: number;
+  episode: number;
+  time: number;
+  duration: number | null;
+  title: string;
+  posterUrl: string | null;
+  updatedAt: number;
+}
+
+function parseLegacy(raw: string | null): LegacyPosition | null {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as Partial<LegacyPosition>;
+    if (
+      typeof value.shikimoriId === 'number'
       && typeof value.episode === 'number'
       && typeof value.time === 'number'
       && value.time > 0
     ) {
       return {
         shikimoriId: value.shikimoriId,
-        source: value.source,
-        sourceId: value.sourceId,
         episode: value.episode,
         time: value.time,
         duration: typeof value.duration === 'number' && value.duration > 0 ? value.duration : null,
@@ -70,52 +123,54 @@ function parse(raw: string | null): WatchPosition | null {
   return null;
 }
 
-export function readPosition(
-  shikimoriId: number,
-  source: string,
-  sourceId: string,
-  episode: number,
-): WatchPosition | null {
-  return parse(storage()?.getItem(positionKey(shikimoriId, source, sourceId, episode)) ?? null);
-}
-
-export function clearPosition(
-  shikimoriId: number,
-  source: string,
-  sourceId: string,
-  episode: number,
-): void {
+/** Перенос записей этапа 3 в новый формат; существующие новые не трогаем. */
+function migrateLegacy(store: Storage): void {
+  const legacyKeys: string[] = [];
+  const byTitle = new Map<number, LegacyPosition[]>();
+  for (let i = 0; i < store.length; i += 1) {
+    const key = store.key(i);
+    if (!key?.startsWith(LEGACY_PREFIX)) continue;
+    legacyKeys.push(key);
+    const parsed = parseLegacy(store.getItem(key));
+    if (!parsed) continue;
+    const list = byTitle.get(parsed.shikimoriId) ?? [];
+    list.push(parsed);
+    byTitle.set(parsed.shikimoriId, list);
+  }
+  if (legacyKeys.length === 0) return;
   try {
-    storage()?.removeItem(positionKey(shikimoriId, source, sourceId, episode));
+    for (const [shikimoriId, entries] of byTitle) {
+      if (store.getItem(positionKey(shikimoriId))) continue;
+      const sorted = [...entries].sort((a, b) => b.updatedAt - a.updatedAt);
+      const latest = sorted[0];
+      const episodeSeconds: Record<string, number> = {};
+      for (const entry of sorted) {
+        const key = String(entry.episode);
+        if (episodeSeconds[key] === undefined && entry.time >= MIN_SAVE_SECONDS) {
+          episodeSeconds[key] = Math.floor(entry.time);
+        }
+      }
+      const migrated: WatchPosition = {
+        shikimoriId,
+        voiceId: null,
+        episode: latest.episode,
+        seconds: Math.floor(latest.time),
+        duration: latest.duration,
+        title: latest.title,
+        posterUrl: latest.posterUrl,
+        updatedAt: latest.updatedAt,
+        episodeSeconds,
+      };
+      store.setItem(positionKey(shikimoriId), JSON.stringify(migrated));
+    }
+    for (const key of legacyKeys) store.removeItem(key);
   } catch {
     /* просмотр не зависит от storage */
   }
 }
 
-/**
- * Сохранить позицию. Слишком ранняя (<5 c) и почти конечная позиции запись
- * удаляют: «продолжить» с нулевой секунды или с титров не нужно.
- */
-export function savePosition(position: Omit<WatchPosition, 'updatedAt'>): void {
-  const store = storage();
-  if (!store) return;
-  const key = positionKey(position.shikimoriId, position.source, position.sourceId, position.episode);
-  try {
-    const nearEnd = position.duration !== null
-      && position.duration > END_MARGIN_SECONDS * 6
-      && position.time >= position.duration - END_MARGIN_SECONDS;
-    if (position.time < MIN_SAVE_SECONDS || nearEnd) {
-      store.removeItem(key);
-      return;
-    }
-    store.setItem(key, JSON.stringify({ ...position, time: Math.floor(position.time), updatedAt: Date.now() }));
-    prune(store);
-  } catch {
-    /* квота/запрет storage не ломают просмотр */
-  }
-}
-
 function allPositions(store: Storage): WatchPosition[] {
+  migrateLegacy(store);
   const result: WatchPosition[] = [];
   for (let i = 0; i < store.length; i += 1) {
     const key = store.key(i);
@@ -126,10 +181,95 @@ function allPositions(store: Storage): WatchPosition[] {
   return result.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
-function prune(store: Storage): void {
+function write(store: Storage, position: WatchPosition): void {
+  store.setItem(positionKey(position.shikimoriId), JSON.stringify(position));
   const positions = allPositions(store);
   for (const stale of positions.slice(MAX_ENTRIES)) {
-    store.removeItem(positionKey(stale.shikimoriId, stale.source, stale.sourceId, stale.episode));
+    store.removeItem(positionKey(stale.shikimoriId));
+  }
+}
+
+/** Позиция тайтла для восстановления плеера при открытии. */
+export function readWatchPosition(shikimoriId: number): WatchPosition | null {
+  const store = storage();
+  if (!store) return null;
+  migrateLegacy(store);
+  return parse(store.getItem(positionKey(shikimoriId)));
+}
+
+/** Сохранённые секунды конкретной серии, если есть. */
+export function episodeSecondsFor(
+  position: WatchPosition | null,
+  episode: number,
+): number {
+  if (!position) return 0;
+  if (position.episode === episode && position.seconds > 0) return position.seconds;
+  return position.episodeSeconds[String(episode)] ?? 0;
+}
+
+export interface SavePositionInput {
+  shikimoriId: number;
+  voiceId: string | null;
+  episode: number;
+  seconds: number;
+  duration: number | null;
+  title: string;
+  posterUrl: string | null;
+}
+
+/**
+ * Сохранить текущую позицию. Указатель (озвучка+серия) сохраняется всегда,
+ * чтобы открытие вернуло туда же; секунды серии — только от 5 c и не у
+ * самого конца: почти досмотренная серия начинается сначала.
+ */
+export function saveWatchPosition(input: SavePositionInput): void {
+  const store = storage();
+  if (!store) return;
+  try {
+    const previous = parse(store.getItem(positionKey(input.shikimoriId)));
+    const episodeSeconds = { ...(previous?.episodeSeconds ?? {}) };
+    const seconds = Math.max(0, Math.floor(input.seconds));
+    const nearEnd = input.duration !== null
+      && input.duration > END_MARGIN_SECONDS * 6
+      && seconds >= input.duration - END_MARGIN_SECONDS;
+    if (seconds < MIN_SAVE_SECONDS || nearEnd) {
+      delete episodeSeconds[String(input.episode)];
+    } else {
+      episodeSeconds[String(input.episode)] = seconds;
+    }
+    write(store, {
+      shikimoriId: input.shikimoriId,
+      voiceId: input.voiceId,
+      episode: input.episode,
+      seconds: nearEnd ? 0 : seconds,
+      duration: input.duration,
+      title: input.title,
+      posterUrl: input.posterUrl,
+      updatedAt: Date.now(),
+      episodeSeconds,
+    });
+  } catch {
+    /* квота/запрет storage не ломают просмотр */
+  }
+}
+
+/** Серия досмотрена: её секунды сбрасываются, указатель остаётся на ней. */
+export function clearEpisodeSeconds(shikimoriId: number, episode: number): void {
+  const store = storage();
+  if (!store) return;
+  try {
+    const previous = parse(store.getItem(positionKey(shikimoriId)));
+    if (!previous) return;
+    const episodeSeconds = { ...previous.episodeSeconds };
+    delete episodeSeconds[String(episode)];
+    write(store, {
+      ...previous,
+      seconds: previous.episode === episode ? 0 : previous.seconds,
+      episodeSeconds,
+      updatedAt: Date.now(),
+    });
+  } catch {
+    /* просмотр не зависит от storage */
   }
 }
 
@@ -137,22 +277,14 @@ function prune(store: Storage): void {
 export function listContinue(limit = 12): WatchPosition[] {
   const store = storage();
   if (!store) return [];
-  const seen = new Set<number>();
-  const result: WatchPosition[] = [];
-  for (const position of allPositions(store)) {
-    if (seen.has(position.shikimoriId)) continue;
-    seen.add(position.shikimoriId);
-    result.push(position);
-    if (result.length >= limit) break;
-  }
-  return result;
+  return allPositions(store)
+    .filter((p) => p.seconds >= MIN_SAVE_SECONDS)
+    .slice(0, limit);
 }
 
-/** Самая свежая позиция тайтла (для кнопки «Продолжить» на его странице). */
+/** Позиция тайтла (для страницы тайтла и плеера). */
 export function latestForTitle(shikimoriId: number): WatchPosition | null {
-  const store = storage();
-  if (!store) return null;
-  return allPositions(store).find((p) => p.shikimoriId === shikimoriId) ?? null;
+  return readWatchPosition(shikimoriId);
 }
 
 export function formatTime(seconds: number): string {

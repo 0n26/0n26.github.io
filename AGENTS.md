@@ -3,7 +3,7 @@
 ## С чего начать
 
 - Прочитать [правила участия](CONTRIBUTING.md). Они одинаковы для людей и агентов.
-- Node из `.nvmrc`, `npm ci`. Перед PR: `npm run check` (типы, тесты, production-сборка). Фронтенд подключён к Gateway (`src/app/api.ts`, `VITE_GATEWAY_URL`, по умолчанию `https://anhub-gateway.pyw0w.workers.dev`); сессия обязательна для каталога, расписания, тайтла и админки.
+- Node из `.nvmrc`, `npm ci`. Перед PR: `npm run check` (типы, тесты, production-сборка). Фронтенд подключён к Gateway (`src/app/api.ts`, `VITE_GATEWAY_URL`, по умолчанию `https://anhub-gateway.0n26.workers.dev`); сессия обязательна для каталога, расписания, тайтла и админки.
 - Работать в ветке от `main`, открыть PR с Conventional Commit в заголовке. Не пушить напрямую в `main`, не делать merge/approve, не менять защиту ветки и не выпускать релиз вручную. Merge выполняет сопровождающий.
 - Приватные Worker-репозитории закреплены в `services/gateway`, `services/identity` и `services/catalog`. Перед работой следовать [руководству по сервисам](docs/services.md) и прочитать `AGENTS.md` нужного сервиса. Не добавлять вложенные Git submodule в Gateway.
 
@@ -36,14 +36,35 @@ Vite + Preact + TypeScript, Chakra UI 3 и Video.js React через `preact/com
   в домашний раздел роли и `/admin/queue` в очередь, `/profile`, `/about`, `/login`, `/register`,
   `/auth/callback`, `/auth/shikimori/callback`; неизвестный путь и мусор — 404).
   Hash-маршрутов нет, react-router нет.
-- `src/pages/` — экраны. Компоненты не импортируют страницы.
+- `src/pages/` — экраны. Компоненты не импортируют страницы. Соцслой и
+  Steam-профиль: клиент `src/app/social.ts` (участники, дружба, списки,
+  приватность разделов, уровень/XP, достижения из `badges` и витрины по
+  слотам: `showcase_slots_total = floor(level/10)`, первый слот на
+  10 уровне и честный 0 до него, config favorite_titles — массив
+  shikimori id; отсутствующие поля backend нормализуются в уровень 1,
+  пустые витрины и 0 слотов),
+  шапка/витрины/вкладки/редактор витрин — `src/ui/ProfileSteam.tsx`,
+  общие соц-компоненты — `src/ui/Social.tsx`.
+  Лента друзей/отзывы/комментарии/жалобы (anhub-social): клиент
+  `src/app/community.ts` (типы событий list_status/episodes/score/
+  achievement/level/purchase/card/craft, titleName/posterUrl ленты всегда
+  null — название и постер из локального кэша каталога по titleId, ID
+  событий с двоеточиями только через encodeURIComponent), страница
+  `/feed` и жалобы `/admin/reports` (moderator+) — ленивые чанки,
+  отзывы/комментарии на тайтле — ленивый `src/ui/TitleCommunity.tsx`.
+  Персонажи тайтла: клиент `src/app/characters.ts`
+  (`GET /api/catalog/title/<id>/characters`, нормализация с тихим откатом
+  при пустом/degraded/ошибке, спойлерный персонаж не показывает имя/постер
+  до клика), блок — ленивый `src/ui/TitleCharacters.tsx` (запрос стартует
+  у вьюпорта, описание в `AppDialog`, группы Главные/Второстепенные только
+  когда обе есть).
 - `src/ui/overlays/` — единственные обёртки Chakra-оверлеев (Menu, Dialog, Drawer, Select)
   с фокус-обходом для `preact/compat` (см. README папки). Прямое использование
   Chakra-оверлеев в экранах запрещено; регрессии ловят `npm run test:focus`.
 - `src/theme/` — дизайн-токены и семантические токены Chakra, темы светлая/тёмная/системная
   (класс `.dark` на `<html>`, выбор в `localStorage`).
 - `src/ui/Scene3D.tsx` — 3D-сцена входа и «О проекте», только динамическим импортом;
-  WebGPURenderer с откатом WebGL2, статичный кадр при reduced motion, градиентный fallback.
+  WebGPURenderer с откатом WebGL2; чанк не качается при reduced motion, Save-Data, медленной сети и слабом устройстве (гейтинг в `LazyScene.tsx`), остаётся градиентный fallback, контейнер сцены `aria-hidden`. Админка, профиль, участники, вход, About и changelog — ленивые маршруты (`src/app/lazy-pages.tsx`), главный чанк в бюджете 150 KiB gzip.
 - `src/ui/player/` — встроенный плеер полностью на компонентах Video.js
   React 10.10 (`VideoPlayer`/`videoFeatures`, `Container`, `Controls`, кнопки,
   `TimeSlider`, `VolumePopover`, `Menu` с подменю и radio-группами
@@ -61,6 +82,12 @@ Vite + Preact + TypeScript, Chakra UI 3 и Video.js React через `preact/com
   плеера с повтором — только когда перебирать нечего. Открытие
   восстанавливает озвучку/серию/секунду, смена озвучки сохраняет серию и
   секунду, смена серии — с её сохранённой секунды или с начала.
+  `aniskip.ts` — пропуск опенинга/эндинга по таймингам AniSkip API
+  (ключ — shikimoriId как MAL ID, как в матчере backend; озвучка не влияет):
+  кнопка «Пропустить» при входе в сегмент (клик прячет сразу, игнор — таймаут 8 с до выхода из сегмента; плашка-уведомление «Продолжаем…» закрывается кликом и сама через 5 с после готовности), автопропуск настройкой профиля
+  (`autoSkip` в `anhub.settings`, по умолчанию выключен, один раз на сегмент),
+  кэш таймингов localStorage 7 дней (пустой ответ — сутки), нет таймингов
+  или API лёг — кнопки нет.
   `anime4k.ts` — WebGPU-канвас поверх видео с честным откатом, пакет
   грузится по включению переключателя в настройках плеера. `pip.ts` — PiP
   при включённом Anime4K: Document PiP с зеркалом канваса
@@ -74,11 +101,26 @@ Vite + Preact + TypeScript, Chakra UI 3 и Video.js React через `preact/com
 - `services/` — отдельные Git-репозитории, не модули фронтенда. Не импортировать их код в клиент,
   не добавлять в корневой npm workspace и не давать публичному CI права на их чтение.
 - Сборка зеркальная: `dist` содержит `_redirects` (Cloudflare Pages) и `404.html` (GitHub Pages).
-  Service worker кэширует только статическую оболочку.
+  Локальный кэш каталога: весь снимок каталога одной записью в IndexedDB (`src/app/catalog-cache.ts`,
+  база `anhub-catalog`), контроль версии лёгким `GET /api/catalog/version` (ETag `anhub-catalog-v<N>`)
+  при открытии каталога, по фокусу/online и каждые 5 минут; снимок `GET /api/catalog/snapshot?part=N`
+  скачивается частями ~512 КБ только при новой версии (весь снимок одним ответом убивал воркер
+  по CPU на выросшем каталоге — 502 snapshot; backend режет части из сырого KV-текста без парсинга,
+  клиент проверяет версию частей и повторяет часть при 502) и заменяет копию фоном без потери фильтров/позиции, поиск и
+  фильтры локальные с семантикой backend, индикатор версии/состояния на странице каталога. Ошибка
+  проверки версии (500/офлайн) копию не ломает; без копии работает запасной постраничный `/index|/search`.
+  Service worker (этап 4) кэширует оболочку с precache хешированных ассетов, страницы офлайн-каталога
+  (только allowlist GET каталога с Authorization, network-first с таймаутом, без TTL и без очистки при
+  выходе, ключ без токена; version/snapshot не перехватывает) и постеры (`anhub-posters-v1`,
+  stale-while-revalidate, allowlist хостов постеров, лимиты 240 записей / 48 МиБ / 2 МиБ на постер /
+  60 opaque, вытеснение старых; видео, stream и скриншоты не кэшируются). Правила в
+  `src/app/sw-rules.ts`, в `public/sw.js` дублируются с SYNC-комментариями.
 
 Клиент видит любые переменные сборки и URL. Не добавлять секреты, приватные ключи, обход CORS
-или геоограничений. Service worker не кэширует защищённые страницы, ответы API, плейлисты
-и видеосегменты.
+или геоограничений. Service worker не кэширует auth/admin/me/invites, stream/episodes, плейлисты
+и видеосегменты; 401/403/404 каталога кэшем не подменяются, а сетевой сбой/5xx при наличии копии
+отдаёт копию, без копии — синтетический 503 JSON: respondWith никогда не отклоняется (Load failed).
+Правила — `src/app/sw-rules.ts`, в `public/sw.js` продублированы с SYNC-комментариями.
 
 ## При изменениях архитектуры
 

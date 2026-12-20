@@ -1,0 +1,714 @@
+// Рекомендации AnHub (0N2-114): локальный алгоритм без внешнего ML.
+// Сигналы (свои списки, feedback, списки друзей) отдаёт backend одним
+// запросом, каталог берётся из локального снимка IndexedDB
+// (catalog-cache.ts), скоринг считается в браузере.
+//
+// Контракт backend:
+//   GET    /api/me/recommendations/signals
+//          -> { lists: ListEntry[],
+//               feedback: [{ shikimoriId, kind: 'hidden' | 'not_interested' }],
+//               friends: [{ id, username, displayName, avatarUrl,
+//                           entries: ListEntry[] }] }
+//   PUT    /api/me/recommendations/feedback/:shikimoriId { kind }
+//   DELETE /api/me/recommendations/feedback/:shikimoriId
+// Приватность друзей уже применена на сервере: клиент видит только
+// присланные entries и не пытается восстановить закрытое.
+//
+// Производительность на каталоге 10k+: один проход по снимку собирает
+// профильные тайтлы (свои списки + «не интересно», нужны жанры) и ссылки
+// на кандидатов; дальше скоринг кандидатов с bounded top-N пулами на
+// витрину (пул = limit * число витрин, чтобы хватило на дедуп между
+// витринами и разнообразие) — полной сортировки каталога нет, память
+// O(N) ссылок + O(limit) на витрину. Отбор из пула — жадный, со штрафом
+// за повтор жанров и типа (разнообразие), пул маленький (десятки).
+import { apiRequest } from './api';
+import { titleName, type CanonicalTitle } from './catalog';
+import {
+  displayNameOf, normalizeListEntries, type ListEntry, type ListStatus,
+} from './social';
+
+// --- типы контракта ---
+
+export type FeedbackKind = 'hidden' | 'not_interested';
+
+export interface RecommendationFeedback {
+  shikimoriId: number;
+  kind: FeedbackKind;
+}
+
+export interface FriendSignal {
+  id: string;
+  username: string;
+  displayName: string | null;
+  avatarUrl: string | null;
+  entries: ListEntry[];
+}
+
+export interface RecommendationSignals {
+  lists: ListEntry[];
+  feedback: RecommendationFeedback[];
+  friends: FriendSignal[];
+}
+
+export type RecommendationShelfId = 'personal' | 'friends' | 'popular' | 'new';
+
+export interface RecommendationItem {
+  title: CanonicalTitle;
+  score: number;
+  /** Человеческое объяснение, почему тайтл в витрине. */
+  reason: string;
+  /** Друзья из присланных entries (только витрина друзей). */
+  friendNames: string[];
+  friendCount: number;
+}
+
+export interface RecommendationShelf {
+  id: RecommendationShelfId;
+  title: string;
+  items: RecommendationItem[];
+}
+
+export interface RecommendationsResult {
+  shelves: RecommendationShelf[];
+  /**
+   * Холодный старт: персональная витрина честно заполнена популярным и
+   * новым. 'no-lists' — списков нет, 'no-profile' — списки есть, но их
+   * тайтлов нет в снимке каталога и жанровый профиль не построить.
+   */
+  coldStart: 'no-lists' | 'no-profile' | null;
+  /** Жанры с наибольшим положительным весом профиля (для подписи). */
+  topGenres: string[];
+}
+
+export interface RecommendationOptions {
+  /** Карточек на витрину. */
+  limit?: number;
+  /** Текущий год для «новинок»; тесты подставляют свой. */
+  currentYear?: number;
+}
+
+// --- нормализация ответа (защита от мусора, как в social.ts) ---
+
+type Raw = Record<string, unknown>;
+
+function asRecord(value: unknown): Raw {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Raw)
+    : {};
+}
+
+function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function asString(value: unknown): string | null {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed ? trimmed : null;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return null;
+}
+
+function asShikimoriId(value: unknown): number | null {
+  const n = typeof value === 'string' && /^\d+$/.test(value.trim())
+    ? Number(value.trim())
+    : value;
+  return typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+export function isFeedbackKind(value: unknown): value is FeedbackKind {
+  return value === 'hidden' || value === 'not_interested';
+}
+
+export function normalizeFeedback(raw: unknown): RecommendationFeedback[] {
+  const byId = new Map<number, RecommendationFeedback>();
+  for (const item of asArray(raw)) {
+    const r = asRecord(item);
+    const shikimoriId = asShikimoriId(r.shikimoriId);
+    if (shikimoriId === null || !isFeedbackKind(r.kind)) continue;
+    // Последняя запись побеждает: «не интересно» после «скрыть» сильнее.
+    byId.set(shikimoriId, { shikimoriId, kind: r.kind });
+  }
+  return [...byId.values()];
+}
+
+export function normalizeFriendSignals(raw: unknown): FriendSignal[] {
+  const byId = new Map<string, FriendSignal>();
+  for (const item of asArray(raw)) {
+    const r = asRecord(item);
+    const id = asString(r.id);
+    const username = asString(r.username) ?? asString(r.displayName);
+    if (!id || !username) continue;
+    const avatarUrl = asString(r.avatarUrl);
+    byId.set(id, {
+      id,
+      username,
+      displayName: asString(r.displayName),
+      avatarUrl: avatarUrl && /^https?:\/\//i.test(avatarUrl) ? avatarUrl : null,
+      entries: normalizeListEntries(r.entries),
+    });
+  }
+  return [...byId.values()];
+}
+
+export function normalizeRecommendationSignals(raw: unknown): RecommendationSignals {
+  const root = asRecord(raw);
+  return {
+    lists: normalizeListEntries(root.lists),
+    feedback: normalizeFeedback(root.feedback),
+    friends: normalizeFriendSignals(root.friends),
+  };
+}
+
+// --- запросы ---
+
+export async function fetchRecommendationSignals(): Promise<RecommendationSignals> {
+  const data = await apiRequest<unknown>('/api/me/recommendations/signals', { auth: true });
+  return normalizeRecommendationSignals(data);
+}
+
+export async function putRecommendationFeedback(
+  shikimoriId: number,
+  kind: FeedbackKind,
+): Promise<void> {
+  await apiRequest(`/api/me/recommendations/feedback/${shikimoriId}`, {
+    method: 'PUT', auth: true, body: { kind },
+  });
+}
+
+export async function deleteRecommendationFeedback(shikimoriId: number): Promise<void> {
+  await apiRequest(`/api/me/recommendations/feedback/${shikimoriId}`, {
+    method: 'DELETE', auth: true,
+  });
+}
+
+// --- вкусовой профиль ---
+
+/**
+ * Вес записи списка для жанрового профиля: просмотренное/смотрю с высокой
+ * оценкой — сильный позитив, брошенное и низкая оценка — негатив,
+ * запланированное — слабый сигнал интереса (сам тайтл при этом из
+ * рекомендаций исключён: он уже в списке).
+ */
+export function entryTasteWeight(entry: Pick<ListEntry, 'status' | 'score'>): number {
+  const { status, score } = entry;
+  if (status === 'dropped') {
+    // Бросил — негатив даже при высокой оценке: не зашло.
+    if (score === null) return -1;
+    return Math.max(-1.3, -0.55 - Math.max(0, 6 - score) * 0.12);
+  }
+  if (score === null) {
+    const base: Record<ListStatus, number> = {
+      completed: 0.75, watching: 0.55, planned: 0.25, on_hold: 0.05, dropped: -1,
+    };
+    return base[status];
+  }
+  // Оценка вокруг нейтральных 6: 10 -> +1.6, 8 -> +0.8, 4 -> -0.8.
+  const centered = Math.max(-1.6, Math.min(1.6, (score - 6) / 2.5));
+  const multiplier: Record<ListStatus, number> = {
+    completed: 1, watching: 0.85, on_hold: 0.45, planned: 0.3, dropped: 1,
+  };
+  return centered * multiplier[status];
+}
+
+/** Вес «не интересно» для жанров: сильный негатив, сильнее одного брошенного. */
+const NOT_INTERESTED_WEIGHT = -0.9;
+
+interface TasteProfile {
+  /** Нормализованные (L2) веса жанров по ключу в нижнем регистре. */
+  genreWeights: Map<string, number>;
+  /** Отображаемое имя жанра по ключу. */
+  genreNames: Map<string, string>;
+  /** Нормализованные веса типов (tv/movie/...). */
+  typeWeights: Map<string, number>;
+  topGenres: string[];
+  usable: boolean;
+}
+
+function genreKey(genre: string): string {
+  return genre.trim().toLowerCase();
+}
+
+function normalizeVector(weights: Map<string, number>): Map<string, number> {
+  let sumSquares = 0;
+  for (const value of weights.values()) sumSquares += value * value;
+  if (sumSquares === 0) return new Map();
+  const norm = Math.sqrt(sumSquares);
+  const result = new Map<string, number>();
+  for (const [key, value] of weights) result.set(key, value / norm);
+  return result;
+}
+
+function buildTasteProfile(
+  signals: RecommendationSignals,
+  profileTitles: Map<number, CanonicalTitle>,
+): TasteProfile {
+  const genreRaw = new Map<string, number>();
+  const genreNames = new Map<string, string>();
+  const typeRaw = new Map<string, number>();
+  let usable = false;
+
+  const addTitle = (title: CanonicalTitle, weight: number) => {
+    if (weight === 0) return;
+    const genres = (title.genres ?? []).filter((g) => typeof g === 'string' && g.trim());
+    // Делим на sqrt(числа жанров): тайтл с пятью жанрами не должен весить
+    // в пять раз больше тайтла с одним, но каждый жанр всё же слышен.
+    const perGenre = weight / Math.sqrt(Math.max(1, genres.length));
+    for (const genre of genres) {
+      const key = genreKey(genre);
+      genreRaw.set(key, (genreRaw.get(key) ?? 0) + perGenre);
+      if (!genreNames.has(key)) genreNames.set(key, genre.trim());
+    }
+    if (title.type) {
+      const type = title.type.toLowerCase();
+      typeRaw.set(type, (typeRaw.get(type) ?? 0) + weight);
+    }
+    if (genres.length > 0 && Math.abs(weight) >= 0.2) usable = true;
+  };
+
+  const ownIds = new Set<number>();
+  for (const entry of signals.lists) {
+    ownIds.add(entry.shikimoriId);
+    const title = profileTitles.get(entry.shikimoriId);
+    if (title) addTitle(title, entryTasteWeight(entry));
+  }
+  for (const feedback of signals.feedback) {
+    // «Скрыть» жанры не штрафует — только убирает тайтл. «Не интересно»
+    // штрафует жанры в текущем пересчёте; тайтл из своих списков не
+    // штрафуем второй раз поверх его записи.
+    if (feedback.kind !== 'not_interested' || ownIds.has(feedback.shikimoriId)) continue;
+    const title = profileTitles.get(feedback.shikimoriId);
+    if (title) addTitle(title, NOT_INTERESTED_WEIGHT);
+  }
+
+  const genreWeights = normalizeVector(genreRaw);
+  const topGenres = [...genreWeights.entries()]
+    // Порог выше слабого planned-сигнала: подпись профиля не должна
+    // называть любимым жанр, который только запланирован.
+    .filter(([, weight]) => weight > 0.2)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([key]) => genreNames.get(key) ?? key);
+  return {
+    genreWeights,
+    genreNames,
+    typeWeights: normalizeVector(typeRaw),
+    topGenres,
+    usable: usable && genreWeights.size > 0,
+  };
+}
+
+/** Косинус-подобное совпадение жанров кандидата с профилем: [-1, 1]. */
+function genreAffinity(profile: TasteProfile, title: CanonicalTitle): number {
+  const genres = title.genres ?? [];
+  if (genres.length === 0 || profile.genreWeights.size === 0) return 0;
+  let sum = 0;
+  for (const genre of genres) {
+    if (typeof genre === 'string') sum += profile.genreWeights.get(genreKey(genre)) ?? 0;
+  }
+  return sum / Math.sqrt(genres.length);
+}
+
+function typeAffinity(profile: TasteProfile, title: CanonicalTitle): number {
+  if (!title.type) return 0;
+  return profile.typeWeights.get(title.type.toLowerCase()) ?? 0;
+}
+
+/** Жанры кандидата, которые профиль любит, сильнейшие первыми. */
+function matchedGenres(profile: TasteProfile, title: CanonicalTitle): string[] {
+  return (title.genres ?? [])
+    .filter((genre) => typeof genre === 'string' && genre.trim())
+    .map((genre) => ({
+      name: profile.genreNames.get(genreKey(genre)) ?? genre.trim(),
+      weight: profile.genreWeights.get(genreKey(genre)) ?? 0,
+    }))
+    .filter((item) => item.weight > 0.05)
+    .sort((a, b) => b.weight - a.weight)
+    .slice(0, 2)
+    .map((item) => item.name);
+}
+
+// --- сигнал друзей ---
+
+interface FriendAggregate {
+  score: number;
+  names: string[];
+  count: number;
+  watching: boolean;
+}
+
+/** Вклад записи друга: смотрит/просмотрел — позитив, бросил/низкая оценка — негатив. */
+export function friendEntryWeight(entry: Pick<ListEntry, 'status' | 'score'>): number {
+  const { status, score } = entry;
+  if (status === 'dropped') return -0.8;
+  if (score !== null && score <= 4) return -0.3;
+  const base: Record<ListStatus, number> = {
+    watching: 0.9, completed: 0.75, planned: 0.45, on_hold: 0.25, dropped: -0.8,
+  };
+  let weight = base[status];
+  if (score !== null) {
+    if (score >= 8) weight += 0.35;
+    else if (score >= 7) weight += 0.15;
+    else if (score === 5) weight *= 0.3;
+  }
+  return weight;
+}
+
+function aggregateFriends(signals: RecommendationSignals): Map<number, FriendAggregate> {
+  interface Contribution { weight: number; name: string; watching: boolean }
+  const byTitle = new Map<number, Contribution[]>();
+  for (const friend of signals.friends) {
+    const name = displayNameOf(friend);
+    for (const entry of friend.entries) {
+      const list = byTitle.get(entry.shikimoriId) ?? [];
+      list.push({
+        weight: friendEntryWeight(entry),
+        name,
+        watching: entry.status === 'watching',
+      });
+      byTitle.set(entry.shikimoriId, list);
+    }
+  }
+  const result = new Map<number, FriendAggregate>();
+  for (const [shikimoriId, contributions] of byTitle) {
+    const positive = contributions
+      .filter((c) => c.weight > 0)
+      .sort((a, b) => b.weight - a.weight);
+    if (positive.length === 0) continue;
+    // Убывающая отдача: второй и третий друг добавляют меньше первого.
+    let score = 0;
+    positive.forEach((contribution, index) => {
+      score += contribution.weight / (1 + index * 0.7);
+    });
+    for (const contribution of contributions) {
+      if (contribution.weight < 0) score += contribution.weight * 0.6;
+    }
+    if (score <= 0.15) continue;
+    result.set(shikimoriId, {
+      score,
+      names: positive.map((c) => c.name),
+      count: positive.length,
+      watching: positive.some((c) => c.watching),
+    });
+  }
+  return result;
+}
+
+function friendWord(count: number): string {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return 'друг';
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return 'друга';
+  return 'друзей';
+}
+
+function friendReason(aggregate: FriendAggregate): string {
+  const shown = aggregate.names.slice(0, 2);
+  const rest = aggregate.count - shown.length;
+  const who = rest > 0 ? `${shown.join(', ')} и ещё ${rest}` : shown.join(', ');
+  if (aggregate.count === 1) {
+    return aggregate.watching ? `Смотрит ${who}` : `В списке у друга: ${who}`;
+  }
+  return aggregate.watching
+    ? `Смотрят ${aggregate.count} ${friendWord(aggregate.count)}: ${who}`
+    : `В списках у ${aggregate.count} ${friendWord(aggregate.count)}: ${who}`;
+}
+
+// --- bounded top-N пул ---
+
+interface ScoredCandidate {
+  title: CanonicalTitle;
+  score: number;
+  reason: string;
+  friendNames: string[];
+  friendCount: number;
+}
+
+/** Детерминированный порядок: счёт, рейтинг, год, id. */
+function isBetter(a: ScoredCandidate, b: ScoredCandidate): boolean {
+  if (a.score !== b.score) return a.score > b.score;
+  const ratingA = a.title.rating ?? -1;
+  const ratingB = b.title.rating ?? -1;
+  if (ratingA !== ratingB) return ratingA > ratingB;
+  const yearA = a.title.year ?? -1;
+  const yearB = b.title.year ?? -1;
+  if (yearA !== yearB) return yearA > yearB;
+  return a.title.shikimoriId < b.title.shikimoriId;
+}
+
+/**
+ * Пул лучших кандидатов фиксированной ёмкости: худший элемент известен,
+ * большинство кандидатов отсекается одним сравнением с порогом, полной
+ * сортировки каталога нет. Ёмкость мала (десятки), пересчёт худшего при
+ * замене — линейный по пулу.
+ */
+class TopPool {
+  private items: ScoredCandidate[] = [];
+  private worstIndex = -1;
+
+  constructor(private readonly capacity: number) {}
+
+  offer(candidate: ScoredCandidate): void {
+    if (this.capacity <= 0) return;
+    if (this.items.length < this.capacity) {
+      this.items.push(candidate);
+      if (this.items.length === this.capacity) this.recomputeWorst();
+      return;
+    }
+    if (this.worstIndex < 0) this.recomputeWorst();
+    if (isBetter(candidate, this.items[this.worstIndex])) {
+      this.items[this.worstIndex] = candidate;
+      this.recomputeWorst();
+    }
+  }
+
+  private recomputeWorst(): void {
+    this.worstIndex = 0;
+    for (let i = 1; i < this.items.length; i += 1) {
+      if (isBetter(this.items[this.worstIndex], this.items[i])) this.worstIndex = i;
+    }
+  }
+
+  /** Пул по убыванию счёта (сортируются только десятки элементов пула). */
+  sorted(): ScoredCandidate[] {
+    return this.items.slice().sort((a, b) => (isBetter(a, b) ? -1 : isBetter(b, a) ? 1 : 0));
+  }
+}
+
+/**
+ * Жадный отбор из пула с разнообразием и дедупом между витринами:
+ * повтор жанров и типа уже отобранных штрафует кандидата, тайтлы из
+ * предыдущих витрин пропускаются (пул с запасом даёт замену).
+ */
+function selectDiverse(
+  pool: ScoredCandidate[],
+  limit: number,
+  alreadyShown: Set<number>,
+): RecommendationItem[] {
+  const remaining = pool.filter((c) => !alreadyShown.has(c.title.shikimoriId));
+  const selected: RecommendationItem[] = [];
+  const genreCounts = new Map<string, number>();
+  const typeCounts = new Map<string, number>();
+  while (selected.length < limit && remaining.length > 0) {
+    let bestIndex = 0;
+    let bestAdjusted = -Infinity;
+    for (let i = 0; i < remaining.length; i += 1) {
+      const candidate = remaining[i];
+      const genres = (candidate.title.genres ?? [])
+        .filter((g) => typeof g === 'string' && g.trim());
+      let genrePenalty = 0;
+      for (const genre of genres) genrePenalty += genreCounts.get(genreKey(genre)) ?? 0;
+      genrePenalty = (genrePenalty / Math.sqrt(Math.max(1, genres.length))) * 0.45;
+      const typePenalty = candidate.title.type
+        ? (typeCounts.get(candidate.title.type.toLowerCase()) ?? 0) * 0.2
+        : 0;
+      const adjusted = candidate.score - genrePenalty - typePenalty;
+      if (adjusted > bestAdjusted
+        || (adjusted === bestAdjusted && isBetter(candidate, remaining[bestIndex]))) {
+        bestAdjusted = adjusted;
+        bestIndex = i;
+      }
+    }
+    const [picked] = remaining.splice(bestIndex, 1);
+    selected.push({
+      title: picked.title,
+      score: picked.score,
+      reason: picked.reason,
+      friendNames: picked.friendNames,
+      friendCount: picked.friendCount,
+    });
+    alreadyShown.add(picked.title.shikimoriId);
+    for (const genre of picked.title.genres ?? []) {
+      if (typeof genre === 'string' && genre.trim()) {
+        const key = genreKey(genre);
+        genreCounts.set(key, (genreCounts.get(key) ?? 0) + 1);
+      }
+    }
+    if (picked.title.type) {
+      const type = picked.title.type.toLowerCase();
+      typeCounts.set(type, (typeCounts.get(type) ?? 0) + 1);
+    }
+  }
+  return selected;
+}
+
+// --- скоринг витрин ---
+
+function ratingComponent(title: CanonicalTitle): number {
+  if (title.rating === null || !Number.isFinite(title.rating)) return -0.3;
+  return Math.max(-1.2, Math.min(1.2, (title.rating - 7) / 2));
+}
+
+function availabilityComponent(title: CanonicalTitle): number {
+  // Релизы — только внутренний сигнал «есть что смотреть»; источник и
+  // число релизов в UI не показываются.
+  const releases = title.releases?.length ?? 0;
+  let score = releases > 0 ? Math.min(0.3, Math.log1p(releases) * 0.12) : -1.2;
+  if (title.status === 'ongoing') score += 0.15;
+  if (title.status === 'anons') score -= 1.2;
+  return score;
+}
+
+function ratingReason(title: CanonicalTitle): string {
+  return title.rating !== null && Number.isFinite(title.rating)
+    ? `Высокий рейтинг: ${title.rating.toFixed(2)}`
+    : 'Доступно для просмотра в каталоге';
+}
+
+/**
+ * Построить витрины рекомендаций по снимку каталога и сигналам.
+ * Исключаются из всех витрин: все свои list entries (watching, planned,
+ * completed, on_hold, dropped) и весь feedback (hidden, not_interested).
+ */
+export function buildRecommendations(
+  items: readonly CanonicalTitle[],
+  signals: RecommendationSignals,
+  options: RecommendationOptions = {},
+): RecommendationsResult {
+  const limit = Math.max(1, Math.floor(options.limit ?? 12));
+  const currentYear = options.currentYear ?? new Date().getFullYear();
+  const shelfCount = 4;
+  // Запас пула на дедуп между витринами: предыдущие витрины могут забрать
+  // до limit тайтлов каждая, последней всё равно хватит кандидатов.
+  const poolCapacity = limit * shelfCount;
+
+  const excluded = new Set<number>();
+  for (const entry of signals.lists) excluded.add(entry.shikimoriId);
+  for (const feedback of signals.feedback) excluded.add(feedback.shikimoriId);
+
+  const profileWanted = new Set<number>();
+  for (const entry of signals.lists) profileWanted.add(entry.shikimoriId);
+  for (const feedback of signals.feedback) {
+    if (feedback.kind === 'not_interested') profileWanted.add(feedback.shikimoriId);
+  }
+
+  // Один проход по снимку: профильные тайтлы для жанров + ссылки на
+  // кандидатов (исключённые и дубли id в снимке отбрасываются сразу).
+  const profileTitles = new Map<number, CanonicalTitle>();
+  const candidates: CanonicalTitle[] = [];
+  const seen = new Set<number>();
+  for (const title of items) {
+    if (!title || typeof title.shikimoriId !== 'number' || seen.has(title.shikimoriId)) continue;
+    seen.add(title.shikimoriId);
+    if (profileWanted.has(title.shikimoriId)) profileTitles.set(title.shikimoriId, title);
+    if (!excluded.has(title.shikimoriId)) candidates.push(title);
+  }
+
+  const profile = buildTasteProfile(signals, profileTitles);
+  const coldStart: RecommendationsResult['coldStart'] = profile.usable
+    ? null
+    : signals.lists.length === 0 ? 'no-lists' : 'no-profile';
+  const friendsByTitle = aggregateFriends(signals);
+
+  const personalPool = new TopPool(poolCapacity);
+  const friendsPool = new TopPool(poolCapacity);
+  const popularPool = new TopPool(poolCapacity);
+  const newPool = new TopPool(poolCapacity);
+
+  for (const title of candidates) {
+    const rating = ratingComponent(title);
+    const availability = availabilityComponent(title);
+    const genre = genreAffinity(profile, title);
+    const type = typeAffinity(profile, title);
+
+    // «Тебе понравится»: жанровый вкус главный, рейтинг и доступность —
+    // поправки. Холодный старт: популярное + свежесть, честно в причине.
+    if (coldStart) {
+      const recency = title.year !== null
+        ? Math.max(0, 3 - (currentYear - title.year)) * 0.35
+        : 0;
+      const isNew = title.year !== null && title.year >= currentYear - 1;
+      personalPool.offer({
+        title,
+        score: rating * 1.6 + recency + availability,
+        reason: isNew
+          ? `Новинка ${title.year} года${title.rating !== null ? ` · рейтинг ${title.rating.toFixed(2)}` : ''}`
+          : title.rating !== null
+            ? `Популярное · рейтинг ${title.rating.toFixed(2)}`
+            : 'Популярное в каталоге',
+        friendNames: [],
+        friendCount: 0,
+      });
+    } else {
+      const matched = matchedGenres(profile, title);
+      personalPool.offer({
+        title,
+        score: genre * 3 + type * 0.4 + rating * 0.7 + availability,
+        reason: matched.length > 0
+          ? `Совпадает с вашими вкусами: ${matched.join(', ')}`
+          : ratingReason(title),
+        friendNames: [],
+        friendCount: 0,
+      });
+    }
+
+    // «Друзья смотрят»: только присланные entries, вкус — лёгкая поправка.
+    const friend = friendsByTitle.get(title.shikimoriId);
+    if (friend) {
+      friendsPool.offer({
+        title,
+        score: friend.score * 2 + genre * 0.8 + rating * 0.4 + availability * 0.5,
+        reason: friendReason(friend),
+        friendNames: friend.names.slice(0, 2),
+        friendCount: friend.count,
+      });
+    }
+
+    // «Популярное»: рейтинг зрителей и доступность; своих данных о
+    // просмотрах у клиента нет, поэтому причина честно про рейтинг.
+    popularPool.offer({
+      title,
+      score: (title.rating ?? 0) * 1.5 + availability + rating * 0.5,
+      reason: ratingReason(title),
+      friendNames: [],
+      friendCount: 0,
+    });
+
+    // «Новинки»: год главный, рейтинг — тай-брейк внутри года.
+    if (title.year !== null && Number.isFinite(title.year)) {
+      newPool.offer({
+        title,
+        score: title.year + rating * 0.4 + availability * 0.5,
+        reason: title.status === 'ongoing'
+          ? `Онгоинг ${title.year} года`
+          : title.status === 'anons'
+            ? `Анонс ${title.year} года`
+            : `Вышло в ${title.year} году`,
+        friendNames: [],
+        friendCount: 0,
+      });
+    }
+  }
+
+  const shown = new Set<number>();
+  const shelves: RecommendationShelf[] = [
+    {
+      id: 'personal',
+      title: 'Тебе понравится',
+      items: selectDiverse(personalPool.sorted(), limit, shown),
+    },
+    {
+      id: 'friends',
+      title: 'Друзья смотрят',
+      items: selectDiverse(friendsPool.sorted(), limit, shown),
+    },
+    {
+      id: 'popular',
+      title: 'Популярное',
+      items: selectDiverse(popularPool.sorted(), limit, shown),
+    },
+    {
+      id: 'new',
+      title: 'Новинки',
+      items: selectDiverse(newPool.sorted(), limit, shown),
+    },
+  ];
+
+  return { shelves, coldStart, topGenres: profile.topGenres };
+}
+
+/** Название тайтла для уведомлений страницы. */
+export function recommendationTitleName(title: CanonicalTitle): string {
+  return titleName(title.titles);
+}

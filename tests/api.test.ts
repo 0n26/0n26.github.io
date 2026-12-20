@@ -5,7 +5,7 @@ import {
   logout, me, saveSession, startDiscord, startShikimori, unlinkShikimori, validateReturnTo,
 } from '../src/app/api';
 
-const user = { id: 'u1', username: 'nikita', avatarUrl: null, role: 'admin' };
+const user = { id: 'u1', username: 'nikita', avatarUrl: null, role: 'admin' as const };
 
 function memoryStorage(): Storage {
   const map = new Map<string, string>();
@@ -29,6 +29,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 const fetchMock = vi.fn();
 
 beforeEach(() => {
+  vi.stubGlobal('localStorage', memoryStorage());
   vi.stubGlobal('sessionStorage', memoryStorage());
   vi.stubGlobal('fetch', fetchMock);
   fetchMock.mockReset();
@@ -80,14 +81,14 @@ describe('validateReturnTo', () => {
 
 describe('gateway client', () => {
   it('defaults to the public gateway URL', () => {
-    expect(gatewayUrl()).toBe('https://anhub-gateway.pyw0w.workers.dev');
+    expect(gatewayUrl()).toBe('https://anhub-gateway.0n26.workers.dev');
   });
 
   it('startDiscord posts validated returnTo and invite code', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ authorizeUrl: 'https://discord.example/oauth' }));
     await expect(startDiscord('/profile', ' ANHUB-1 ')).resolves.toBe('https://discord.example/oauth');
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe('https://anhub-gateway.pyw0w.workers.dev/api/auth/discord/start');
+    expect(url).toBe('https://anhub-gateway.0n26.workers.dev/api/auth/discord/start');
     expect(init.method).toBe('POST');
     expect(JSON.parse(init.body)).toEqual({ returnTo: '/profile', inviteCode: 'ANHUB-1' });
   });
@@ -111,14 +112,15 @@ describe('gateway client', () => {
     expect(friendlyError(error, 'shikimori')).toContain('Shikimori');
   });
 
-  it('handleDiscordCallback saves session to sessionStorage and validates returnTo', async () => {
+  it('handleDiscordCallback saves session to localStorage and validates returnTo', async () => {
     fetchMock.mockResolvedValue(jsonResponse({
       sessionToken: 'tok-1', user, returnTo: '//evil.example',
     }));
     const result = await handleDiscordCallback('code1', 'state1');
     expect(result.returnTo).toBe('/');
     expect(result.user).toEqual(user);
-    expect(JSON.parse(sessionStorage.getItem(SESSION_KEY)!)).toEqual({ sessionToken: 'tok-1', user });
+    expect(JSON.parse(localStorage.getItem(SESSION_KEY)!)).toEqual({ sessionToken: 'tok-1', user });
+    expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
     expect(getSession()?.sessionToken).toBe('tok-1');
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ code: 'code1', state: 'state1' });
   });
@@ -135,6 +137,7 @@ describe('gateway client', () => {
     ));
     await expect(me()).resolves.toBeNull();
     expect(getSession()).toBeNull();
+    expect(localStorage.getItem(SESSION_KEY)).toBeNull();
   });
 
   it('me without session does not call fetch', async () => {
@@ -160,6 +163,7 @@ describe('gateway client', () => {
       .mockResolvedValueOnce(jsonResponse({ ok: true }));
     await expect(listInvites()).resolves.toEqual([invite]);
     await expect(createInvite()).resolves.toEqual(invite);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ role: 'member' });
     await deleteInvite('i 1');
     expect(fetchMock.mock.calls[2][0]).toContain('/api/invites/i%201');
     expect(fetchMock.mock.calls[2][1].method).toBe('DELETE');
@@ -195,7 +199,28 @@ describe('gateway client', () => {
 
   it('clearSession removes the key', () => {
     saveSession({ sessionToken: 'tok-1', user });
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify({ sessionToken: 'old', user }));
     clearSession();
+    expect(localStorage.getItem(SESSION_KEY)).toBeNull();
     expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
+    expect(getSession()).toBeNull();
+  });
+
+  it('session survives closing the tab and the browser (new sessionStorage)', () => {
+    saveSession({ sessionToken: 'tok-1', user });
+    // Закрытие вкладки/браузера: sessionStorage новой вкладки пуст,
+    // localStorage того же origin сохраняется.
+    vi.stubGlobal('sessionStorage', memoryStorage());
+    expect(getSession()).toEqual({ sessionToken: 'tok-1', user });
+  });
+
+  it('migrates a pre-fix session from sessionStorage to localStorage', () => {
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify({ sessionToken: 'tok-old', user }));
+    expect(getSession()).toEqual({ sessionToken: 'tok-old', user });
+    expect(JSON.parse(localStorage.getItem(SESSION_KEY)!)).toEqual({ sessionToken: 'tok-old', user });
+    expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
+    // После миграции закрытие вкладки сессию уже не теряет.
+    vi.stubGlobal('sessionStorage', memoryStorage());
+    expect(getSession()?.sessionToken).toBe('tok-old');
   });
 });

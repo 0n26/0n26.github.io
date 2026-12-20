@@ -1,152 +1,413 @@
 import { useEffect, useState } from 'preact/hooks';
 import {
-  createInvite, deleteInvite, friendlyError, getSession, listInvites, logout,
-  me, startShikimori, unlinkShikimori,
-  type Invite, type User,
+  friendlyError, getSession, logout, me, startShikimori, unlinkShikimori,
+  updateSessionUser, type User,
 } from '../app/api';
-import { navigate } from '../app/router';
-import { AppDialog } from '../ui/overlays/Dialog';
+import {
+  PRIVACY_SECTIONS, VISIBILITIES, VISIBILITY_LABELS, displayNameOf,
+  favoriteTitleIds, fetchMyProfile, formatSocialDate, levelDecade, patchMyProfile,
+  performFriendAction, socialErrorMessage, syncMyLists, syncStateLabel,
+  type CatalogTitleRef, type FriendAction, type MemberCard, type MyProfile,
+  type PrivacySectionKey, type Showcase, type Visibility,
+} from '../app/social';
+import { adminHomePath, canManageInvites, normalizeRole } from '../app/admin';
+import { animePath, navigate } from '../app/router';
+import {
+  formatTime, listContinue, positionKey, type WatchPosition,
+} from '../app/positions';
+import {
+  formatRate, loadPlayerSettings, PLAYBACK_RATES, savePlayerSettings,
+  setThemeChoice, subscribeThemeChoice,
+  type PlaybackRate, type PlayerSettings,
+} from '../app/settings';
+import { APP_VERSION_LABEL } from '../app/version';
+import {
+  fetchEconomyMe, fetchProfileEconomy, formatPoints,
+  type EconomyMe, type ProfileEconomy,
+} from '../app/economy';
+import { PointsIcon } from '../ui/Economy';
+import { loadThemeChoice, type ThemeChoice } from '../theme/theme';
+import { InvitesPanel } from '../ui/InvitesPanel';
+import { InstallPrompt } from '../ui/InstallPrompt';
+import { Poster } from '../ui/TitleCard';
+import { AppSelect } from '../ui/overlays/Select';
+import {
+  ActivityList, FriendshipButtons, ListsGrouped, MemberRow, StatsView,
+  useCatalogTitles,
+} from '../ui/Social';
+import {
+  AchievementDefinitionsCard, ProfileHero, ProfileSkeleton, ProfileTabs,
+  ShowcaseEditor, ShowcaseGrid,
+} from '../ui/ProfileSteam';
 
-function roleLabel(role: string): string {
-  if (role === 'admin') return 'Администратор';
-  if (role === 'member' || role === 'user') return 'Участник';
-  return role;
-}
+const THEME_OPTIONS: { value: ThemeChoice; label: string }[] = [
+  { value: 'light', label: 'Светлая' },
+  { value: 'dark', label: 'Тёмная' },
+  { value: 'system', label: 'Системная' },
+];
 
-function formatExpiry(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'short' }).format(date);
-}
+/**
+ * Настройки: тема (тот же ключ anhub-theme, что у шапки; синхронизация
+ * событием из settings.ts в обе стороны) и плеер по умолчанию
+ * (anhub.settings, плеер читает при открытии тайтла).
+ */
+function SettingsCard() {
+  const [theme, setTheme] = useState<ThemeChoice>(() => loadThemeChoice());
+  const [player, setPlayer] = useState<PlayerSettings>(() => loadPlayerSettings());
 
-function Avatar({ user, size = 64 }: { user: User; size?: number }) {
-  if (user.avatarUrl) {
-    return (
-      <img className="avatar" src={user.avatarUrl} alt="" width={size} height={size}
-        style={{ width: size, height: size }} referrerPolicy="no-referrer" />
-    );
-  }
+  useEffect(() => subscribeThemeChoice(setTheme), []);
+
+  const chooseTheme = (choice: ThemeChoice) => {
+    setTheme(choice);
+    setThemeChoice(choice);
+  };
+  const updatePlayer = (patch: Partial<PlayerSettings>) => {
+    setPlayer(savePlayerSettings(patch));
+  };
+
   return (
-    <span className="avatar avatar-fallback" aria-hidden="true" style={{ width: size, height: size }}>
-      {user.username.slice(0, 1).toUpperCase()}
-    </span>
+    <section className="card" aria-labelledby="settings-title">
+      <h2 id="settings-title" className="card-title">Настройки</h2>
+      <fieldset className="settings-group">
+        <legend className="field-label">Тема оформления</legend>
+        <div className="settings-segmented" role="radiogroup" aria-label="Тема оформления">
+          {THEME_OPTIONS.map((option) => (
+            <label key={option.value} className="settings-segment">
+              <input
+                type="radio"
+                name="anhub-theme"
+                value={option.value}
+                checked={theme === option.value}
+                onChange={() => chooseTheme(option.value)}
+              />
+              <span>{option.label}</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <div className="settings-group">
+        <span className="field-label">Плеер</span>
+        <label className="settings-check">
+          <input
+            type="checkbox"
+            checked={player.anime4kDefault}
+            onChange={(event) => updatePlayer({
+              anime4kDefault: event.currentTarget.checked,
+            })}
+          />
+          <span>Anime4K по умолчанию</span>
+        </label>
+        <p className="muted small settings-hint">
+          Улучшение включается при открытии тайтла; в самом плеере его можно
+          выключить на время просмотра. Где WebGPU недоступен, плеер честно
+          покажет обычное видео.
+        </p>
+        <label className="settings-check">
+          <input
+            type="checkbox"
+            checked={player.autoSkip}
+            onChange={(event) => updatePlayer({
+              autoSkip: event.currentTarget.checked,
+            })}
+          />
+          <span>Автопропуск опенинга и эндинга</span>
+        </label>
+        <p className="muted small settings-hint">
+          По таймингам AniSkip: без автопропуска в плеере появляется кнопка
+          «Пропустить», когда серия входит в опенинг или эндинг. Где
+          таймингов нет, кнопки не будет.
+        </p>
+        <label className="field">
+          <span className="field-label">Скорость по умолчанию</span>
+          <select
+            className="input settings-select"
+            value={String(player.defaultRate)}
+            onChange={(event) => updatePlayer({
+              defaultRate: Number(event.currentTarget.value) as PlaybackRate,
+            })}
+          >
+            {PLAYBACK_RATES.map((rate) => (
+              <option key={rate} value={String(rate)}>{formatRate(rate)}</option>
+            ))}
+          </select>
+        </label>
+        <p className="muted small settings-hint">
+          Применяется при открытии тайтла; дальше скорость меняется в меню плеера.
+        </p>
+      </div>
+      <p className="muted small settings-version">
+        {APP_VERSION_LABEL} · <a href="/changelog">Что нового</a>
+      </p>
+    </section>
   );
 }
 
-function InvitesBlock() {
-  const [invites, setInvites] = useState<Invite[] | null>(null);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState('');
-  const [pendingRevoke, setPendingRevoke] = useState<Invite | null>(null);
+/**
+ * Позиции просмотра из localStorage (positions.ts): ссылка на тайтл
+ * продолжает с сохранённой серии и секунды, сброс удаляет запись тайтла.
+ */
+function ContinueCard() {
+  const [items, setItems] = useState<WatchPosition[]>(() => listContinue(50));
 
-  const load = async () => {
+  const reset = (shikimoriId: number) => {
     try {
-      setInvites(await listInvites());
-      setError('');
-    } catch (e) {
-      setError(friendlyError(e));
-      setInvites([]);
-    }
-  };
-
-  useEffect(() => { void load(); }, []);
-
-  const create = async () => {
-    setBusy(true);
-    setError('');
-    try {
-      const invite = await createInvite();
-      setInvites((prev) => [invite, ...(prev ?? [])]);
-    } catch (e) {
-      setError(friendlyError(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const revoke = async (id: string) => {
-    setBusy(true);
-    setError('');
-    try {
-      await deleteInvite(id);
-      setInvites((prev) => (prev ?? []).filter((i) => i.id !== id));
-    } catch (e) {
-      setError(friendlyError(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const copy = async (invite: Invite) => {
-    try {
-      await navigator.clipboard.writeText(invite.code);
-      setCopied(invite.id);
+      localStorage.removeItem(positionKey(shikimoriId));
     } catch {
-      setCopied('');
+      // Storage недоступен — список ниже всё равно обновим.
     }
+    setItems((prev) => prev.filter((item) => item.shikimoriId !== shikimoriId));
   };
 
   return (
-    <section className="card" aria-labelledby="invites-title">
-      <h2 id="invites-title" className="card-title">Приглашения</h2>
-      <p className="muted">
-        Одноразовые коды для новых участников. Выпустите код и передайте его
-        тому, кого приглашаете: регистрация — на странице регистрации.
-      </p>
-      <button type="button" className="btn btn-primary" data-testid="invite-create"
-        disabled={busy} onClick={create}>
-        {busy ? 'Работаем…' : 'Выпустить приглашение'}
-      </button>
-      {error ? <p className="alert" role="alert">{error}</p> : null}
-      {invites === null ? (
-        <p className="muted" role="status">Загружаем приглашения…</p>
-      ) : invites.length === 0 ? (
-        <p className="muted">Активных приглашений пока нет.</p>
+    <section className="card card-wide" aria-labelledby="profile-continue-title">
+      <h2 id="profile-continue-title" className="card-title">Продолжить просмотр</h2>
+      {items.length === 0 ? (
+        <>
+          <p className="muted">
+            Пока пусто. Когда начнёте смотреть тайтл, здесь появится ссылка
+            на серию и секунду, где вы остановились.
+          </p>
+          <a className="btn btn-primary" href="/">Перейти в каталог</a>
+        </>
       ) : (
-        <ul className="invite-list">
-          {invites.map((invite) => (
-            <li key={invite.id} className="invite-row">
-              <span className="invite-main">
-                <code className="invite-code">{invite.code}</code>
-                <span className="muted small">Действует до {formatExpiry(invite.expiresAt)}</span>
-              </span>
-              <span className="invite-actions">
-                <button type="button" className="btn btn-ghost" onClick={() => copy(invite)}>
-                  {copied === invite.id ? 'Скопировано' : 'Копировать'}
-                </button>
-                <button type="button" className="btn btn-ghost btn-danger" disabled={busy}
-                  data-testid="invite-revoke" onClick={() => setPendingRevoke(invite)}>
-                  Отозвать
-                </button>
-              </span>
+        <ul className="profile-continue-list">
+          {items.map((item) => (
+            <li key={item.shikimoriId} className="profile-continue-row">
+              <a className="profile-continue-link" href={animePath(item.shikimoriId)}>
+                <span className="continue-poster">
+                  <Poster url={item.posterUrl} name={item.title} />
+                </span>
+                <span className="continue-main">
+                  <span className="continue-name">{item.title}</span>
+                  <span className="muted small">
+                    Серия {item.episode} · с {formatTime(item.seconds)}
+                    {item.duration ? ` из ${formatTime(item.duration)}` : ''}
+                  </span>
+                </span>
+              </a>
+              <button
+                type="button"
+                className="btn btn-ghost btn-danger profile-continue-reset"
+                aria-label={`Сбросить позицию просмотра: ${item.title}`}
+                onClick={() => reset(item.shikimoriId)}
+              >
+                Сбросить
+              </button>
             </li>
           ))}
         </ul>
       )}
-      <AppDialog
-        open={pendingRevoke !== null}
-        onOpenChange={(open) => { if (!open) setPendingRevoke(null); }}
-        title="Отозвать приглашение?"
-        testId="revoke-dialog"
-        footer={(
-          <>
-            <button type="button" className="btn btn-ghost" onClick={() => setPendingRevoke(null)}>
-              Отмена
-            </button>
-            <button type="button" className="btn btn-primary" data-testid="revoke-confirm"
-              disabled={busy}
-              onClick={async () => {
-                if (pendingRevoke) await revoke(pendingRevoke.id);
-                setPendingRevoke(null);
-              }}>
-              Отозвать
-            </button>
-          </>
-        )}
-      >
-        Код {pendingRevoke?.code} перестанет работать, зарегистрироваться по нему будет нельзя.
-      </AppDialog>
+    </section>
+  );
+}
+
+
+/** Отображаемое имя и статус-строка: сохранение через PATCH /api/me/profile. */
+function ProfileEditCard({ profile, onSaved }: {
+  profile: MyProfile;
+  onSaved: (displayName: string | null, statusLine: string | null) => void;
+}) {
+  const [displayName, setDisplayName] = useState(profile.displayName ?? '');
+  const [statusLine, setStatusLine] = useState(profile.statusLine ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const save = async () => {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const saved = await patchMyProfile({
+        displayName: displayName.trim() || null,
+        statusLine: statusLine.trim() || null,
+      });
+      setDisplayName(saved.displayName ?? '');
+      setStatusLine(saved.statusLine ?? '');
+      onSaved(saved.displayName, saved.statusLine);
+      setNotice('Профиль сохранён.');
+    } catch (e) {
+      setError(socialErrorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="card" aria-labelledby="profile-edit-title">
+      <h2 id="profile-edit-title" className="card-title">Имя и статус</h2>
+      <div className="field">
+        <label className="field-label" htmlFor="profile-display-name">
+          Отображаемое имя
+        </label>
+        <input
+          id="profile-display-name"
+          className="input"
+          type="text"
+          maxLength={100}
+          placeholder="Как вас показывать участникам"
+          value={displayName}
+          disabled={busy}
+          onInput={(e) => setDisplayName((e.target as HTMLInputElement).value)}
+        />
+      </div>
+      <div className="field social-field-gap">
+        <label className="field-label" htmlFor="profile-status-line">
+          Статус-строка
+        </label>
+        <input
+          id="profile-status-line"
+          className="input"
+          type="text"
+          maxLength={200}
+          placeholder="Например: смотрю онгоинги по пятницам"
+          value={statusLine}
+          disabled={busy}
+          onInput={(e) => setStatusLine((e.target as HTMLInputElement).value)}
+        />
+      </div>
+      <p className="muted small settings-hint">
+        Пустое имя — участникам показывается ваш username.
+      </p>
+      {error ? <p className="alert" role="alert">{error}</p> : null}
+      {notice && !error ? <p className="muted small" role="status">{notice}</p> : null}
+      <button type="button" className="btn btn-primary social-save" disabled={busy}
+        onClick={() => void save()}>
+        {busy ? 'Сохраняем…' : 'Сохранить'}
+      </button>
+    </section>
+  );
+}
+
+const visibilityItems = VISIBILITIES.map((value) => ({
+  value, label: VISIBILITY_LABELS[value],
+}));
+
+/** Приватность разделов профиля: каждый Select сохраняется сразу. */
+function PrivacyCard({ profile, onSaved }: {
+  profile: MyProfile;
+  onSaved: (privacy: MyProfile['privacy']) => void;
+}) {
+  const [busyKey, setBusyKey] = useState<PrivacySectionKey | null>(null);
+  const [error, setError] = useState('');
+
+  const change = async (key: PrivacySectionKey, value: string) => {
+    const visibility = value as Visibility;
+    const previous = profile.privacy;
+    onSaved({ ...previous, [key]: visibility });
+    setBusyKey(key);
+    setError('');
+    try {
+      // Полный объект privacy: контракт не обещает частичный merge на backend.
+      const saved = await patchMyProfile({ privacy: { ...previous, [key]: visibility } });
+      onSaved(saved.privacy);
+    } catch (e) {
+      onSaved(previous);
+      setError(socialErrorMessage(e));
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  return (
+    <section className="card" aria-labelledby="profile-privacy-title">
+      <h2 id="profile-privacy-title" className="card-title">Приватность</h2>
+      <p className="muted small">
+        Кто видит разделы вашего профиля. Изменения сохраняются сразу.
+      </p>
+      <div className="privacy-grid">
+        {PRIVACY_SECTIONS.map((section) => (
+          <AppSelect
+            key={section.key}
+            label={section.label}
+            items={visibilityItems}
+            value={profile.privacy[section.key]}
+            disabled={busyKey !== null}
+            testId={`privacy-${section.key}-select`}
+            onValueChange={(value) => void change(section.key, value)}
+          />
+        ))}
+      </div>
+      {error ? <p className="alert" role="alert">{error}</p> : null}
+    </section>
+  );
+}
+
+/** Друзья и заявки: входящие, исходящие и список друзей с действиями. */
+function FriendsCard({ profile, onAction }: {
+  profile: MyProfile;
+  onAction: (card: MemberCard, action: FriendAction) => Promise<void>;
+}) {
+  const renderList = (
+    title: string,
+    cards: MemberCard[],
+    friendship: MemberCard['friendship'],
+    emptyText: string,
+  ) => (
+    <div className="friends-group">
+      <h3 className="social-list-title">
+        {title} <span className="muted">· {cards.length}</span>
+      </h3>
+      {cards.length === 0 ? (
+        <p className="muted small">{emptyText}</p>
+      ) : (
+        <ul className="member-list">
+          {cards.map((card) => (
+            <MemberRow key={card.id} card={card}>
+              <FriendshipButtons
+                friendship={friendship}
+                name={displayNameOf(card)}
+                onAction={(action) => onAction(card, action)}
+              />
+            </MemberRow>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+
+  return (
+    <section className="card card-wide" aria-labelledby="profile-friends-title">
+      <h2 id="profile-friends-title" className="card-title">Друзья</h2>
+      <p className="muted small">
+        Найти участников можно на странице <a href="/members">«Участники»</a>.
+      </p>
+      {renderList('Входящие заявки', profile.incoming, 'incoming',
+        'Новых заявок нет.')}
+      {renderList('Исходящие заявки', profile.outgoing, 'outgoing',
+        'Отправленных заявок нет.')}
+      {renderList('Друзья', profile.friends, 'friends',
+        'Пока никого. Добавьте друзей на странице участников.')}
+    </section>
+  );
+}
+
+/** Мои списки и активность: названия и постеры подтягиваются из каталога. */
+function MyListsCard({ profile, titles }: {
+  profile: MyProfile; titles: Map<number, CatalogTitleRef>;
+}) {
+  return (
+    <section className="card card-wide" aria-labelledby="profile-lists-title">
+      <h2 id="profile-lists-title" className="card-title">Мои списки</h2>
+      {profile.lists.length === 0 ? (
+        <p className="muted">
+          Список пуст. Добавляйте тайтлы со страницы тайтла или синхронизируйте
+          списки с Shikimori.
+        </p>
+      ) : (
+        <ListsGrouped entries={profile.lists} titles={titles} />
+      )}
+    </section>
+  );
+}
+
+function MyActivityCard({ profile, titles }: {
+  profile: MyProfile; titles: Map<number, CatalogTitleRef>;
+}) {
+  return (
+    <section className="card card-wide" aria-labelledby="profile-activity-title">
+      <h2 id="profile-activity-title" className="card-title">Активность</h2>
+      <ActivityList items={profile.activity} titles={titles} />
     </section>
   );
 }
@@ -156,6 +417,46 @@ export function ProfilePage() {
   const [loading, setLoading] = useState(() => Boolean(getSession()));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [profile, setProfile] = useState<MyProfile | null>(null);
+  const [profileError, setProfileError] = useState('');
+  const [profileLoading, setProfileLoading] = useState(() => Boolean(getSession()));
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncNotice, setSyncNotice] = useState('');
+  const [tab, setTab] = useState('overview');
+  // Экономика профиля: баланс, экипированный фон/рамка, значки и предметы
+  // витрин. Ошибка (backend ещё не поднял экономику) просто прячет блок.
+  const [economyMe, setEconomyMe] = useState<EconomyMe | null>(null);
+  const [economyProfile, setEconomyProfile] = useState<ProfileEconomy | null>(null);
+  // Редактор витрин — режим редактирования, а не постоянный блок страницы.
+  const [editingShowcases, setEditingShowcases] = useState(false);
+  const openShowcaseEditor = () => {
+    setEditingShowcases(true);
+    requestAnimationFrame(() => {
+      document.getElementById('showcase-editor')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  };
+  // Названия/постеры одним запросом каталога: списки, активность и любимые
+  // тайтлы витрин делят одну карту.
+  const showcaseTitles = useCatalogTitles(profile ? [
+    ...profile.lists.map((e) => e.shikimoriId),
+    ...profile.activity.map((e) => e.shikimoriId),
+    ...profile.showcases.flatMap((showcase) => favoriteTitleIds(showcase)),
+  ] : []);
+
+  const loadProfile = async () => {
+    setProfileLoading(true);
+    try {
+      const data = await fetchMyProfile();
+      setProfile(data);
+      setProfileError('');
+      if (data.user) setUser((prev) => (prev ? { ...prev, ...data.user } : data.user));
+    } catch (e) {
+      setProfileError(socialErrorMessage(e));
+    } finally {
+      setProfileLoading(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -163,7 +464,17 @@ export function ProfilePage() {
       .then((fresh) => { if (!cancelled) { setUser(fresh); setError(''); } })
       .catch((e) => { if (!cancelled) setError(friendlyError(e)); })
       .finally(() => { if (!cancelled) setLoading(false); });
+    if (getSession()) void loadProfile();
+    const sessionUser = getSession()?.user;
+    if (sessionUser) {
+      fetchEconomyMe().then((data) => { if (!cancelled) setEconomyMe(data); })
+        .catch(() => { /* экономика ещё не на сервере */ });
+      fetchProfileEconomy(sessionUser.id)
+        .then((data) => { if (!cancelled) setEconomyProfile(data); })
+        .catch(() => { /* фон/рамка/витрины останутся обычными */ });
+    }
     return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const linkShikimori = async () => {
@@ -183,6 +494,11 @@ export function ProfilePage() {
     try {
       await unlinkShikimori();
       setUser((prev) => (prev ? { ...prev, shikimori: null } : prev));
+      setProfile((prev) => (prev ? {
+        ...prev,
+        shikimori: null,
+        sync: { state: 'not_linked', lastSyncAt: prev.sync.lastSyncAt, lastError: null },
+      } : prev));
     } catch (e) {
       setError(friendlyError(e, 'shikimori'));
     } finally {
@@ -190,10 +506,61 @@ export function ProfilePage() {
     }
   };
 
+  const onProfileSaved = (displayName: string | null, statusLine: string | null) => {
+    setProfile((prev) => (prev ? { ...prev, displayName, statusLine } : prev));
+    setUser((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, displayName, statusLine };
+      updateSessionUser(next);
+      return next;
+    });
+  };
+
+  const onFriendAction = async (card: MemberCard, action: FriendAction) => {
+    await performFriendAction(action, card.id);
+    setProfile((prev) => {
+      if (!prev) return prev;
+      const without = (cards: MemberCard[]) => cards.filter((c) => c.id !== card.id);
+      if (action === 'accept') {
+        return {
+          ...prev,
+          incoming: without(prev.incoming),
+          friends: [...without(prev.friends), { ...card, friendship: 'friends' as const }],
+        };
+      }
+      if (action === 'decline') return { ...prev, incoming: without(prev.incoming) };
+      if (action === 'cancel') return { ...prev, outgoing: without(prev.outgoing) };
+      if (action === 'remove') return { ...prev, friends: without(prev.friends) };
+      return prev;
+    });
+  };
+
+  const syncLists = async () => {
+    setSyncBusy(true);
+    setSyncNotice('');
+    setError('');
+    try {
+      const { sync } = await syncMyLists();
+      setProfile((prev) => (prev ? { ...prev, sync } : prev));
+      setSyncNotice('Синхронизация завершена.');
+      // Списки и статистика после синка — свежие с сервера.
+      await loadProfile();
+    } catch (e) {
+      setError(socialErrorMessage(e));
+      void loadProfile();
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
   const signOut = async () => {
     setBusy(true);
     await logout();
     navigate('/');
+  };
+
+  const onShowcasesSaved = (showcases: Showcase[], showcaseSlotsTotal: number) => {
+    setProfile((prev) => (prev ? { ...prev, showcases, showcaseSlotsTotal } : prev));
   };
 
   if (loading && !user) {
@@ -220,52 +587,274 @@ export function ProfilePage() {
     );
   }
 
+  const shikimoriCard = (
+<section className="card" aria-labelledby="shikimori-title">
+  <h2 id="shikimori-title" className="card-title">Shikimori</h2>
+  {(profile?.shikimori ?? user.shikimori) ? (
+    <>
+      <p className="muted">
+        Привязан аккаунт{' '}
+        <strong>{(profile?.shikimori ?? user.shikimori)?.username}</strong>.
+      </p>
+      <button type="button" className="btn btn-ghost btn-danger" data-testid="shikimori-unlink"
+        disabled={busy} onClick={unlink}>
+        Отвязать Shikimori
+      </button>
+    </>
+  ) : (
+    <>
+      <p className="muted">
+        Привяжите Shikimori, чтобы AnHub знал ваш аккаунт и мог
+        синхронизировать списки.
+      </p>
+      <button type="button" className="btn btn-primary" data-testid="shikimori-link"
+        disabled={busy} onClick={linkShikimori}>
+        {busy ? 'Переходим в Shikimori…' : 'Привязать Shikimori'}
+      </button>
+    </>
+  )}
+  {profile ? (
+    <div className="sync-block">
+      <h3 className="social-list-title">Синхронизация списков</h3>
+      <p className="muted small" role="status">
+        Состояние: {syncStateLabel(profile.sync.state)}.
+        {profile.sync.lastSyncAt
+          ? ` Последняя синхронизация: ${formatSocialDate(profile.sync.lastSyncAt)}.`
+          : ' Синхронизаций ещё не было.'}
+      </p>
+      {profile.sync.lastError ? (
+        <p className="alert" role="alert">
+          Последняя ошибка: {profile.sync.lastError}
+        </p>
+      ) : null}
+      {profile.sync.state === 'not_linked' ? (
+        <p className="muted small">
+          Привяжите Shikimori выше, чтобы импортировать свои списки в AnHub.
+        </p>
+      ) : profile.sync.state === 'needs_relink' ? (
+        <>
+          <p className="muted small">
+            Доступ к Shikimori истёк или был отозван, поэтому синхронизация
+            не работает. Перепривяжите аккаунт — списки в AnHub при этом
+            не пропадут.
+          </p>
+          <button type="button" className="btn btn-primary"
+            data-testid="shikimori-relink" disabled={busy}
+            onClick={linkShikimori}>
+            {busy ? 'Переходим в Shikimori…' : 'Перепривязать Shikimori'}
+          </button>
+        </>
+      ) : (
+        <button type="button" className="btn btn-primary"
+          data-testid="shikimori-sync" disabled={syncBusy}
+          onClick={() => void syncLists()}>
+          {syncBusy ? 'Синхронизируем…' : 'Синхронизировать'}
+        </button>
+      )}
+      {syncNotice ? (
+        <p className="muted small" role="status">{syncNotice}</p>
+      ) : null}
+    </div>
+  ) : null}
+</section>
+
+  );
+
+  const showcaseTypes = new Set(profile?.showcases.map((s) => s.type) ?? []);
+  const featuredAchievement = profile?.achievements.length
+    ? [...profile.achievements].sort((a, b) => (
+      (b.awardedAt ?? '').localeCompare(a.awardedAt ?? '')
+    ))[0]
+    : null;
+
   return (
     <main className="container page">
-      <h1 className="page-title">Профиль</h1>
+      {profileLoading && !profile ? (
+        <ProfileSkeleton />
+      ) : (
+        <ProfileHero
+          person={{
+            displayName: profile?.displayName ?? user.displayName ?? null,
+            username: user.username,
+            avatarUrl: user.avatarUrl,
+            role: user.role,
+            statusLine: profile?.statusLine ?? user.statusLine ?? null,
+            createdAt: profile?.user?.createdAt ?? user.createdAt ?? null,
+          }}
+          level={profile?.level ?? null}
+          achievementsCount={profile?.achievements.length ?? 0}
+          featuredAchievement={featuredAchievement}
+          background={economyProfile?.background ?? null}
+          frame={economyProfile?.frame ?? null}
+        >
+          {profile ? (
+            <button
+              type="button"
+              className="btn btn-primary"
+              aria-expanded={editingShowcases}
+              aria-controls="showcase-editor"
+              data-testid="showcase-edit-toggle"
+              onClick={() => (editingShowcases
+                ? setEditingShowcases(false)
+                : openShowcaseEditor())}
+            >
+              {editingShowcases ? 'Скрыть настройку витрин' : 'Настроить витрины'}
+            </button>
+          ) : null}
+          {adminHomePath(user.role) ? (
+            <a className="btn btn-ghost" href={adminHomePath(user.role) ?? '/admin/overview'}>
+              Админка
+            </a>
+          ) : null}
+        </ProfileHero>
+      )}
+      {economyMe ? (
+        <section className="economy-profile-strip" aria-label="Очки и экономика"
+          data-testid="profile-economy">
+          <span className="economy-profile-balance">
+            <PointsIcon size={22} />
+            <span className="points-value">{formatPoints(economyMe.balance)}</span>
+            <span className="muted small">
+              очков · заработано {formatPoints(economyMe.earnedTotal)}
+              {' · '}потрачено {formatPoints(economyMe.spentTotal)}
+              {' · '}предметов {economyMe.inventoryCount}
+              {' · '}карточек {economyMe.cardsCount}
+            </span>
+          </span>
+          <span className="economy-profile-links">
+            <a className="btn btn-ghost btn-small" href="/shop">Магазин</a>
+            <a className="btn btn-ghost btn-small" href="/inventory">Инвентарь</a>
+            <a className="btn btn-ghost btn-small" href="/market">Площадка</a>
+          </span>
+        </section>
+      ) : null}
+      <InstallPrompt force />
       {error ? <p className="alert" role="alert">{error}</p> : null}
-      <div className="profile-grid">
-        <section className="card" aria-labelledby="profile-title">
-          <div className="profile-head">
-            <Avatar user={user} />
-            <div>
-              <h2 id="profile-title" className="card-title">{user.username}</h2>
-              <p className="muted">{roleLabel(user.role)}</p>
-            </div>
+      {profile ? (
+        <>
+          <ShowcaseGrid
+            showcases={profile.showcases}
+            slotsTotal={profile.showcaseSlotsTotal}
+            owner
+            onEdit={openShowcaseEditor}
+            data={{
+              achievements: profile.achievements,
+              achievementsTotal: profile.achievementDefinitions.length || null,
+              levelDecade: levelDecade(profile.level.level),
+              stats: profile.stats,
+              activity: profile.activity,
+              friends: profile.friends,
+              titles: showcaseTitles,
+              listEntries: profile.lists,
+              closed: {},
+              economyBadges: economyProfile?.badges ?? [],
+              economyItems: economyProfile?.items ?? [],
+            }}
+          />
+          {/* Редактор живёт в режиме редактирования: свёрнут по умолчанию,
+              черновики не теряются при сворачивании. */}
+          <div hidden={!editingShowcases}>
+            <ShowcaseEditor
+              showcases={profile.showcases}
+              slotsTotal={profile.showcaseSlotsTotal}
+              level={profile.level}
+              lists={profile.lists}
+              titles={showcaseTitles}
+              onSaved={onShowcasesSaved}
+            />
           </div>
-          <button type="button" className="btn btn-ghost" disabled={busy} onClick={signOut}>
-            Выйти
-          </button>
-        </section>
-
-        <section className="card" aria-labelledby="shikimori-title">
-          <h2 id="shikimori-title" className="card-title">Shikimori</h2>
-          {user.shikimori ? (
-            <>
-              <p className="muted">
-                Привязан аккаунт <strong>{user.shikimori.username}</strong>.
-              </p>
-              <button type="button" className="btn btn-ghost btn-danger" data-testid="shikimori-unlink"
-                disabled={busy} onClick={unlink}>
-                Отвязать Shikimori
-              </button>
-            </>
-          ) : (
-            <>
-              <p className="muted">
-                Привяжите Shikimori, чтобы AnHub знал ваш аккаунт и мог
-                синхронизировать списки.
-              </p>
-              <button type="button" className="btn btn-primary" data-testid="shikimori-link"
-                disabled={busy} onClick={linkShikimori}>
-                {busy ? 'Переходим в Shikimori…' : 'Привязать Shikimori'}
-              </button>
-            </>
-          )}
-        </section>
-
-        {user.role === 'admin' ? <InvitesBlock /> : null}
-      </div>
+          <ProfileTabs
+            idPrefix="profile"
+            tabs={[
+              { id: 'overview', label: 'Обзор' },
+              { id: 'friends', label: 'Друзья' },
+              { id: 'settings', label: 'Настройки' },
+            ]}
+            activeId={tab}
+            onChange={setTab}
+          >
+            {tab === 'overview' ? (
+              <div className="profile-grid">
+                <ContinueCard />
+                <MyListsCard profile={profile} titles={showcaseTitles} />
+                {/* Обзор не дублирует витрины: раздел здесь, только если
+                    его нет среди витрин выше. */}
+                {!showcaseTypes.has('activity') ? (
+                  <MyActivityCard profile={profile} titles={showcaseTitles} />
+                ) : null}
+                {!showcaseTypes.has('achievements')
+                  && !showcaseTypes.has('badge_collection') ? (
+                    <AchievementDefinitionsCard
+                      definitions={profile.achievementDefinitions}
+                      decade={levelDecade(profile.level.level)}
+                    />
+                  ) : (
+                    <AchievementDefinitionsCard
+                      definitions={profile.achievementDefinitions
+                        .filter((item) => !item.earned)}
+                      decade={levelDecade(profile.level.level)}
+                      heading="Достижения · ещё не получены"
+                      note="Полученные достижения уже на витрине выше, здесь только прогресс к остальным."
+                    />
+                  )}
+                {!showcaseTypes.has('stats') ? (
+                  <section className="card card-wide" aria-labelledby="profile-stats-title">
+                    <h2 id="profile-stats-title" className="card-title">Статистика</h2>
+                    {profile.stats
+                      ? <StatsView stats={profile.stats} />
+                      : <p className="muted">Статистики пока нет.</p>}
+                  </section>
+                ) : null}
+              </div>
+            ) : tab === 'friends' ? (
+              <FriendsCard profile={profile} onAction={onFriendAction} />
+            ) : (
+              <div className="profile-grid">
+                <ProfileEditCard profile={profile} onSaved={onProfileSaved} />
+                <PrivacyCard
+                  profile={profile}
+                  onSaved={(privacy) => setProfile((prev) => (prev ? { ...prev, privacy } : prev))}
+                />
+                {shikimoriCard}
+                <SettingsCard />
+                <section className="card" aria-labelledby="profile-account-title">
+                  <h2 id="profile-account-title" className="card-title">Аккаунт</h2>
+                  <p className="muted small">
+                    Вы вошли как @{user.username}. Выход завершит сессию
+                    на этом устройстве.
+                  </p>
+                  <button type="button" className="btn btn-ghost social-save"
+                    disabled={busy} onClick={signOut}>
+                    Выйти
+                  </button>
+                </section>
+                {canManageInvites(user.role)
+                  ? <InvitesPanel userRole={normalizeRole(user.role)} />
+                  : null}
+              </div>
+            )}
+          </ProfileTabs>
+        </>
+      ) : profileLoading ? null : (
+        <div className="profile-grid">
+          <section className="card" aria-labelledby="profile-social-title">
+            <h2 id="profile-social-title" className="card-title">Профиль участника</h2>
+            <p className="alert" role="alert">
+              {profileError || 'Не удалось загрузить профиль участника.'}
+            </p>
+            <button type="button" className="btn btn-ghost social-save"
+              onClick={() => void loadProfile()}>
+              Повторить
+            </button>
+          </section>
+          {shikimoriCard}
+          <SettingsCard />
+          <ContinueCard />
+          {canManageInvites(user.role)
+            ? <InvitesPanel userRole={normalizeRole(user.role)} />
+            : null}
+        </div>
+      )}
     </main>
   );
 }

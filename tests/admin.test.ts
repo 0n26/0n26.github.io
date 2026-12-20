@@ -1,0 +1,457 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError, createInvite, saveSession, type Role } from '../src/app/api';
+import {
+  adminErrorMessage, adminHomePath, canAccessAdminSection, canChangeRoles,
+  canManageInvites, canRebuildCatalog, fetchAdminCatalog, fetchAdminOverview,
+  fetchAdminPeople, fetchAdminSystem, inviteRolesFor, inviteStatus,
+  normalizeCatalog, normalizeInvite, normalizeOverview, normalizePeople,
+  normalizeRole, normalizeSystem, overviewHealth, rebuildCatalog, roleLabel,
+  updatePersonRole, visibleAdminSections,
+} from '../src/app/admin';
+import { matchRoute, titleFor } from '../src/app/router';
+
+function memoryStorage(): Storage {
+  const map = new Map<string, string>();
+  return {
+    get length() { return map.size; },
+    clear: () => map.clear(),
+    getItem: (k) => map.get(k) ?? null,
+    key: (i) => [...map.keys()][i] ?? null,
+    removeItem: (k) => { map.delete(k); },
+    setItem: (k, v) => { map.set(k, String(v)); },
+  };
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+const fetchMock = vi.fn();
+
+function loginAs(role: Role) {
+  saveSession({
+    sessionToken: 'token-1',
+    user: { id: 'u1', username: 'nikita', avatarUrl: null, role },
+  });
+}
+
+beforeEach(() => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  vi.stubGlobal('sessionStorage', memoryStorage());
+  vi.stubGlobal('fetch', fetchMock);
+  fetchMock.mockReset();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('матрица видимости разделов по ролям', () => {
+  it('developer видит всё, admin — без системы', () => {
+    expect(visibleAdminSections('developer').map((s) => s.id))
+      .toEqual(['overview', 'catalog', 'matching', 'people', 'reports', 'system']);
+    expect(visibleAdminSections('admin').map((s) => s.id))
+      .toEqual(['overview', 'catalog', 'matching', 'people', 'reports']);
+  });
+
+  it('moderator видит очередь, людей и жалобы, member — ничего', () => {
+    expect(visibleAdminSections('moderator').map((s) => s.id))
+      .toEqual(['matching', 'people', 'reports']);
+    expect(visibleAdminSections('member')).toEqual([]);
+    expect(visibleAdminSections('user')).toEqual([]);
+    expect(visibleAdminSections(undefined)).toEqual([]);
+  });
+
+  it('прямой доступ по разделам совпадает с матрицей', () => {
+    expect(canAccessAdminSection('moderator', 'overview')).toBe(false);
+    expect(canAccessAdminSection('moderator', 'catalog')).toBe(false);
+    expect(canAccessAdminSection('moderator', 'system')).toBe(false);
+    expect(canAccessAdminSection('moderator', 'matching')).toBe(true);
+    expect(canAccessAdminSection('moderator', 'people')).toBe(true);
+    expect(canAccessAdminSection('admin', 'system')).toBe(false);
+    expect(canAccessAdminSection('developer', 'system')).toBe(true);
+    expect(canAccessAdminSection('member', 'people')).toBe(false);
+    expect(canAccessAdminSection('moderator', 'reports')).toBe(true);
+    expect(canAccessAdminSection('admin', 'reports')).toBe(true);
+    expect(canAccessAdminSection('developer', 'reports')).toBe(true);
+    expect(canAccessAdminSection('member', 'reports')).toBe(false);
+  });
+
+  it('домашний раздел: moderator уходит в очередь, member — null', () => {
+    expect(adminHomePath('developer')).toBe('/admin/overview');
+    expect(adminHomePath('admin')).toBe('/admin/overview');
+    expect(adminHomePath('moderator')).toBe('/admin/matching');
+    expect(adminHomePath('member')).toBeNull();
+  });
+
+  it('права на приглашения, смену ролей и пересборку', () => {
+    expect(canManageInvites('developer')).toBe(true);
+    expect(canManageInvites('admin')).toBe(true);
+    expect(canManageInvites('moderator')).toBe(false);
+    expect(canManageInvites('member')).toBe(false);
+
+    expect(inviteRolesFor('developer'))
+      .toEqual(['developer', 'admin', 'moderator', 'member']);
+    expect(inviteRolesFor('admin')).toEqual(['member']);
+    expect(inviteRolesFor('moderator')).toEqual([]);
+    expect(inviteRolesFor('member')).toEqual([]);
+
+    expect(canChangeRoles('developer')).toBe(true);
+    expect(canChangeRoles('admin')).toBe(false);
+    expect(canRebuildCatalog('developer')).toBe(true);
+    expect(canRebuildCatalog('admin')).toBe(false);
+    expect(canRebuildCatalog('moderator')).toBe(false);
+  });
+
+  it('подписи ролей и нормализация мусора в member', () => {
+    expect(roleLabel('developer')).toBe('Разработчик');
+    expect(roleLabel('admin')).toBe('Администратор');
+    expect(roleLabel('moderator')).toBe('Модератор');
+    expect(roleLabel('member')).toBe('Участник');
+    expect(normalizeRole('user')).toBe('member');
+    expect(normalizeRole(null)).toBe('member');
+    expect(normalizeRole('superadmin')).toBe('member');
+  });
+});
+
+describe('маршруты админки', () => {
+  it('новые разделы и алиасы матчатся, мусор — 404', () => {
+    for (const path of [
+      '/admin', '/admin/overview', '/admin/catalog', '/admin/matching',
+      '/admin/queue', '/admin/people', '/admin/system', '/admin/analytics',
+    ]) {
+      expect(matchRoute(path)).toBe(path);
+      expect(matchRoute(`${path}/`)).toBe(path);
+    }
+    expect(matchRoute('/admin/nope')).toBeNull();
+    expect(matchRoute('/admin/overview/extra')).toBeNull();
+    expect(titleFor('/admin/overview')).toContain('Обзор');
+    expect(titleFor('/admin/people')).toContain('Люди');
+    expect(titleFor('/admin/system')).toContain('Система');
+    expect(titleFor('/admin/matching')).toContain('Очередь');
+  });
+});
+
+const catalogBlock = {
+  snapshot: {
+    present: true, version: 46, builtAt: '2026-12-19T10:00:00.000Z',
+    ageSeconds: 3600, titles: 1298, releases: 1693, titlesWithoutReleases: 12,
+    sources: ['aniliberty'], degraded: [] as string[], stats: null, byStatus: [], byType: [],
+  },
+  sources: [{
+    source: 'aniliberty', releases: 967, titles: 900, voices: 40,
+    inSnapshot: true, degraded: false, lastError: null,
+  }],
+  voices: { distinct: 55, releasesWithVoice: 1500, top: [] },
+  matching: {
+    queue: { total: 4, pending: 4, resolved: 21, rejected: 36, bySource: [] },
+    links: { total: 1600, auto: 1500, manual: 100, distinctTitles: 1200, avgConfidence: 0.97, bySource: [] },
+  },
+  errors: [],
+  providers: {
+    items: [{
+      provider: 'kodik', attempts: 10, successes: 9, failures: 1, cacheHits: 2,
+      lastSuccessAt: null, lastFailureAt: null, lastCode: null, countingSince: null,
+    }],
+  },
+};
+
+describe('клиент админки по контракту', () => {
+  it('overview/catalog/system/people ходят в свои ручки с Bearer', async () => {
+    loginAs('developer');
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({
+        generatedAt: '2026-12-19T12:00:00.000Z', viewerRole: 'developer',
+        unavailableBlocks: [],
+        catalog: {
+          snapshot: catalogBlock.snapshot,
+          voices: { distinct: 55, releasesWithVoice: 1500 },
+          matching: catalogBlock.matching,
+          sources: { total: 3, degraded: ['animelib'] },
+        },
+        users: {
+          total: 5, byRole: { developer: 1, admin: 1, moderator: 1, member: 2 },
+          shikimoriLinked: 3,
+        },
+        invites: {
+          total: 8, active: 2, used: 5, revoked: 1, expired: 0,
+          byRole: { developer: 0, admin: 0, moderator: 1, member: 7 },
+        },
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        generatedAt: null, viewerRole: 'developer', unavailableBlocks: [],
+        catalog: catalogBlock,
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        generatedAt: null, viewerRole: 'developer', unavailableBlocks: [],
+        sessions: null, gaps: [],
+        catalog: {
+          errors: catalogBlock.errors,
+          providers: catalogBlock.providers,
+          sources: [{ source: 'animelib', degraded: true, lastError: { message: 'timeout', at: '2026-12-19T11:00:00Z' } }],
+        },
+      }))
+      .mockResolvedValueOnce(jsonResponse({
+        generatedAt: null, viewerRole: 'developer', unavailableBlocks: [],
+        users: [], invites: [],
+      }));
+
+    const overview = await fetchAdminOverview();
+    expect(overview.viewerRole).toBe('developer');
+    expect(overview.catalog?.snapshot.titles).toBe(1298);
+    expect(overview.catalog?.sources).toEqual([]);
+    expect(overview.catalog?.sourcesSummary).toEqual({ total: 3, degraded: ['animelib'], disabled: [] });
+    expect(overview.catalog?.snapshot.degraded).toContain('animelib');
+    expect(overview.users?.byRole.moderator).toBe(1);
+    expect(overview.users?.moderators).toBe(1);
+    expect(overview.invites?.byRole.member).toBe(7);
+    expect(overview.sessions).toBeNull();
+
+    const catalog = await fetchAdminCatalog();
+    expect(catalog.catalog?.matching.queue.pending).toBe(4);
+
+    const system = await fetchAdminSystem();
+    expect(system.providers[0].provider).toBe('kodik');
+    // В system снимка нет: hasSnapshot=false, чтобы UI не писал «снимка нет».
+    expect(system.catalog?.hasSnapshot).toBe(false);
+    expect(system.catalog?.sources[0].lastError?.message).toBe('timeout');
+    expect(system.catalog?.sourcesSummary?.degraded).toEqual(['animelib']);
+
+    const people = await fetchAdminPeople();
+    expect(people.invites).toEqual([]);
+
+    const urls = fetchMock.mock.calls.map((call) => String(call[0]));
+    expect(urls[0]).toContain('/api/admin/overview');
+    expect(urls[1]).toContain('/api/admin/catalog');
+    expect(urls[2]).toContain('/api/admin/system');
+    expect(urls[3]).toContain('/api/admin/people');
+    for (const call of fetchMock.mock.calls) {
+      expect(call[1].headers.authorization).toBe('Bearer token-1');
+    }
+  });
+
+  it('без сессии в сеть не ходит, 403 пробрасывается', async () => {
+    await expect(fetchAdminOverview()).rejects.toBeInstanceOf(ApiError);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    loginAs('member');
+    fetchMock.mockResolvedValue(jsonResponse(
+      { error: { code: 'forbidden', message: 'Нет доступа' } }, 403,
+    ));
+    const error = await fetchAdminSystem().catch((e) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error.status).toBe(403);
+  });
+
+  it('PATCH роли участника: путь, метод, body { role }', async () => {
+    loginAs('developer');
+    fetchMock.mockResolvedValue(jsonResponse({
+      user: {
+        id: 'u 2', username: 'friend', avatarUrl: null, role: 'moderator',
+        createdAt: '2026-12-01T00:00:00.000Z', shikimori: null,
+      },
+    }));
+    const updated = await updatePersonRole('u 2', 'moderator');
+    expect(updated?.role).toBe('moderator');
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain('/api/admin/people/u%202/role');
+    expect(init.method).toBe('PATCH');
+    expect(JSON.parse(init.body)).toEqual({ role: 'moderator' });
+  });
+
+  it('пересборка каталога — POST /api/admin/catalog/rebuild', async () => {
+    loginAs('developer');
+    fetchMock.mockResolvedValue(jsonResponse({ ok: true, message: 'Запущено' }));
+    await expect(rebuildCatalog()).resolves.toEqual({ message: 'Запущено' });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain('/api/admin/catalog/rebuild');
+    expect(init.method).toBe('POST');
+  });
+
+  it('createInvite шлёт выбранную роль в body', async () => {
+    loginAs('developer');
+    const invite = {
+      id: 'i1', code: 'ANHUB-XXXX', role: 'moderator', expiresAt: '2026-12-26T00:00:00Z',
+    };
+    fetchMock.mockResolvedValue(jsonResponse({ invite }));
+    await expect(createInvite('moderator')).resolves.toEqual(invite);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ role: 'moderator' });
+  });
+});
+
+describe('нормализация ответов с optional-блоками', () => {
+  it('overview без блоков не падает и даёт пустые значения', () => {
+    const overview = normalizeOverview({});
+    expect(overview.generatedAt).toBeNull();
+    expect(overview.catalog).toBeNull();
+    expect(overview.users).toBeNull();
+    expect(overview.unavailableBlocks).toEqual([]);
+    expect(overviewHealth(overview).level).toBe('unknown');
+  });
+
+  it('overview с плоскими блоками каталога собирается в catalog', () => {
+    const overview = normalizeOverview({ ...catalogBlock, users: { total: 2 } });
+    expect(overview.catalog?.snapshot.version).toBe(46);
+    expect(overview.users?.total).toBe(2);
+    expect(overview.users?.admins).toBe(0);
+  });
+
+  it('здоровье: очередь — warn, деградация — warn, нет снимка — bad', () => {
+    const withQueue = normalizeOverview({ catalog: catalogBlock });
+    expect(overviewHealth(withQueue).level).toBe('warn');
+
+    const clean = structuredClone(catalogBlock);
+    clean.matching.queue.pending = 0;
+    expect(overviewHealth(normalizeOverview({ catalog: clean })).level).toBe('ok');
+
+    const degraded = structuredClone(clean);
+    degraded.snapshot.degraded = ['animevost'];
+    expect(overviewHealth(normalizeOverview({ catalog: degraded })).level).toBe('warn');
+
+    const absent = structuredClone(clean);
+    absent.snapshot.present = false;
+    expect(overviewHealth(normalizeOverview({ catalog: absent })).level).toBe('bad');
+  });
+
+  it('catalog напрямую и частично: недостающее дополняется нулями', () => {
+    // Отключённый AnimeGO и прогресс курсорного перечисления YummyAnime
+    // проходят нормализацию: disabled не считается деградацией и не
+    // входит в total активных источников.
+    const withDisabled = normalizeCatalog({
+      ...catalogBlock,
+      sources: [
+        {
+          source: 'yummy', releases: 1000, titles: 990, voices: 1,
+          inSnapshot: true, degraded: false, disabled: false,
+          rebuild: {
+            cursor: 1000, cycle: 1, exhausted: false, seen: 1000,
+            total: null, updatedAt: '2026-12-19T12:00:00.000Z',
+          },
+          lastError: null,
+        },
+        {
+          source: 'animego', releases: 0, titles: 0, voices: 0,
+          inSnapshot: false, degraded: false, disabled: true,
+          rebuild: null, lastError: null,
+        },
+      ],
+    });
+    expect(withDisabled?.sources.find((r) => r.source === 'animego'))
+      .toMatchObject({ disabled: true, degraded: false, rebuild: null });
+    expect(withDisabled?.sources.find((r) => r.source === 'yummy')?.rebuild)
+      .toMatchObject({ cursor: 1000, seen: 1000, exhausted: false });
+    expect(withDisabled?.sourcesSummary).toEqual({
+      total: 1, degraded: [], disabled: ['animego'],
+    });
+
+    const catalog = normalizeCatalog({ snapshot: { present: true, titles: 10 } });
+    expect(catalog?.snapshot.titles).toBe(10);
+    expect(catalog?.sources).toEqual([]);
+    expect(catalog?.voices.distinct).toBe(0);
+    expect(catalog?.matching.queue.pending).toBe(0);
+    expect(catalog?.providers.items).toEqual([]);
+    expect(normalizeCatalog(null)).toBeNull();
+    expect(normalizeCatalog({})).toBeNull();
+  });
+
+  it('system: провайдеры массивом и ошибки верхним уровнем', () => {
+    const system = normalizeSystem({
+      providers: [{ provider: 'sibnet', attempts: 3, successes: 3 }],
+      errors: [{ source: 'animelib', message: 'timeout', at: '2026-12-19T00:00:00Z' }],
+      gaps: ['нет истории'],
+    });
+    expect(system.providers).toHaveLength(1);
+    expect(system.providers[0].failures).toBe(0);
+    expect(system.errors[0].source).toBe('animelib');
+    expect(system.gaps).toEqual(['нет истории']);
+  });
+
+  it('people moderator: invites null сохраняется, counts считаются из списка', () => {
+    const people = normalizePeople({
+      users: [
+        {
+          id: 'u1', username: 'dev', avatarUrl: null, role: 'developer',
+          createdAt: '2026-12-01T00:00:00Z', shikimori: { id: 's1', username: 'shiki' },
+        },
+        { id: 'u2', username: 'mod', avatarUrl: null, role: 'moderator', shikimori: 'modshiki' },
+        { id: 'u3', username: 'broken' },
+        { username: 'без id' },
+      ],
+      invites: null,
+    });
+    expect(people.invites).toBeNull();
+    expect(people.users).toHaveLength(3);
+    expect(people.users[1].shikimori?.username).toBe('modshiki');
+    expect(people.users[2].role).toBe('member');
+    expect(people.counts.total).toBe(3);
+    expect(people.counts.byRole.developer).toBe(1);
+    expect(people.counts.byRole.moderator).toBe(1);
+    expect(people.counts.shikimoriLinked).toBe(2);
+  });
+
+  it('people с counts от backend: counts уважаются, invites нормализуются', () => {
+    const people = normalizePeople({
+      generatedAt: '2026-12-19T12:00:00Z', viewerRole: 'admin', unavailableBlocks: [],
+      users: [],
+      invites: [
+        {
+          id: 'i1', role: 'admin', createdAt: '2026-12-19T00:00:00Z',
+          expiresAt: '2026-12-26T00:00:00Z', usedAt: null, revokedAt: null,
+          createdBy: 'u1',
+        },
+        { role: 'member' },
+      ],
+      counts: { total: 42, byRole: { developer: 1, admin: 2, moderator: 3, member: 36 } },
+    });
+    expect(people.viewerRole).toBe('admin');
+    expect(people.counts.total).toBe(42);
+    expect(people.counts.byRole.member).toBe(36);
+    expect(people.invites).toHaveLength(1);
+    expect(people.invites?.[0].role).toBe('admin');
+    // Кода в списке нет — он только в ответе создания.
+    expect(people.invites?.[0].code).toBeNull();
+    expect(people.invites?.[0].createdBy).toBe('u1');
+  });
+});
+
+describe('приглашения: код только при создании, статусы, ошибки', () => {
+  it('normalizeInvite сохраняет код создания и не требует его в списке', () => {
+    const created = normalizeInvite({
+      id: 'i1', code: 'ANHUB-XXXX', role: 'moderator', expiresAt: '2026-12-26T00:00:00Z',
+    });
+    expect(created?.code).toBe('ANHUB-XXXX');
+    const listed = normalizeInvite({
+      id: 'i1', role: 'moderator', createdAt: '2026-12-19T00:00:00Z',
+      expiresAt: '2026-12-26T00:00:00Z', usedAt: null, revokedAt: null, createdBy: 'u1',
+    });
+    expect(listed?.code).toBeNull();
+    expect(normalizeInvite({ code: 'без id' })).toBeNull();
+  });
+
+  it('inviteStatus: used/revoked важнее срока, просрочка по expiresAt', () => {
+    const base = { id: 'i1', role: 'member' as const, expiresAt: '2026-12-26T00:00:00Z' };
+    const now = new Date('2026-12-19T00:00:00Z').getTime();
+    expect(inviteStatus(base, now)).toBe('active');
+    expect(inviteStatus({ ...base, usedAt: '2026-12-18T00:00:00Z' }, now)).toBe('used');
+    expect(inviteStatus({ ...base, revokedAt: '2026-12-18T00:00:00Z' }, now)).toBe('revoked');
+    expect(inviteStatus(base, new Date('2026-12-27T00:00:00Z').getTime())).toBe('expired');
+  });
+
+  it('adminErrorMessage переводит коды backend', () => {
+    const cases: [string, string][] = [
+      ['forbidden', 'Нет доступа'],
+      ['bad_role', 'Недопустимая роль'],
+      ['invite_role_forbidden', 'только участников'],
+      ['self_demotion_forbidden', 'собственную роль'],
+      ['last_developer', 'последнего разработчика'],
+    ];
+    for (const [code, text] of cases) {
+      expect(adminErrorMessage(new ApiError(code, 'raw', 403))).toContain(text);
+    }
+    expect(adminErrorMessage(new ApiError('other', 'Сообщение backend', 400)))
+      .toBe('Сообщение backend');
+  });
+});

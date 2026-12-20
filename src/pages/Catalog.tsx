@@ -1,10 +1,29 @@
 // Каталог и поиск (0N2-16) + фильтры (0N2-17): карточки канонических
 // тайтлов, поиск с дебаунсом, фильтры через обёртки Select, подгрузка.
-import { useEffect, useRef, useState } from 'preact/hooks';
+// Источники в каталоге не показываются: ни бейджей, ни фильтра «Источник»
+// (старый ?source= в ссылке игнорируется и срезается syncUrl).
+//
+// Данные — локальная копия снимка каталога в IndexedDB (catalog-cache.ts):
+// страница открывается на сохранённой копии мгновенно и офлайн, версия
+// проверяется лёгким запросом при открытии, по фокусу/online и каждые
+// 5 минут; новая версия скачивается фоном и подменяет копию без потери
+// фильтров, числа показанных карточек и позиции прокрутки. Если локальной
+// копии нет и снимок скачать не вышло (старый backend, 500, офлайн первого
+// визита), работает запасной постраничный путь /index|/search через SW-кэш:
+// ошибка страницы не теряет уже загруженное, повтор — кнопкой.
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { getSession } from '../app/api';
 import {
   fetchCatalog, type CanonicalTitle, type CatalogFilters,
 } from '../app/catalog';
+import {
+  CATALOG_VERSION_CHECK_MS, catalogCacheStatusLabel, catalogSnapshotStore,
+  filterCatalogItems, syncCatalogSnapshot,
+  type CatalogCacheStatus, type CatalogSnapshotData, type LocalCatalogFilters,
+} from '../app/catalog-cache';
+import {
+  CATALOG_SORT_ITEMS, parseCatalogSort, sortCatalogItems, type CatalogSort,
+} from '../app/catalog-sort';
 import { formatTime, listContinue, type WatchPosition } from '../app/positions';
 import { animePath } from '../app/router';
 import { AppSelect } from '../ui/overlays/Select';
@@ -14,12 +33,6 @@ import { Poster, TitleCard } from '../ui/TitleCard';
 const PAGE_SIZE = 60;
 const ALL = 'all';
 
-const sourceItems = [
-  { value: ALL, label: 'Все источники' },
-  { value: 'aniliberty', label: 'AniLiberty' },
-  { value: 'animevost', label: 'AnimeVost' },
-  { value: 'animelib', label: 'AnimeLIB' },
-];
 const typeItems = [
   { value: ALL, label: 'Любой тип' },
   { value: 'tv', label: 'TV' },
@@ -56,11 +69,11 @@ const yearItems = [
 
 interface FilterState {
   q: string;
-  source: string;
   type: string;
   status: string;
   genre: string;
   year: string;
+  sort: CatalogSort;
 }
 
 function initialFilters(): FilterState {
@@ -71,12 +84,12 @@ function initialFilters(): FilterState {
   };
   return {
     q: params.get('q') ?? '',
-    source: pick('source', sourceItems),
     type: pick('type', typeItems),
     status: pick('status', statusItems),
     // Жанр из ссылки с тайтла принимаем как есть, даже если его нет в списке.
     genre: params.get('genre') || ALL,
     year: pick('year', yearItems),
+    sort: parseCatalogSort(params.get('sort')),
   };
 }
 
@@ -84,7 +97,6 @@ function toApiFilters(filters: FilterState, offset: number): CatalogFilters {
   const value = (v: string) => (v === ALL ? undefined : v);
   return {
     q: filters.q.trim() || undefined,
-    source: value(filters.source),
     type: value(filters.type),
     status: value(filters.status),
     genre: value(filters.genre),
@@ -94,12 +106,24 @@ function toApiFilters(filters: FilterState, offset: number): CatalogFilters {
   };
 }
 
+function toLocalFilters(filters: FilterState): LocalCatalogFilters {
+  const value = (v: string) => (v === ALL ? undefined : v);
+  return {
+    q: filters.q.trim() || undefined,
+    type: value(filters.type),
+    status: value(filters.status),
+    genre: value(filters.genre),
+    year: value(filters.year),
+  };
+}
+
 function syncUrl(filters: FilterState): void {
   const params = new URLSearchParams();
   if (filters.q.trim()) params.set('q', filters.q.trim());
-  for (const key of ['source', 'type', 'status', 'genre', 'year'] as const) {
+  for (const key of ['type', 'status', 'genre', 'year'] as const) {
     if (filters[key] !== ALL) params.set(key, filters[key]);
   }
+  if (filters.sort !== 'default') params.set('sort', filters.sort);
   const query = params.toString();
   window.history.replaceState(null, '', query ? `/?${query}` : '/');
 }
@@ -111,18 +135,16 @@ function ContinueRow({ items }: { items: WatchPosition[] }) {
       <h2 id="continue-title" className="section-title">Продолжить просмотр</h2>
       <div className="continue-row">
         {items.map((item) => {
-          const progress = item.duration ? Math.min(100, (item.time / item.duration) * 100) : 0;
-          const href = `${animePath(item.shikimoriId)}?source=${encodeURIComponent(item.source)}`
-            + `&sourceId=${encodeURIComponent(item.sourceId)}&ep=${item.episode}`;
+          const progress = item.duration ? Math.min(100, (item.seconds / item.duration) * 100) : 0;
           return (
-            <a key={`${item.shikimoriId}-${item.source}-${item.episode}`} className="continue-card" href={href}>
+            <a key={item.shikimoriId} className="continue-card" href={animePath(item.shikimoriId)}>
               <span className="continue-poster">
                 <Poster url={item.posterUrl} name={item.title} />
               </span>
               <span className="continue-main">
                 <span className="continue-name">{item.title}</span>
                 <span className="muted small">
-                  Серия {item.episode} · с {formatTime(item.time)}
+                  Серия {item.episode} · с {formatTime(item.seconds)}
                 </span>
                 {item.duration ? (
                   <span className="progress" aria-hidden="true">
@@ -138,17 +160,167 @@ function ContinueRow({ items }: { items: WatchPosition[] }) {
   );
 }
 
+/** Ненавязчивый индикатор версии локальной копии каталога. */
+function CatalogCacheIndicator({ status, fallback }: {
+  status: CatalogCacheStatus;
+  fallback: boolean;
+}) {
+  const label = catalogCacheStatusLabel(status)
+    ?? (fallback ? 'Локальная копия пока недоступна · каталог загружается постранично' : null);
+  if (!label) return null;
+  return (
+    <p
+      className="catalog-cache-status"
+      role="status"
+      aria-live="polite"
+      data-testid="catalog-cache-status"
+      data-state={fallback && status.state === 'unavailable' ? 'fallback' : status.state}
+    >
+      <span className="catalog-cache-dot" aria-hidden="true" />
+      {label}
+    </p>
+  );
+}
+
+type Phase = 'init' | 'snapshot' | 'fallback';
+
 export function CatalogPage() {
   const [filters, setFilters] = useState<FilterState>(initialFilters);
   const [searchInput, setSearchInput] = useState(filters.q);
-  const [items, setItems] = useState<CanonicalTitle[] | null>(null);
-  const [total, setTotal] = useState(0);
-  const [degraded, setDegraded] = useState<string[]>([]);
+  const [phase, setPhase] = useState<Phase>('init');
+  const [snapshot, setSnapshot] = useState<CatalogSnapshotData | null>(null);
+  const [cacheStatus, setCacheStatus] = useState<CatalogCacheStatus>(
+    { state: 'loading', version: null, builtAt: null },
+  );
+  const [shown, setShown] = useState(PAGE_SIZE);
+  // Запасной постраничный путь: свои items/total, чтобы ошибка страницы
+  // не теряла уже загруженное и не смешивалась с локальным снимком.
+  const [fallbackItems, setFallbackItems] = useState<CanonicalTitle[] | null>(null);
+  const [fallbackTotal, setFallbackTotal] = useState(0);
+  const [fallbackDegraded, setFallbackDegraded] = useState<string[]>([]);
   const [error, setError] = useState<unknown>(null);
+  const [appendError, setAppendError] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [continueItems] = useState<WatchPosition[]>(() => listContinue());
   const requestSeq = useRef(0);
+  const snapshotRef = useRef<CatalogSnapshotData | null>(null);
+  const phaseRef = useRef<Phase>('init');
+  const syncingRef = useRef(false);
+  const filtersRef = useRef(filters);
+  filtersRef.current = filters;
+  const prevFiltersRef = useRef<FilterState | null>(null);
   const hasSession = Boolean(getSession());
+
+  const applySnapshot = (next: CatalogSnapshotData) => {
+    const previous = snapshotRef.current;
+    // Фоновое обновление не должно дёргать позицию: фильтры и число
+    // показанных карточек и так сохраняются состоянием, прокрутку
+    // возвращаем на место после перерендера новой версии.
+    const scrollY = previous && previous.version !== next.version ? window.scrollY : null;
+    snapshotRef.current = next;
+    setSnapshot(next);
+    phaseRef.current = 'snapshot';
+    setPhase('snapshot');
+    setError(null);
+    setAppendError(false);
+    if (scrollY !== null && scrollY > 0) {
+      window.requestAnimationFrame(() => {
+        if (Math.abs(window.scrollY - scrollY) > 2) window.scrollTo(0, scrollY);
+      });
+    }
+  };
+
+  const loadFallback = async (offset: number, append: boolean) => {
+    const seq = ++requestSeq.current;
+    try {
+      const page = await fetchCatalog(toApiFilters(filtersRef.current, offset));
+      if (seq !== requestSeq.current) return;
+      setFallbackTotal(page.total);
+      setFallbackDegraded(page.degraded ?? []);
+      setError(null);
+      setAppendError(false);
+      setFallbackItems((prev) => (append && prev ? [...prev, ...page.items] : page.items));
+    } catch (e) {
+      if (seq !== requestSeq.current) return;
+      if (append) {
+        // Уже загруженные карточки остаются, повтор — кнопкой у алерта.
+        setAppendError(true);
+      } else {
+        setFallbackItems((prev) => prev ?? null);
+        setError(e);
+      }
+    } finally {
+      if (seq === requestSeq.current) setLoadingMore(false);
+    }
+  };
+
+  const sync = async () => {
+    if (syncingRef.current || !getSession()) return;
+    syncingRef.current = true;
+    try {
+      const result = await syncCatalogSnapshot(snapshotRef.current, {
+        store: catalogSnapshotStore(),
+        onStatus: setCacheStatus,
+      });
+      setCacheStatus(result.status);
+      if (result.snapshot) {
+        applySnapshot(result.snapshot);
+      } else if (isUnauthorized(result.error)) {
+        setError(result.error);
+      } else if (phaseRef.current !== 'fallback') {
+        // Копии нет и скачать не вышло (500/офлайн/старый backend):
+        // постраничный путь через SW-кэш, контроль версии продолжит
+        // попытки по расписанию и при появлении снимка переключит экран.
+        phaseRef.current = 'fallback';
+        setPhase('fallback');
+        void loadFallback(0, false);
+      }
+    } finally {
+      syncingRef.current = false;
+    }
+  };
+  const syncRef = useRef(sync);
+  syncRef.current = sync;
+
+  // Первый вход: локальная копия сразу на экран, проверка версии фоном.
+  useEffect(() => {
+    if (!hasSession) return;
+    let cancelled = false;
+    void (async () => {
+      const local = await catalogSnapshotStore().read();
+      if (cancelled) return;
+      if (local && !snapshotRef.current) {
+        snapshotRef.current = local;
+        setSnapshot(local);
+        phaseRef.current = 'snapshot';
+        setPhase('snapshot');
+        setCacheStatus({ state: 'checking', version: local.version, builtAt: local.builtAt });
+      }
+      void syncRef.current();
+    })();
+    return () => { cancelled = true; };
+    // Только при монтировании: дальше версию проверяют триггеры ниже.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasSession]);
+
+  // Контроль актуальности: периодически, при возврате фокуса и сети.
+  // Ошибка проверки (500/офлайн) копию не ломает — sync честно ставит
+  // stale/offline и следующая проверка повторяет.
+  useEffect(() => {
+    if (!hasSession) return;
+    const check = () => { void syncRef.current(); };
+    const timer = window.setInterval(check, CATALOG_VERSION_CHECK_MS);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') check();
+    };
+    window.addEventListener('online', check);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('online', check);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [hasSession]);
 
   // Поиск с дебаунсом: запрос уходит после паузы в наборе.
   useEffect(() => {
@@ -158,39 +330,61 @@ export function CatalogPage() {
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
-  const load = async (offset: number, append: boolean) => {
-    const seq = ++requestSeq.current;
-    try {
-      const page = await fetchCatalog(toApiFilters(filters, offset));
-      if (seq !== requestSeq.current) return;
-      setTotal(page.total);
-      setDegraded(page.degraded ?? []);
-      setError(null);
-      setItems((prev) => (append && prev ? [...prev, ...page.items] : page.items));
-    } catch (e) {
-      if (seq !== requestSeq.current) return;
-      if (!append) setItems(null);
-      setError(e);
-    } finally {
-      if (seq === requestSeq.current) setLoadingMore(false);
-    }
-  };
-
   useEffect(() => {
     if (!hasSession) return;
     syncUrl(filters);
-    setItems(null);
-    setError(null);
-    void load(0, false);
-    // load зависит только от filters; пересоздание на каждый рендер не нужно.
+    setShown(PAGE_SIZE);
+    // Смена только сортировки сеть не дёргает: она локальная и в запасном
+    // пути применяется к уже загруженным карточкам.
+    const prev = prevFiltersRef.current;
+    prevFiltersRef.current = filters;
+    const onlySortChanged = prev !== null
+      && prev.q === filters.q && prev.type === filters.type
+      && prev.status === filters.status && prev.genre === filters.genre
+      && prev.year === filters.year;
+    // Локальный снимок фильтруется мгновенно без сети; сеть нужна только
+    // запасному постраничному пути.
+    if (phaseRef.current === 'fallback' && !onlySortChanged) {
+      setFallbackItems(null);
+      setError(null);
+      setAppendError(false);
+      void loadFallback(0, false);
+    }
+    // loadFallback читает фильтры из ref; пересоздание не нужно.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filters, hasSession]);
+
+  const filtered = useMemo(
+    () => (snapshot
+      ? sortCatalogItems(
+        filterCatalogItems(snapshot.items, toLocalFilters(filters)),
+        filters.sort,
+      )
+      : []),
+    [snapshot, filters],
+  );
+  // Запасной путь без снимка: сортировка честно применяется только к уже
+  // загруженным карточкам (подпись под тулбаром), подгрузка добавляет
+  // следующую страницу в общий порядок загруженного.
+  const sortedFallbackItems = useMemo(
+    () => (fallbackItems ? sortCatalogItems(fallbackItems, filters.sort) : null),
+    [fallbackItems, filters.sort],
+  );
+  const items: CanonicalTitle[] | null = phase === 'snapshot'
+    ? filtered.slice(0, shown)
+    : phase === 'fallback'
+      ? sortedFallbackItems
+      : snapshot
+        ? filtered.slice(0, shown)
+        : null;
+  const total = phase === 'fallback' ? fallbackTotal : filtered.length;
+  const degraded = phase === 'fallback' ? fallbackDegraded : (snapshot?.degraded ?? []);
 
   if (!hasSession || isUnauthorized(error)) {
     return (
       <main className="container page">
         <h1 className="page-title">Каталог</h1>
-        <p className="muted">Аниме из AniLiberty, AnimeVost и AnimeLIB в одном месте.</p>
+        <p className="muted">Весь каталог аниме в одном месте.</p>
         <LoginRequired returnTo="/" />
       </main>
     );
@@ -198,20 +392,38 @@ export function CatalogPage() {
 
   const setFilter = (key: keyof FilterState) => (value: string) =>
     setFilters((prev) => ({ ...prev, [key]: value }));
-  const hasActiveFilters = filters.q.trim() !== ''
-    || [filters.source, filters.type, filters.status, filters.genre, filters.year]
+  const hasSearchFilters = filters.q.trim() !== ''
+    || [filters.type, filters.status, filters.genre, filters.year]
       .some((v) => v !== ALL);
+  const hasActiveFilters = hasSearchFilters || filters.sort !== 'default';
   const resetFilters = () => {
     setSearchInput('');
-    setFilters({ q: '', source: ALL, type: ALL, status: ALL, genre: ALL, year: ALL });
+    setFilters({ q: '', type: ALL, status: ALL, genre: ALL, year: ALL, sort: 'default' });
+  };
+  const loadMore = () => {
+    if (phase === 'fallback') {
+      if (!items) return;
+      setLoadingMore(true);
+      void loadFallback(items.length, true);
+    } else {
+      setShown((prev) => prev + PAGE_SIZE);
+    }
+  };
+  const retry = () => {
+    setError(null);
+    setAppendError(false);
+    void syncRef.current().then(() => {
+      if (phaseRef.current === 'fallback' && !fallbackItems) void loadFallback(0, false);
+    });
   };
 
   return (
     <main className="container page">
       <h1 className="page-title">Каталог</h1>
-      <p className="muted">Аниме из AniLiberty, AnimeVost и AnimeLIB в одном месте.</p>
+      <p className="muted">Весь каталог аниме в одном месте.</p>
+      <CatalogCacheIndicator status={cacheStatus} fallback={phase === 'fallback'} />
 
-      {!hasActiveFilters ? <ContinueRow items={continueItems} /> : null}
+      {!hasSearchFilters ? <ContinueRow items={continueItems} /> : null}
 
       <div className="toolbar catalog-toolbar">
         <div className="field grow">
@@ -226,8 +438,6 @@ export function CatalogPage() {
             onInput={(e) => setSearchInput((e.target as HTMLInputElement).value)}
           />
         </div>
-        <AppSelect label="Источник" items={sourceItems} value={filters.source}
-          onValueChange={setFilter('source')} testId="source-select" />
         <AppSelect label="Тип" items={typeItems} value={filters.type}
           onValueChange={setFilter('type')} testId="type-select" />
         <AppSelect label="Статус" items={statusItems} value={filters.status}
@@ -240,16 +450,29 @@ export function CatalogPage() {
           onValueChange={setFilter('genre')} testId="genre-select" />
         <AppSelect label="Год" items={yearItems} value={filters.year}
           onValueChange={setFilter('year')} testId="year-select" />
+        <AppSelect label="Сортировка" items={CATALOG_SORT_ITEMS} value={filters.sort}
+          onValueChange={(value) => setFilters((prev) => ({
+            ...prev, sort: parseCatalogSort(value),
+          }))}
+          testId="catalog-sort-select" />
       </div>
+
+      {phase === 'fallback' && filters.sort !== 'default' ? (
+        <p className="muted small catalog-sort-note" role="status"
+          data-testid="catalog-sort-fallback-note">
+          Локальная копия каталога пока недоступна, поэтому сортировка
+          применяется только к уже загруженным тайтлам.
+        </p>
+      ) : null}
 
       {degraded.length > 0 ? (
         <p className="alert" role="status">
-          Часть источников временно недоступна, каталог может быть неполным.
+          Каталог временно может быть неполным.
         </p>
       ) : null}
 
       {error && !items ? (
-        <ErrorState error={error} onRetry={() => void load(0, false)} />
+        <ErrorState error={error} onRetry={retry} />
       ) : items === null ? (
         <>
           <p className="muted" role="status">Загружаем каталог…</p>
@@ -277,8 +500,19 @@ export function CatalogPage() {
           <div className="poster-grid" data-testid="catalog-grid">
             {items.map((title) => <TitleCard key={title.shikimoriId} title={title} />)}
           </div>
-          {error ? (
-            <p className="alert" role="alert">Не удалось подгрузить ещё. Попробуйте ещё раз.</p>
+          {appendError ? (
+            <p className="alert" role="alert">
+              Не удалось подгрузить ещё, уже показанные тайтлы на месте.{' '}
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={loadingMore}
+                data-testid="catalog-more-retry"
+                onClick={loadMore}
+              >
+                {loadingMore ? 'Загружаем…' : 'Повторить подгрузку'}
+              </button>
+            </p>
           ) : null}
           {items.length < total ? (
             <div className="load-more">
@@ -287,10 +521,7 @@ export function CatalogPage() {
                 className="btn btn-ghost"
                 disabled={loadingMore}
                 data-testid="catalog-more"
-                onClick={() => {
-                  setLoadingMore(true);
-                  void load(items.length, true);
-                }}
+                onClick={loadMore}
               >
                 {loadingMore ? 'Загружаем…' : `Показать ещё (${total - items.length})`}
               </button>

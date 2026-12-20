@@ -38,6 +38,8 @@ import {
   clearEpisodeSeconds, episodeSecondsFor, formatTime, readWatchPosition,
   saveWatchPosition,
 } from '../../app/positions';
+import { loadPlayerSettings } from '../../app/settings';
+import { maybeDropCheck } from '../../app/economy';
 import { episodeForVoice, nextFallback, playableStreams } from './streams';
 import {
   HLS_BUFFER_CONFIG, initialStream, shouldPrefetchNextEpisode, streamCacheKey,
@@ -51,6 +53,9 @@ import {
   type EnhancedPipHandle,
 } from './pip';
 import { PlayerControls } from './controls';
+import {
+  activeSkipSegment, fetchSkipSegments, SKIP_LABELS, type SkipSegment,
+} from './aniskip';
 
 interface Props {
   shikimoriId: number;
@@ -62,6 +67,13 @@ interface Props {
 }
 
 type Phase = 'loading' | 'ready' | 'error';
+
+// Плашки поверх видео не висят: уведомление («Продолжаем…» и прочие)
+// закрывается кликом и само через NOTICE_TIMEOUT_MS после готовности
+// плеера; кнопка пропуска сегмента при игноре прячется через
+// SKIP_BUTTON_TIMEOUT_MS, а не висит весь опенинг/эндинг/рекап.
+export const NOTICE_TIMEOUT_MS = 5000;
+export const SKIP_BUTTON_TIMEOUT_MS = 8000;
 
 export function Player({
   shikimoriId, title, posterUrl, voices: rawVoices, screenshots,
@@ -88,13 +100,35 @@ export function Player({
       ? `Продолжаем: серия ${initialEpisode} с ${formatTime(initialSeconds)}`
       : null,
   );
-  const [enhanced, setEnhanced] = useState(false);
-  const rateRef = useRef(1);
+  const [noticeHeld, setNoticeHeld] = useState(false);
+  // Автоскрытие уведомления: таймер стартует, когда плеер готов (плашка
+  // продолжения не сгорит за время загрузки потока), наведение/фокус на
+  // плашке таймер придерживают, чтобы её можно было дочитать и закрыть.
+  useEffect(() => {
+    if (!notice || noticeHeld || phase === 'loading') return;
+    const timer = window.setTimeout(() => setNotice(null), NOTICE_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [notice, noticeHeld, phase]);
+  // Настройки профиля (settings.ts) читаются один раз при открытии тайтла:
+  // Anime4K и скорость по умолчанию, дальше участник меняет их в плеере.
+  const [playerSettings] = useState(loadPlayerSettings);
+  const [enhanced, setEnhanced] = useState(playerSettings.anime4kDefault);
+  const rateRef = useRef<number>(playerSettings.defaultRate);
   // PiP с Anime4K: Document PiP с зеркалом канваса, где браузер даёт;
   // иначе обычный PiP исходного видео с подсказкой (см. pip.ts).
   const pipSupport = useMemo(() => detectPipSupport(false), []);
   const [pipMode, setPipMode] = useState<'none' | 'document' | 'video'>('none');
   const pipHandleRef = useRef<EnhancedPipHandle | null>(null);
+  // AniSkip: сегменты опенинга/эндинга текущей серии и активный сегмент
+  // по секунде просмотра. Нет таймингов — кнопки нет (честный откат).
+  const [skipSegments, setSkipSegments] = useState<SkipSegment[]>([]);
+  const [activeSkip, setActiveSkip] = useState<SkipSegment | null>(null);
+  const [skipVisible, setSkipVisible] = useState(false);
+  const skipSegmentsRef = useRef<SkipSegment[]>([]);
+  const autoSkippedRef = useRef(new Set<string>());
+  // Сегменты, чью кнопку уже спрятали (клик или игнор-таймаут) в текущем
+  // входе в сегмент; выход из сегмента сбрасывает, повторный вход покажет снова.
+  const dismissedSkipRef = useRef(new Set<string>());
   const pipOpeningRef = useRef(false);
 
   // Заставка до первого старта: случайный кадр вместо обложки, ротация
@@ -189,6 +223,9 @@ export function Player({
   const nextEpisode = episodes?.find((e) => e.number > episode) ?? null;
 
   const persist = (seconds: number, duration: number | null) => {
+    // Дроп карточки: одна проверка на серию за сессию (дедуп в economy.ts),
+    // только когда серию реально смотрели, ошибки молча.
+    if (seconds >= 20) maybeDropCheck(shikimoriId, episodeRef.current);
     saveWatchPosition({
       shikimoriId,
       voiceId: voiceRef.current,
@@ -301,6 +338,103 @@ export function Player({
     // Только при монтировании: начальный выбор зафиксирован выше.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Тайминги AniSkip на серию: озвучка не влияет, смена серии перезапрашивает
+  // (кэш в aniskip.ts), смена озвучки сегменты не трогает.
+  useEffect(() => {
+    let cancelled = false;
+    setSkipSegments([]);
+    skipSegmentsRef.current = [];
+    setActiveSkip(null);
+    void fetchSkipSegments(shikimoriId, episode).then((segments) => {
+      if (cancelled) return;
+      skipSegmentsRef.current = segments;
+      setSkipSegments(segments);
+    });
+    return () => { cancelled = true; };
+  }, [shikimoriId, episode]);
+
+  // Активный сегмент по секунде просмотра; автопропуск из профиля — один
+  // раз на сегмент серии: перемотка обратно в опенинг вручную его не
+  // пропускает повторно.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || skipSegments.length === 0) return;
+    const update = () => {
+      const segment = activeSkipSegment(
+        skipSegmentsRef.current,
+        video.currentTime,
+        Number.isFinite(video.duration) ? video.duration : null,
+      );
+      setActiveSkip((prev) => (
+        prev?.kind === segment?.kind && prev?.start === segment?.start
+          ? prev
+          : segment
+      ));
+      if (segment && playerSettings.autoSkip && !video.paused) {
+        const key = `${episodeRef.current}:${segment.kind}:${segment.start}`;
+        if (!autoSkippedRef.current.has(key)) {
+          autoSkippedRef.current.add(key);
+          video.currentTime = Math.min(
+            segment.end,
+            Number.isFinite(video.duration) ? video.duration : segment.end,
+          );
+          setNotice(`${SKIP_LABELS[segment.kind].replace('Пропустить', 'Пропущен')}: AniSkip`);
+        }
+      }
+    };
+    update();
+    video.addEventListener('timeupdate', update);
+    video.addEventListener('seeked', update);
+    video.addEventListener('play', update);
+    return () => {
+      video.removeEventListener('timeupdate', update);
+      video.removeEventListener('seeked', update);
+      video.removeEventListener('play', update);
+    };
+  }, [skipSegments, stream?.kind, playerSettings.autoSkip]);
+
+  // Видимость кнопки пропуска: показывается при входе в сегмент, при
+  // игноре прячется по таймауту до выхода из сегмента; фокус на кнопке
+  // таймаут придерживает (не уводим фокус из-под клавиатуры).
+  useEffect(() => {
+    if (!activeSkip) {
+      setSkipVisible(false);
+      dismissedSkipRef.current.clear();
+      return;
+    }
+    const key = `${episodeRef.current}:${activeSkip.kind}:${activeSkip.start}`;
+    if (dismissedSkipRef.current.has(key)) {
+      setSkipVisible(false);
+      return;
+    }
+    setSkipVisible(true);
+    let timer = 0;
+    const hide = () => {
+      if (document.activeElement?.getAttribute('data-testid') === 'player-skip') {
+        timer = window.setTimeout(hide, 2000);
+        return;
+      }
+      dismissedSkipRef.current.add(key);
+      setSkipVisible(false);
+    };
+    timer = window.setTimeout(hide, SKIP_BUTTON_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [activeSkip]);
+
+  const skipActiveSegment = () => {
+    const video = videoRef.current;
+    if (!video || !activeSkip) return;
+    const key = `${episodeRef.current}:${activeSkip.kind}:${activeSkip.start}`;
+    autoSkippedRef.current.add(key);
+    dismissedSkipRef.current.add(key);
+    setSkipVisible(false);
+    video.currentTime = Math.min(
+      activeSkip.end,
+      Number.isFinite(video.duration) ? video.duration : activeSkip.end,
+    );
+    setActiveSkip(null);
+  };
 
   // Сохранение при уходе со страницы.
   useEffect(() => () => {
@@ -460,6 +594,7 @@ export function Player({
       }
     };
     const onEnded = () => {
+      maybeDropCheck(shikimoriId, episodeRef.current);
       clearEpisodeSeconds(shikimoriId, episodeRef.current);
       const next = episodesRef.current?.find((e) => e.number > episodeRef.current);
       if (next) {
@@ -716,7 +851,7 @@ export function Player({
                 </div>
               ) : null}
               <Title className="media-title" />
-              <RateSync rateRef={rateRef} />
+              <RateSync rateRef={rateRef} defaultRate={playerSettings.defaultRate} />
               <PlayerControls
                 voices={voices}
                 voiceId={voiceId}
@@ -768,11 +903,34 @@ export function Player({
                 pipActive={pipMode !== 'none'}
                 onPip={togglePip}
               />
+              {activeSkip && skipVisible && phase !== 'error' ? (
+                <button
+                  type="button"
+                  className="player-skip-button"
+                  data-testid="player-skip"
+                  onClick={skipActiveSegment}
+                >
+                  {SKIP_LABELS[activeSkip.kind]}
+                </button>
+              ) : null}
               {phase === 'loading' ? (
                 <p className="player-loading-badge" role="status">Загружаем…</p>
               ) : null}
               {notice ? (
-                <p className="player-notice-badge" role="status">{notice}</p>
+                <button
+                  type="button"
+                  className="player-notice-badge"
+                  data-testid="player-notice"
+                  aria-label={`${notice}. Скрыть уведомление`}
+                  onClick={() => setNotice(null)}
+                  onMouseEnter={() => setNoticeHeld(true)}
+                  onMouseLeave={() => setNoticeHeld(false)}
+                  onFocus={() => setNoticeHeld(true)}
+                  onBlur={() => setNoticeHeld(false)}
+                >
+                  <span role="status">{notice}</span>
+                  <span aria-hidden="true" className="player-notice-close">×</span>
+                </button>
               ) : null}
               {phase === 'error' ? (
                 <div className="player-error" role="alert">
@@ -823,12 +981,31 @@ export function Player({
   );
 }
 
-/** Скорость живёт в store плеера; ref нужен инициализации нового потока. */
-function RateSync({ rateRef }: { rateRef: { current: number } }) {
+/**
+ * Скорость живёт в store плеера; ref нужен инициализации нового потока.
+ * Скорость по умолчанию из профиля применяется один раз при монтировании:
+ * store стартует с 1 и до применения не должен затирать ref дефолтом.
+ */
+function RateSync({ rateRef, defaultRate }: {
+  rateRef: { current: number };
+  defaultRate: number;
+}) {
   const playbackRate = usePlayer((state) => state.playbackRate);
+  const setPlaybackRate = usePlayer((state) => state.setPlaybackRate);
+  const defaultApplied = useRef(defaultRate === 1);
   useEffect(() => {
-    if (playbackRate) rateRef.current = playbackRate;
-  }, [playbackRate, rateRef]);
+    if (defaultApplied.current) return;
+    // Флаг ставит синхронизация ниже, когда store дойдёт до дефолта:
+    // если медиа ещё не готово и вызов не сработал, ref сохранит дефолт
+    // и initialize() применит его к видео напрямую.
+    setPlaybackRate?.(defaultRate);
+  }, [defaultRate, setPlaybackRate]);
+  useEffect(() => {
+    if (!playbackRate) return;
+    if (!defaultApplied.current && playbackRate === 1 && defaultRate !== 1) return;
+    if (playbackRate === defaultRate) defaultApplied.current = true;
+    rateRef.current = playbackRate;
+  }, [playbackRate, rateRef, defaultRate]);
   return null;
 }
 

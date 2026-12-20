@@ -1,13 +1,14 @@
 // Клиент Gateway AnHub (этап 2). Контракт — публичный воркер anhub-gateway;
 // адрес переопределяется при сборке через VITE_GATEWAY_URL.
-// Сессия хранится только в sessionStorage (ключ anhub.session): токен не
-// переживает закрытие вкладки и не попадает в localStorage/куки.
+// Сессия хранится в localStorage (ключ anhub.session): переживает закрытие
+// вкладки и браузера в пределах серверного срока (30 дней, SESSION_TTL_MS
+// на backend), чистится при выходе и при 401. Кук нет, токен — Bearer.
 
 export const SESSION_KEY = 'anhub.session';
 export const SESSION_EVENT = 'anhub:session';
 const SHIKIMORI_RETURN_KEY = 'anhub.shikimoriReturnTo';
 
-const DEFAULT_GATEWAY_URL = 'https://anhub-gateway.pyw0w.workers.dev';
+const DEFAULT_GATEWAY_URL = 'https://anhub-gateway.0n26.workers.dev';
 
 export function gatewayUrl(): string {
   const fromEnv = import.meta.env.VITE_GATEWAY_URL as string | undefined;
@@ -19,18 +20,36 @@ export interface ShikimoriAccount {
   username: string;
 }
 
+/** Роли AnHub: developer > admin > moderator > member. */
+export type Role = 'developer' | 'admin' | 'moderator' | 'member';
+
 export interface User {
   id: string;
   username: string;
+  /** Отображаемое имя и статус-строка профиля (0N2-94); имя в UI — displayName || username. */
+  displayName?: string | null;
+  statusLine?: string | null;
   avatarUrl: string | null;
-  role: string;
+  role: Role;
+  createdAt?: string | null;
   shikimori?: ShikimoriAccount | null;
 }
 
 export interface Invite {
   id: string;
-  code: string;
+  /**
+   * Код отдаётся только в ответе POST /api/invites при создании.
+   * В списках (GET /api/invites, /api/admin/people) кода нет.
+   */
+  code?: string | null;
+  /** Роль, которую получит зарегистрировавшийся. */
+  role?: Role;
+  createdAt?: string | null;
   expiresAt: string;
+  usedAt?: string | null;
+  revokedAt?: string | null;
+  createdBy?: string | { id?: string; username?: string } | null;
+  status?: string | null;
 }
 
 export interface Session {
@@ -98,9 +117,18 @@ export function validateReturnTo(input: unknown): string {
   return path + url.search;
 }
 
-// --- сессия в sessionStorage ---
+// --- сессия в localStorage ---
 
 function storage(): Storage | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Прежнее место сессии: только для миграции живой сессии из открытой вкладки. */
+function legacyStorage(): Storage | null {
   try {
     return typeof sessionStorage !== 'undefined' ? sessionStorage : null;
   } catch {
@@ -108,16 +136,7 @@ function storage(): Storage | null {
   }
 }
 
-function emitSessionChange(): void {
-  try {
-    if (typeof window !== 'undefined') window.dispatchEvent(new Event(SESSION_EVENT));
-  } catch {
-    /* вне браузера (тесты) событие не нужно */
-  }
-}
-
-export function getSession(): Session | null {
-  const raw = storage()?.getItem(SESSION_KEY);
+function parseSession(raw: string | null): Session | null {
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as Partial<Session>;
@@ -130,13 +149,35 @@ export function getSession(): Session | null {
   return null;
 }
 
+function emitSessionChange(): void {
+  try {
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event(SESSION_EVENT));
+  } catch {
+    /* вне браузера (тесты) событие не нужно */
+  }
+}
+
+export function getSession(): Session | null {
+  const session = parseSession(storage()?.getItem(SESSION_KEY) ?? null);
+  if (session) return session;
+  // Миграция: сессия, созданная до перехода на localStorage, ещё лежит в
+  // sessionStorage открытой вкладки — переносим, чтобы обновление не разлогинило.
+  const legacy = parseSession(legacyStorage()?.getItem(SESSION_KEY) ?? null);
+  if (!legacy) return null;
+  storage()?.setItem(SESSION_KEY, JSON.stringify(legacy));
+  legacyStorage()?.removeItem(SESSION_KEY);
+  return legacy;
+}
+
 export function saveSession(session: Session): void {
   storage()?.setItem(SESSION_KEY, JSON.stringify(session));
+  legacyStorage()?.removeItem(SESSION_KEY);
   emitSessionChange();
 }
 
 export function clearSession(): void {
   storage()?.removeItem(SESSION_KEY);
+  legacyStorage()?.removeItem(SESSION_KEY);
   emitSessionChange();
 }
 
@@ -235,7 +276,7 @@ export async function logout(): Promise<void> {
   } catch {
     // Сервер мог не услышать, но локальный выход всё равно происходит.
   } finally {
-    // Локально выходим в любом случае: токен не должен оставаться в вкладке.
+    // Локально выходим в любом случае: токен не должен оставаться в браузере.
     clearSession();
   }
 }
@@ -256,16 +297,18 @@ export async function me(): Promise<User | null> {
   }
 }
 
-// --- приглашения (admin) ---
+// --- приглашения (developer/admin; admin выпускает только member) ---
 
 export async function listInvites(): Promise<Invite[]> {
   const data = await apiRequest<{ invites: Invite[] } | Invite[]>('/api/invites', { auth: true });
   return Array.isArray(data) ? data : (data.invites ?? []);
 }
 
-export async function createInvite(): Promise<Invite> {
-  const data = await apiRequest<{ invite: Invite }>('/api/invites', { method: 'POST', auth: true });
-  return data.invite;
+export async function createInvite(role: Role = 'member'): Promise<Invite> {
+  const data = await apiRequest<{ invite: Invite } | Invite>('/api/invites', {
+    method: 'POST', auth: true, body: { role },
+  });
+  return 'invite' in data ? data.invite : data;
 }
 
 export async function deleteInvite(id: string): Promise<void> {

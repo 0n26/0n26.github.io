@@ -1,21 +1,40 @@
 // Лёгкий роутер чистых маршрутов на History API (без react-router).
-// Этап 3: динамический /anime/<shikimori-id> (только цифры, мусор — 404)
-// и /admin/matching (очередь матчинга, только admin).
+// Этап 3: динамический /anime/<shikimori-id> (только цифры, мусор — 404).
+// Админка с ролями: /admin/overview, /admin/catalog, /admin/matching,
+// /admin/people, /admin/system (видимость по ролям — app/admin.ts).
+// Алиасы: /admin и /admin/analytics ведут в обзор (moderator — в очередь),
+// /admin/queue — в очередь матчинга; редиректы делает App.
+// Соцслой (0N2-94): /members и /members/<id> (id — [\w-]+, мусор — 404).
 export const routes = [
   { path: '/', title: 'Каталог — AnHub', label: 'Каталог' },
+  { path: '/recommendations', title: 'Рекомендации — AnHub', label: 'Рекомендации' },
   { path: '/schedule', title: 'Расписание — AnHub', label: 'Расписание' },
+  { path: '/members', title: 'Участники — AnHub', label: 'Участники' },
+  { path: '/feed', title: 'Лента друзей — AnHub', label: 'Лента' },
+  { path: '/shop', title: 'Магазин очков — AnHub', label: 'Магазин' },
+  { path: '/inventory', title: 'Инвентарь — AnHub', label: 'Инвентарь' },
+  { path: '/market', title: 'Торговая площадка — AnHub', label: 'Площадка' },
   { path: '/profile', title: 'Профиль — AnHub', label: 'Профиль' },
   { path: '/about', title: 'О проекте — AnHub', label: 'О проекте' },
+  { path: '/changelog', title: 'Что нового — AnHub', label: 'Что нового' },
   { path: '/login', title: 'Вход — AnHub', label: 'Вход' },
   { path: '/register', title: 'Регистрация — AnHub', label: 'Регистрация' },
   { path: '/auth/callback', title: 'Вход — AnHub', label: 'Вход' },
   { path: '/auth/shikimori/callback', title: 'Привязка Shikimori — AnHub', label: 'Shikimori' },
-  { path: '/admin/matching', title: 'Очередь матчинга — AnHub', label: 'Матчинг' },
+  { path: '/admin', title: 'Админка — AnHub', label: 'Админка' },
+  { path: '/admin/overview', title: 'Обзор — Админка AnHub', label: 'Обзор' },
+  { path: '/admin/catalog', title: 'Каталог — Админка AnHub', label: 'Каталог' },
+  { path: '/admin/matching', title: 'Очередь матчинга — Админка AnHub', label: 'Очередь' },
+  { path: '/admin/queue', title: 'Очередь матчинга — Админка AnHub', label: 'Очередь' },
+  { path: '/admin/people', title: 'Люди — Админка AnHub', label: 'Люди' },
+  { path: '/admin/reports', title: 'Жалобы — Админка AnHub', label: 'Жалобы' },
+  { path: '/admin/system', title: 'Система — Админка AnHub', label: 'Система' },
+  { path: '/admin/analytics', title: 'Обзор — Админка AnHub', label: 'Обзор' },
 ] as const;
 
 export type StaticRoutePath = (typeof routes)[number]['path'];
-/** '/anime/:shikimoriId' — шаблон динамического маршрута тайтла. */
-export type RoutePath = StaticRoutePath | '/anime/:shikimoriId';
+/** Динамические шаблоны: тайтл '/anime/:shikimoriId', участник '/members/:id'. */
+export type RoutePath = StaticRoutePath | '/anime/:shikimoriId' | '/members/:id';
 
 export function normalizePath(pathname: string): string {
   if (pathname.length > 1 && pathname.endsWith('/')) return pathname.slice(0, -1);
@@ -34,17 +53,29 @@ export function animePath(shikimoriId: number): string {
   return `/anime/${shikimoriId}`;
 }
 
+/** ID участника из /members/<id> ([\w-]+); null — не маршрут или мусор. */
+export function parseMemberId(pathname: string): string | null {
+  const match = /^\/members\/([\w-]+)$/.exec(normalizePath(pathname));
+  return match ? match[1] : null;
+}
+
+export function memberPath(id: string): string {
+  return `/members/${encodeURIComponent(id)}`;
+}
+
 export function matchRoute(pathname: string): RoutePath | null {
   const path = normalizePath(pathname);
   const found = routes.find((r) => r.path === path);
   if (found) return found.path;
   if (parseAnimeId(path) !== null) return '/anime/:shikimoriId';
+  if (parseMemberId(path) !== null) return '/members/:id';
   return null;
 }
 
 export function titleFor(path: RoutePath | null): string {
   if (!path) return 'Страница не найдена — AnHub';
   if (path === '/anime/:shikimoriId') return 'Аниме — AnHub';
+  if (path === '/members/:id') return 'Участник — AnHub';
   return routes.find((r) => r.path === path)?.title ?? 'AnHub';
 }
 

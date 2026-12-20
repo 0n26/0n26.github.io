@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  clearPosition, formatTime, latestForTitle, listContinue, positionKey,
-  readPosition, savePosition,
+  clearEpisodeSeconds, episodeSecondsFor, formatTime, latestForTitle,
+  listContinue, positionKey, readWatchPosition, saveWatchPosition,
 } from '../src/app/positions';
 
 function memoryStorage(): Storage {
@@ -18,10 +18,9 @@ function memoryStorage(): Storage {
 
 const base = {
   shikimoriId: 52991,
-  source: 'aniliberty',
-  sourceId: 'frieren',
+  voiceId: 'v1',
   episode: 3,
-  time: 754,
+  seconds: 754,
   duration: 1440,
   title: 'Фрирен',
   posterUrl: null,
@@ -35,57 +34,109 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('watch positions', () => {
-  it('key combines shikimoriId, source, sourceId and episode', () => {
-    expect(positionKey(52991, 'aniliberty', 'a/b', 3))
-      .toBe('anhub.position.52991:aniliberty:a%2Fb:3');
+describe('watch positions (player rebuild)', () => {
+  it('key is per shikimoriId only', () => {
+    expect(positionKey(52991)).toBe('anhub.watch.52991');
   });
 
-  it('saves and reads back, floors time', () => {
-    savePosition({ ...base, time: 754.9 });
-    expect(readPosition(52991, 'aniliberty', 'frieren', 3))
-      .toMatchObject({ time: 754, episode: 3, title: 'Фрирен' });
-    expect(readPosition(52991, 'aniliberty', 'frieren', 4)).toBeNull();
-    expect(readPosition(52991, 'animevost', 'frieren', 3)).toBeNull();
+  it('saves voice, episode and seconds; floors seconds', () => {
+    saveWatchPosition({ ...base, seconds: 754.9 });
+    expect(readWatchPosition(52991)).toMatchObject({
+      voiceId: 'v1', episode: 3, seconds: 754, title: 'Фрирен',
+    });
+    expect(readWatchPosition(999)).toBeNull();
+    expect(latestForTitle(52991)?.episode).toBe(3);
   });
 
-  it('too early or near the end clears the entry', () => {
-    savePosition(base);
-    savePosition({ ...base, time: 3 });
-    expect(readPosition(52991, 'aniliberty', 'frieren', 3)).toBeNull();
-
-    savePosition(base);
-    savePosition({ ...base, time: 1435 });
-    expect(readPosition(52991, 'aniliberty', 'frieren', 3)).toBeNull();
+  it('episode seconds are kept per episode across switches', () => {
+    saveWatchPosition(base);
+    saveWatchPosition({ ...base, episode: 4, seconds: 120 });
+    const position = readWatchPosition(52991);
+    expect(position).toMatchObject({ episode: 4, seconds: 120 });
+    expect(episodeSecondsFor(position, 3)).toBe(754);
+    expect(episodeSecondsFor(position, 4)).toBe(120);
+    expect(episodeSecondsFor(position, 5)).toBe(0);
+    expect(episodeSecondsFor(null, 3)).toBe(0);
   });
 
-  it('clearPosition removes only that episode', () => {
-    savePosition(base);
-    savePosition({ ...base, episode: 4 });
-    clearPosition(52991, 'aniliberty', 'frieren', 3);
-    expect(readPosition(52991, 'aniliberty', 'frieren', 3)).toBeNull();
-    expect(readPosition(52991, 'aniliberty', 'frieren', 4)).not.toBeNull();
+  it('voice switch keeps episode and second in the pointer', () => {
+    saveWatchPosition(base);
+    saveWatchPosition({ ...base, voiceId: 'v2', duration: null });
+    expect(readWatchPosition(52991)).toMatchObject({
+      voiceId: 'v2', episode: 3, seconds: 754,
+    });
   });
 
-  it('continue list is newest first, one entry per title', async () => {
-    savePosition({ ...base, shikimoriId: 1, title: 'Первый' });
+  it('too early seconds clear only that episode, pointer stays', () => {
+    saveWatchPosition(base);
+    saveWatchPosition({ ...base, episode: 4, seconds: 2 });
+    const position = readWatchPosition(52991);
+    expect(position).toMatchObject({ episode: 4, seconds: 2 });
+    expect(episodeSecondsFor(position, 4)).toBe(2);
+    expect(episodeSecondsFor(position, 3)).toBe(754);
+  });
+
+  it('near the end clears episode seconds and pointer seconds', () => {
+    saveWatchPosition(base);
+    saveWatchPosition({ ...base, seconds: 1435 });
+    const position = readWatchPosition(52991);
+    expect(position?.seconds).toBe(0);
+    expect(episodeSecondsFor(position, 3)).toBe(0);
+  });
+
+  it('clearEpisodeSeconds resets a finished episode only', () => {
+    saveWatchPosition(base);
+    saveWatchPosition({ ...base, episode: 4, seconds: 120 });
+    clearEpisodeSeconds(52991, 3);
+    const position = readWatchPosition(52991);
+    expect(episodeSecondsFor(position, 3)).toBe(0);
+    expect(episodeSecondsFor(position, 4)).toBe(120);
+    clearEpisodeSeconds(52991, 4);
+    expect(readWatchPosition(52991)?.seconds).toBe(0);
+  });
+
+  it('continue list is newest first, one entry per title, needs seconds', async () => {
+    saveWatchPosition({ ...base, shikimoriId: 1, title: 'Первый' });
     await new Promise((r) => setTimeout(r, 2));
-    savePosition({ ...base, shikimoriId: 2, title: 'Второй' });
+    saveWatchPosition({ ...base, shikimoriId: 2, title: 'Второй' });
     await new Promise((r) => setTimeout(r, 2));
-    savePosition({ ...base, shikimoriId: 1, episode: 5, title: 'Первый' });
+    saveWatchPosition({ ...base, shikimoriId: 1, episode: 5, title: 'Первый' });
+    saveWatchPosition({ ...base, shikimoriId: 3, seconds: 2, title: 'Ранний' });
 
     const list = listContinue();
     expect(list.map((p) => p.shikimoriId)).toEqual([1, 2]);
     expect(list[0].episode).toBe(5);
-    expect(latestForTitle(1)?.episode).toBe(5);
-    expect(latestForTitle(999)).toBeNull();
+  });
+
+  it('legacy stage-3 entries migrate: episode and second kept, voice unknown', () => {
+    localStorage.setItem(
+      'anhub.position.52991:aniliberty:frieren:3',
+      JSON.stringify({
+        shikimoriId: 52991, source: 'aniliberty', sourceId: 'frieren',
+        episode: 3, time: 754, duration: 1440, title: 'Фрирен',
+        posterUrl: null, updatedAt: 1000,
+      }),
+    );
+    localStorage.setItem(
+      'anhub.position.52991:animevost:frieren:4',
+      JSON.stringify({
+        shikimoriId: 52991, source: 'animevost', sourceId: 'frieren',
+        episode: 4, time: 60, duration: 1440, title: 'Фрирен',
+        posterUrl: null, updatedAt: 2000,
+      }),
+    );
+    const position = readWatchPosition(52991);
+    expect(position).toMatchObject({ voiceId: null, episode: 4, seconds: 60 });
+    expect(episodeSecondsFor(position, 3)).toBe(754);
+    expect(localStorage.getItem('anhub.position.52991:aniliberty:frieren:3')).toBeNull();
+    expect(localStorage.getItem(positionKey(52991))).not.toBeNull();
   });
 
   it('broken entries are ignored', () => {
-    localStorage.setItem(positionKey(1, 'aniliberty', 'x', 1), '{broken');
-    localStorage.setItem(positionKey(2, 'aniliberty', 'x', 1), JSON.stringify({ time: 'no' }));
+    localStorage.setItem(positionKey(1), '{broken');
+    localStorage.setItem(positionKey(2), JSON.stringify({ seconds: 'no' }));
     expect(listContinue()).toEqual([]);
-    expect(readPosition(1, 'aniliberty', 'x', 1)).toBeNull();
+    expect(readWatchPosition(1)).toBeNull();
   });
 
   it('formatTime', () => {

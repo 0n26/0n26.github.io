@@ -1,5 +1,5 @@
 import {
-  sourceLabel, statusLabel, titleAltName, titleName, titleSources, typeLabel,
+  SOURCE_LABELS, statusLabel, titleAltName, titleName, typeLabel,
   type CanonicalTitle,
 } from '../app/catalog';
 import { animePath } from '../app/router';
@@ -17,7 +17,7 @@ export function Poster({ url, name, className = 'poster-img' }: {
   );
 }
 
-/** Карточка канонического тайтла: постер, названия, год/тип/рейтинг, источники. */
+/** Карточка канонического тайтла: постер, названия, год/тип/рейтинг, озвучки. Источники не показываются. */
 export function TitleCard({ title }: { title: CanonicalTitle }) {
   const name = titleName(title.titles);
   const alt = titleAltName(title.titles);
@@ -26,9 +26,11 @@ export function TitleCard({ title }: { title: CanonicalTitle }) {
     typeLabel(title.type),
     statusLabel(title.status),
   ].filter(Boolean).join(' · ');
-  const sourceNames = new Set(titleSources(title).map((s) => sourceLabel(s)));
+  // Озвучка, названная именем источника, бейджем не показывается: откуда
+  // данные, в каталоге не видно. Остальные озвучки остаются.
+  const sourceNames = new Set(Object.values(SOURCE_LABELS).map((s) => s.toLowerCase()));
   const dubs = [...new Set(title.releases.map((r) => r.dubLabel).filter(Boolean))]
-    .filter((dub) => !sourceNames.has(dub as string)) as string[];
+    .filter((dub) => !sourceNames.has((dub as string).trim().toLowerCase())) as string[];
   return (
     <a className="title-card" href={animePath(title.shikimoriId)}>
       <span className="poster">
@@ -42,14 +44,13 @@ export function TitleCard({ title }: { title: CanonicalTitle }) {
       <span className="title-card-name">{name}</span>
       {alt ? <span className="title-card-alt">{alt}</span> : null}
       {meta ? <span className="title-card-meta">{meta}</span> : null}
-      <span className="badge-row">
-        {titleSources(title).map((source) => (
-          <span key={source} className="badge">{sourceLabel(source)}</span>
-        ))}
-        {dubs.slice(0, 2).map((dub) => (
-          <span key={dub} className="badge badge-dub">{dub}</span>
-        ))}
-      </span>
+      {dubs.length > 0 ? (
+        <span className="badge-row">
+          {dubs.slice(0, 2).map((dub) => (
+            <span key={dub} className="badge badge-dub">{dub}</span>
+          ))}
+        </span>
+      ) : null}
     </a>
   );
 }

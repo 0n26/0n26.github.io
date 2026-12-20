@@ -19,7 +19,7 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry: () => 
   const isSource = error instanceof ApiError && error.code === 'source_error';
   return (
     <div className="empty-state tall" role="alert" data-testid="error-state">
-      <strong>{isSource ? 'Источник временно недоступен.' : 'Не удалось загрузить.'}</strong>
+      <strong>{isSource ? 'Сервис временно недоступен.' : 'Не удалось загрузить.'}</strong>
       <span>{friendlyError(error)}</span>
       <button type="button" className="btn btn-primary" onClick={onRetry}>Повторить</button>
     </div>

@@ -1,0 +1,661 @@
+// Социальная лента, отзывы, комментарии и жалобы AnHub (anhub-social).
+// Контракт backend (gateway проксирует в anhub-social):
+//   GET    /api/social/feed?cursor=&limit=
+//          -> { items: [{ id, type, actor, titleId?, titleName?, posterUrl?,
+//                         payload, createdAt, likes: { count, likedByMe } }],
+//               nextCursor }
+//   POST   /api/social/feed/:eventId/like            toggle
+//   GET    /api/social/titles/:id/reviews?sort=helpful|new
+//          -> { items, summary: { recommended, notRecommended }, myReview }
+//   POST   /api/social/titles/:id/reviews { recommended, body, spoiler }
+//   PATCH/DELETE /api/social/reviews/:id
+//   POST   /api/social/reviews/:id/helpful           toggle
+//   GET/POST /api/social/titles/:id/comments; PATCH/DELETE /api/social/comments/:id
+//   POST   /api/social/reports { targetType, targetId, reason }
+//   GET    /api/social/admin/reports?status=open
+//   POST   /api/social/admin/reports/:id/resolve { action }
+// titleName/posterUrl в ленте всегда null: название и постер экран берёт из
+// локального кэша каталога по titleId (fallback «Аниме #id»). ID событий
+// содержат двоеточия и точки — в URL только через encodeURIComponent.
+// Как и social.ts/admin.ts, клиент устойчив к вариациям формы: data-обёртка,
+// snake_case, author/user вместо actor, helpfulCount вместо helpful.count.
+// Битые записи отбрасываются, а не роняют страницу.
+import { apiRequest, friendlyError, type Role } from './api';
+import { normalizeRole } from './admin';
+import { listStatusLabel } from './social';
+
+export interface CommunityActor {
+  id: string;
+  displayName: string;
+  username: string | null;
+  avatarUrl: string | null;
+  role: Role;
+}
+
+export interface FeedEvent {
+  id: string;
+  type: string;
+  actor: CommunityActor;
+  titleId: number | null;
+  titleName: string | null;
+  posterUrl: string | null;
+  payload: Record<string, unknown>;
+  createdAt: string | null;
+  likes: { count: number; likedByMe: boolean };
+}
+
+export interface FeedPage {
+  items: FeedEvent[];
+  nextCursor: string | null;
+}
+
+export interface Review {
+  id: string;
+  titleId: number | null;
+  author: CommunityActor;
+  recommended: boolean;
+  body: string;
+  spoiler: boolean;
+  createdAt: string | null;
+  updatedAt: string | null;
+  helpful: { count: number; markedByMe: boolean };
+  /** true, если backend явно пометил запись как свою (isMine/mine). */
+  mine: boolean;
+}
+
+export interface ReviewsData {
+  items: Review[];
+  summary: { recommended: number; notRecommended: number };
+  myReview: Review | null;
+}
+
+export interface TitleComment {
+  id: string;
+  titleId: number | null;
+  author: CommunityActor;
+  body: string;
+  spoiler: boolean;
+  createdAt: string | null;
+  updatedAt: string | null;
+  mine: boolean;
+}
+
+export type ReportTargetType = 'review' | 'comment';
+export type ReportAction = 'dismiss' | 'delete';
+
+export interface Report {
+  id: string;
+  targetType: string;
+  targetId: string;
+  reason: string;
+  status: string;
+  /** Сколько открытых жалоб на эту цель (агрегат backend). */
+  openCount: number;
+  createdAt: string | null;
+  reporter: CommunityActor | null;
+  /** Снапшот цели, если backend его прислал (текст/автор/тайтл). */
+  targetBody: string | null;
+  targetAuthor: CommunityActor | null;
+  titleId: number | null;
+  titleName: string | null;
+}
+
+export function communityErrorMessage(error: unknown): string {
+  return friendlyError(error);
+}
+
+// --- нормализация ---
+
+type Raw = Record<string, unknown>;
+
+function asRecord(value: unknown): Raw {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Raw)
+    : {};
+}
+
+/** Снимает { data: ... }-обёртку, если она есть. */
+function unwrap(value: unknown): unknown {
+  const record = asRecord(value);
+  return 'data' in record && record.data !== undefined ? record.data : value;
+}
+
+function str(...values: unknown[]): string | null {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value;
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  }
+  return null;
+}
+
+function num(...values: unknown[]): number | null {
+  for (const value of values) {
+    const n = typeof value === 'string' ? Number(value) : value;
+    if (typeof n === 'number' && Number.isFinite(n)) return n;
+  }
+  return null;
+}
+
+function bool(...values: unknown[]): boolean {
+  for (const value of values) {
+    if (typeof value === 'boolean') return value;
+    if (value === 1 || value === 'true') return true;
+    if (value === 0 || value === 'false') return false;
+  }
+  return false;
+}
+
+function itemsOf(value: unknown, ...keys: string[]): unknown[] {
+  const data = unwrap(value);
+  if (Array.isArray(data)) return data;
+  const record = asRecord(data);
+  for (const key of [...keys, 'items', 'results']) {
+    if (Array.isArray(record[key])) return record[key] as unknown[];
+  }
+  return [];
+}
+
+export function normalizeActor(raw: unknown): CommunityActor | null {
+  const record = asRecord(unwrap(raw));
+  const id = str(record.id, record.userId, record.user_id);
+  const displayName = str(record.displayName, record.display_name, record.username, record.name);
+  if (!id && !displayName) return null;
+  return {
+    id: id ?? '',
+    displayName: displayName ?? 'Участник',
+    username: str(record.username),
+    avatarUrl: str(record.avatarUrl, record.avatar_url, record.avatar),
+    role: normalizeRole(record.role),
+  };
+}
+
+const FALLBACK_ACTOR: CommunityActor = {
+  id: '', displayName: 'Участник', username: null, avatarUrl: null, role: 'member',
+};
+
+function actorOf(record: Raw): CommunityActor {
+  return normalizeActor(record.actor ?? record.author ?? record.user ?? record.member)
+    ?? FALLBACK_ACTOR;
+}
+
+function titleIdOf(record: Raw): number | null {
+  const payload = asRecord(record.payload);
+  const id = num(
+    record.titleId, record.title_id, record.shikimoriId, record.shikimori_id,
+    payload.titleId, payload.title_id, payload.shikimoriId, payload.shikimori_id,
+  );
+  return id !== null && id > 0 ? Math.floor(id) : null;
+}
+
+export function normalizeFeedEvent(raw: unknown): FeedEvent | null {
+  const record = asRecord(unwrap(raw));
+  const id = str(record.id, record.eventId, record.event_id);
+  if (!id) return null;
+  const likes = asRecord(record.likes);
+  const payload = asRecord(record.payload ?? record.data ?? record.meta);
+  return {
+    id,
+    type: str(record.type, record.kind, record.eventType, record.event_type) ?? 'activity',
+    actor: actorOf(record),
+    titleId: titleIdOf(record),
+    titleName: str(
+      record.titleName, record.title_name, payload.titleName, payload.title_name,
+      asRecord(record.title).name, asRecord(record.title).ru,
+    ),
+    posterUrl: str(record.posterUrl, record.poster_url, payload.posterUrl, payload.poster_url),
+    payload,
+    createdAt: str(record.createdAt, record.created_at, record.at),
+    likes: {
+      count: Math.max(0, Math.floor(num(likes.count, record.likeCount, record.likesCount, record.likes_count) ?? 0)),
+      likedByMe: bool(likes.likedByMe, likes.liked_by_me, record.likedByMe, record.liked_by_me, record.liked),
+    },
+  };
+}
+
+export function normalizeFeedPage(raw: unknown): FeedPage {
+  const data = asRecord(unwrap(raw));
+  const items = itemsOf(raw, 'events', 'feed')
+    .map(normalizeFeedEvent)
+    .filter((item): item is FeedEvent => item !== null);
+  return {
+    items,
+    nextCursor: str(data.nextCursor, data.next_cursor, data.cursor),
+  };
+}
+
+export function normalizeReview(raw: unknown): Review | null {
+  const record = asRecord(unwrap(raw));
+  const id = str(record.id, record.reviewId, record.review_id);
+  if (!id) return null;
+  const helpful = asRecord(record.helpful);
+  return {
+    id,
+    titleId: titleIdOf(record),
+    author: actorOf(record),
+    recommended: bool(record.recommended, record.isRecommended, record.is_recommended),
+    body: typeof record.body === 'string' ? record.body
+      : typeof record.text === 'string' ? record.text : '',
+    spoiler: bool(record.spoiler, record.hasSpoiler, record.has_spoiler, record.isSpoiler),
+    createdAt: str(record.createdAt, record.created_at),
+    updatedAt: str(record.updatedAt, record.updated_at),
+    helpful: {
+      count: Math.max(0, Math.floor(num(
+        helpful.count, record.helpfulCount, record.helpful_count,
+      ) ?? 0)),
+      markedByMe: bool(
+        helpful.markedByMe, helpful.marked_by_me, helpful.helpfulByMe,
+        record.helpfulByMe, record.helpful_by_me, record.markedHelpfulByMe,
+      ),
+    },
+    mine: bool(record.mine, record.isMine, record.is_mine, record.isOwn),
+  };
+}
+
+export function normalizeReviews(raw: unknown): ReviewsData {
+  const data = asRecord(unwrap(raw));
+  const items = itemsOf(raw, 'reviews')
+    .map(normalizeReview)
+    .filter((item): item is Review => item !== null);
+  const summaryRaw = asRecord(data.summary);
+  const recommended = num(
+    summaryRaw.recommended, summaryRaw.recommendedCount, summaryRaw.positive,
+  );
+  const notRecommended = num(
+    summaryRaw.notRecommended, summaryRaw.not_recommended,
+    summaryRaw.notRecommendedCount, summaryRaw.negative,
+  );
+  const myReview = normalizeReview(data.myReview ?? data.my_review ?? data.mine);
+  return {
+    items,
+    summary: {
+      // Без сводки от backend считаем по присланному списку, а не выдумываем.
+      recommended: recommended !== null
+        ? Math.max(0, Math.floor(recommended))
+        : items.filter((r) => r.recommended).length,
+      notRecommended: notRecommended !== null
+        ? Math.max(0, Math.floor(notRecommended))
+        : items.filter((r) => !r.recommended).length,
+    },
+    myReview,
+  };
+}
+
+export function normalizeComment(raw: unknown): TitleComment | null {
+  const record = asRecord(unwrap(raw));
+  const id = str(record.id, record.commentId, record.comment_id);
+  if (!id) return null;
+  return {
+    id,
+    titleId: titleIdOf(record),
+    author: actorOf(record),
+    body: typeof record.body === 'string' ? record.body
+      : typeof record.text === 'string' ? record.text : '',
+    spoiler: bool(record.spoiler, record.hasSpoiler, record.has_spoiler, record.isSpoiler),
+    createdAt: str(record.createdAt, record.created_at),
+    updatedAt: str(record.updatedAt, record.updated_at),
+    mine: bool(record.mine, record.isMine, record.is_mine, record.isOwn),
+  };
+}
+
+export function normalizeComments(raw: unknown): TitleComment[] {
+  return itemsOf(raw, 'comments')
+    .map(normalizeComment)
+    .filter((item): item is TitleComment => item !== null);
+}
+
+export function normalizeReport(raw: unknown): Report | null {
+  const record = asRecord(unwrap(raw));
+  const id = str(record.id, record.reportId, record.report_id);
+  if (!id) return null;
+  const targetRaw = asRecord(record.target);
+  // Цель может лежать вложенно: target: { review: {...} } / { comment: {...} }.
+  const target = { ...asRecord(targetRaw.review ?? targetRaw.comment), ...targetRaw };
+  return {
+    id,
+    targetType: str(record.targetType, record.target_type, target.type) ?? 'review',
+    targetId: str(record.targetId, record.target_id, target.id) ?? '',
+    reason: str(record.reason, record.body, record.text) ?? '',
+    status: str(record.status) ?? 'open',
+    openCount: Math.max(1, Math.floor(num(record.openCount, record.open_count) ?? 1)),
+    createdAt: str(record.createdAt, record.created_at),
+    reporter: normalizeActor(record.reporter ?? record.actor ?? record.user),
+    targetBody: str(target.body, target.text, record.targetBody, record.target_body),
+    targetAuthor: normalizeActor(target.author ?? target.actor ?? target.user),
+    titleId: titleIdOf(record) ?? titleIdOf(target),
+    titleName: str(record.titleName, record.title_name, target.titleName, target.title_name),
+  };
+}
+
+export function normalizeReports(raw: unknown): Report[] {
+  return itemsOf(raw, 'reports')
+    .map(normalizeReport)
+    .filter((item): item is Report => item !== null);
+}
+
+/** Ответ toggle-ручек: { likes/helpful: {count, likedByMe} } в любых вариациях. */
+export interface ToggleResult {
+  count: number;
+  active: boolean;
+  /** Очки автору за отметку «полезно» (helpful-ответ backend), иначе 0. */
+  pointsAwarded: number;
+}
+
+export function normalizeToggle(
+  raw: unknown,
+  kind: 'likes' | 'helpful',
+): ToggleResult | null {
+  const data = asRecord(unwrap(raw));
+  const nested = asRecord(data[kind]);
+  const count = num(
+    nested.count, data.count,
+    kind === 'likes' ? data.likeCount : data.helpfulCount,
+  );
+  if (count === null) return null;
+  return {
+    count: Math.max(0, Math.floor(count)),
+    active: bool(
+      nested.likedByMe, nested.markedByMe, nested.active,
+      data.likedByMe, data.markedByMe, data.active, data.liked, data.helpfulByMe,
+      // Контракт helpful: { helpful: boolean, count, pointsAwarded }.
+      typeof data.helpful === 'boolean' ? data.helpful : undefined,
+      typeof data.likes === 'boolean' ? data.likes : undefined,
+    ),
+    pointsAwarded: Math.max(0, Math.floor(num(data.pointsAwarded, data.points_awarded) ?? 0)),
+  };
+}
+
+// --- человекочитаемые события ленты ---
+
+function payloadStr(payload: Record<string, unknown>, ...keys: string[]): string | null {
+  return str(...keys.map((key) => payload[key]));
+}
+
+function payloadNum(payload: Record<string, unknown>, ...keys: string[]): number | null {
+  return num(...keys.map((key) => payload[key]));
+}
+
+/**
+ * Текст события без имени актора и названия тайтла (их показывает карточка):
+ * «добавил(а) в список · Смотрю», «оценил(а) на 9/10» и т.п. Тип события
+ * сопоставляется по подстрокам: backend может называть типы list_added,
+ * score_set, achievement_unlocked, level_up, shop_purchase, card_drop…
+ */
+const RARITY_LABELS: Record<string, string> = {
+  common: 'обычная', uncommon: 'необычная', rare: 'редкая',
+  epic: 'эпическая', legendary: 'легендарная',
+};
+
+/**
+ * Текст события без имени актора и названия тайтла (их показывает карточка).
+ * Типы backend: list_status {status}, episodes {status,episodes},
+ * score {status,score}, achievement {code,title,xp}, level {level,xp},
+ * purchase {reason,price}, card {cardNo,source,episode?,name?} (source
+ * участнику не показываем), craft {itemId,name,rarity}. Неизвестные типы
+ * сопоставляются по подстрокам как запасной путь.
+ */
+export function formatFeedEvent(event: Pick<FeedEvent, 'type' | 'payload'>): string {
+  const type = event.type.toLowerCase();
+  const payload = event.payload;
+  const status = payloadStr(payload, 'status', 'listStatus', 'list_status');
+  const score = payloadNum(payload, 'score', 'rating');
+  const episodes = payloadNum(payload, 'episodes', 'episodesWatched');
+  const level = payloadNum(payload, 'level', 'newLevel', 'new_level');
+  const xp = payloadNum(payload, 'xp');
+  const name = payloadStr(
+    payload, 'name', 'title', 'achievementTitle', 'achievement_title',
+    'itemName', 'item_name', 'cardName', 'card_name', 'badgeName',
+  );
+
+  if (type === 'list_status' || type.includes('list') || type === 'status') {
+    const parts = ['обновил(а) список'];
+    if (status) parts.push(listStatusLabel(status));
+    return parts.join(' · ');
+  }
+  if (type === 'episodes' || type.includes('episode') || type.includes('watch')
+    || type.includes('progress')) {
+    return episodes !== null && episodes > 0
+      ? `посмотрел(а) ${Math.floor(episodes)} сер.`
+      : 'продолжил(а) просмотр';
+  }
+  if (type === 'score' || type.includes('score') || type.includes('rating')
+    || type.includes('rated')) {
+    return score !== null ? `оценил(а) на ${Math.floor(score)}/10` : 'поставил(а) оценку';
+  }
+  if (type === 'achievement' || type.includes('achievement') || type.includes('badge')) {
+    const parts = [name ? `получил(а) достижение «${name}»` : 'получил(а) достижение'];
+    if (xp !== null && xp > 0) parts.push(`+${Math.floor(xp)} XP`);
+    return parts.join(' · ');
+  }
+  if (type === 'level' || type.includes('level')) {
+    return level !== null ? `достиг(ла) уровня ${Math.floor(level)}` : 'повысил(а) уровень';
+  }
+  if (type === 'craft' || type.includes('craft')) {
+    const rarity = payloadStr(payload, 'rarity');
+    const parts = [name ? `скрафтил(а) «${name}»` : 'скрафтил(а) предмет'];
+    if (rarity && RARITY_LABELS[rarity]) parts.push(`${RARITY_LABELS[rarity]} редкость`);
+    return parts.join(' · ');
+  }
+  if (type === 'card' || type.includes('card')) {
+    const cardNo = payloadNum(payload, 'cardNo', 'card_no');
+    const episode = payloadNum(payload, 'episode');
+    const parts = [name
+      ? `получил(а) карточку «${name}»`
+      : cardNo !== null
+        ? `получил(а) карточку №${Math.floor(cardNo)}`
+        : 'получил(а) карточку тайтла'];
+    if (episode !== null && episode > 0) parts.push(`серия ${Math.floor(episode)}`);
+    return parts.join(' · ');
+  }
+  if (type === 'purchase' || type.includes('purchase') || type.includes('shop')
+    || type.includes('buy') || type.includes('market')) {
+    const reason = payloadStr(payload, 'reason');
+    const price = payloadNum(payload, 'price');
+    // reason показываем, только если это человеческий текст, а не код вида shop_buy.
+    const humanReason = reason && !/^[a-z0-9_]+$/i.test(reason) ? reason : null;
+    const parts = [humanReason
+      ? `купил(а) в магазине «${humanReason}»`
+      : name
+        ? `купил(а) в магазине «${name}»`
+        : 'совершил(а) покупку в магазине'];
+    if (price !== null && price > 0) parts.push(`${Math.floor(price)} очк.`);
+    return parts.join(' · ');
+  }
+  if (type.includes('review')) {
+    const recommended = payload.recommended;
+    if (recommended === true) return 'рекомендует тайтл в отзыве';
+    if (recommended === false) return 'не рекомендует тайтл в отзыве';
+    return 'написал(а) отзыв';
+  }
+  if (type.includes('comment')) return 'оставил(а) комментарий';
+  if (type.includes('friend')) return 'подружился(ась) с участником';
+  if (status) return `обновил(а) список · ${listStatusLabel(status)}`;
+  if (name) return `«${name}»`;
+  return 'новая активность';
+}
+
+/** Относительное время по-русски: «только что», «5 мин назад», дата для старых. */
+export function formatRelativeTime(
+  value: string | null | undefined,
+  now: Date = new Date(),
+): string {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const diffMs = now.getTime() - date.getTime();
+  if (diffMs < 60_000) return 'только что';
+  const minutes = Math.floor(diffMs / 60_000);
+  if (minutes < 60) return `${minutes} мин назад`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} ч назад`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return days === 1 ? 'вчера' : `${days} дн. назад`;
+  return new Intl.DateTimeFormat('ru-RU', {
+    day: 'numeric', month: 'long', year: 'numeric',
+  }).format(date);
+}
+
+/** Полная дата для title-атрибута времени. */
+export function formatFullDate(value: string | null | undefined): string {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('ru-RU', {
+    day: 'numeric', month: 'long', year: 'numeric',
+    hour: '2-digit', minute: '2-digit',
+  }).format(date);
+}
+
+/** Сводка отзывов в стиле Steam: доля рекомендующих и словесная оценка. */
+export function reviewSummaryLabel(recommended: number, notRecommended: number): string {
+  const total = recommended + notRecommended;
+  if (total === 0) return 'Отзывов пока нет';
+  const percent = Math.round((recommended / total) * 100);
+  const word = percent >= 80 ? 'В основном положительные'
+    : percent >= 60 ? 'Положительные'
+      : percent >= 40 ? 'Смешанные'
+        : percent >= 20 ? 'Отрицательные'
+          : 'В основном отрицательные';
+  return `${word} · ${percent}% рекомендуют`;
+}
+
+export function canModerateCommunity(role: unknown): boolean {
+  const normalized = normalizeRole(role);
+  return normalized === 'moderator' || normalized === 'admin' || normalized === 'developer';
+}
+
+// --- API ---
+
+export async function fetchFeed(cursor?: string | null, limit = 20): Promise<FeedPage> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (cursor) params.set('cursor', cursor);
+  return normalizeFeedPage(
+    await apiRequest<unknown>(`/api/social/feed?${params.toString()}`, { auth: true }),
+  );
+}
+
+export async function toggleFeedLike(
+  eventId: string,
+): Promise<ToggleResult | null> {
+  const data = await apiRequest<unknown>(
+    `/api/social/feed/${encodeURIComponent(eventId)}/like`,
+    { method: 'POST', auth: true },
+  );
+  return normalizeToggle(data, 'likes');
+}
+
+export type ReviewSort = 'helpful' | 'new';
+
+export async function fetchReviews(
+  titleId: number,
+  sort: ReviewSort = 'helpful',
+): Promise<ReviewsData> {
+  return normalizeReviews(
+    await apiRequest<unknown>(
+      `/api/social/titles/${titleId}/reviews?sort=${sort}`,
+      { auth: true },
+    ),
+  );
+}
+
+export interface ReviewInput {
+  recommended: boolean;
+  body: string;
+  spoiler: boolean;
+}
+
+export async function createReview(titleId: number, input: ReviewInput): Promise<Review | null> {
+  const data = await apiRequest<unknown>(`/api/social/titles/${titleId}/reviews`, {
+    method: 'POST', auth: true, body: input,
+  });
+  const record = asRecord(unwrap(data));
+  return normalizeReview(record.review ?? data);
+}
+
+export async function updateReview(id: string, input: ReviewInput): Promise<Review | null> {
+  const data = await apiRequest<unknown>(`/api/social/reviews/${encodeURIComponent(id)}`, {
+    method: 'PATCH', auth: true, body: input,
+  });
+  const record = asRecord(unwrap(data));
+  return normalizeReview(record.review ?? data);
+}
+
+export async function deleteReview(id: string): Promise<void> {
+  await apiRequest(`/api/social/reviews/${encodeURIComponent(id)}`, {
+    method: 'DELETE', auth: true,
+  });
+}
+
+export async function toggleReviewHelpful(
+  id: string,
+): Promise<ToggleResult | null> {
+  const data = await apiRequest<unknown>(
+    `/api/social/reviews/${encodeURIComponent(id)}/helpful`,
+    { method: 'POST', auth: true },
+  );
+  return normalizeToggle(data, 'helpful');
+}
+
+export async function fetchComments(titleId: number): Promise<TitleComment[]> {
+  return normalizeComments(
+    await apiRequest<unknown>(`/api/social/titles/${titleId}/comments`, { auth: true }),
+  );
+}
+
+export interface CommentInput {
+  body: string;
+  spoiler: boolean;
+}
+
+export async function createComment(
+  titleId: number,
+  input: CommentInput,
+): Promise<TitleComment | null> {
+  const data = await apiRequest<unknown>(`/api/social/titles/${titleId}/comments`, {
+    method: 'POST', auth: true, body: input,
+  });
+  const record = asRecord(unwrap(data));
+  return normalizeComment(record.comment ?? data);
+}
+
+export async function updateComment(
+  id: string,
+  input: CommentInput,
+): Promise<TitleComment | null> {
+  const data = await apiRequest<unknown>(`/api/social/comments/${encodeURIComponent(id)}`, {
+    method: 'PATCH', auth: true, body: input,
+  });
+  const record = asRecord(unwrap(data));
+  return normalizeComment(record.comment ?? data);
+}
+
+export async function deleteComment(id: string): Promise<void> {
+  await apiRequest(`/api/social/comments/${encodeURIComponent(id)}`, {
+    method: 'DELETE', auth: true,
+  });
+}
+
+export async function createReport(
+  targetType: ReportTargetType,
+  targetId: string,
+  reason: string,
+): Promise<void> {
+  await apiRequest('/api/social/reports', {
+    method: 'POST', auth: true, body: { targetType, targetId, reason },
+  });
+}
+
+export async function fetchReports(status = 'open'): Promise<Report[]> {
+  const params = new URLSearchParams({ status });
+  return normalizeReports(
+    await apiRequest<unknown>(
+      `/api/social/admin/reports?${params.toString()}`,
+      { auth: true },
+    ),
+  );
+}
+
+export async function resolveReport(id: string, action: ReportAction): Promise<void> {
+  await apiRequest(`/api/social/admin/reports/${encodeURIComponent(id)}/resolve`, {
+    method: 'POST', auth: true, body: { action },
+  });
+}

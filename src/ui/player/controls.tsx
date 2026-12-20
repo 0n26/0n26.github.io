@@ -158,7 +158,7 @@ function VoiceMenu({ voices, voiceId, voiceName, onVoice }: Pick<
       <Menu.Trigger
         className="media-button player-menu-button"
         data-testid="voice-menu-trigger"
-        aria-label="Выбрать озвучку"
+        aria-label={`Озвучка: ${voiceName ?? 'не выбрана'}, выбрать`}
       >
         <SpeechIcon className="media-button-icon" aria-hidden="true" />
         <span className="player-menu-button-label player-voice-label">{voiceName ?? 'Озвучка'}</span>
@@ -196,7 +196,7 @@ function EpisodesMenu({ episode, episodes, onEpisode }: Pick<
       <Menu.Trigger
         className="media-button player-menu-button"
         data-testid="episodes-menu-trigger"
-        aria-label="Выбрать серию"
+        aria-label={`Серия ${episode}${episodes ? ` из ${episodes.length}` : ''}, выбрать`}
         disabled={!episodes || episodes.length === 0}
       >
         <span className="player-menu-button-label">
