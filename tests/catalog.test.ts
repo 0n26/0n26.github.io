@@ -3,7 +3,7 @@ import { getSession, saveSession } from '../src/app/api';
 import {
   dedupeVoices, descriptionParagraphs, episodesLabel, fetchCatalog, fetchCatalogSnapshot,
   fetchCatalogVersion, fetchMatchQueue, fetchSchedule,
-  matchQueuePagination, parseShikimoriIdInput,
+  matchQueuePagination, parseShikimoriIdInput, seasonGlueLabel,
   fetchStream, fetchTitle, fetchVoiceEpisodes, normalizeDescription, normalizeScreenshots,
   normalizeStreams, rejectMatch, resolveMatch, sourceLabel,
   statusLabel, titleAltName, titleName, titleSources, typeLabel,
@@ -243,6 +243,15 @@ describe('catalog client', () => {
       'https://shikimori.one/mangas/1', 'shikimori 52991']) {
       expect(parseShikimoriIdInput(bad), bad).toBeNull();
     }
+  });
+
+  it('seasonGlueLabel: склейка сезонов, коллекция и обычный релиз', () => {
+    expect(seasonGlueLabel({ seasonGlue: true, glueKind: 'seasons' }))
+      .toContain('первой частью');
+    expect(seasonGlueLabel({ seasonGlue: true, glueKind: 'collection' }))
+      .toContain('отклоняется');
+    expect(seasonGlueLabel({ seasonGlue: false, glueKind: null })).toBeNull();
+    expect(seasonGlueLabel({})).toBeNull();
   });
 
   it('matchQueuePagination: диапазон, зажим страницы, окно номеров', () => {

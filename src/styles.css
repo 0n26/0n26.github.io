@@ -302,6 +302,7 @@ a:hover { color: var(--accent-hover); }
   text-decoration: none; white-space: nowrap;
 }
 .badge-dub { color: var(--accent); }
+.badge-warn { color: var(--accent); border-color: var(--accent); align-self: flex-start; white-space: normal; }
 /* Жанровые badge-ссылки: цель ≥24px с запасом (WCAG 2.5.8, P2-3). */
 .badge-link { display: inline-flex; align-items: center; min-height: 28px; }
 .badge-link:hover { color: var(--accent); border-color: var(--accent); }

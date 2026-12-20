@@ -198,6 +198,8 @@ export interface MatchCandidate {
   russian: string | null;
   year: number | null;
   type: string | null;
+  /** Число серий карточки; у старых записей очереди может отсутствовать. */
+  episodes?: number | null;
   score: number;
 }
 
@@ -213,6 +215,9 @@ export interface MatchQueueItem {
     dubLabel?: string | null;
   } | null;
   candidates: MatchCandidate[];
+  /** Склейка сезонов/коллекция: решение ручное, флаг считает backend. */
+  seasonGlue?: boolean;
+  glueKind?: 'seasons' | 'collection' | null;
   status: string;
   createdAt: string;
   updatedAt: string;
@@ -633,4 +638,12 @@ export function titleSources(title: CanonicalTitle): string[] {
   const order = ['aniliberty', 'animevost', 'animelib', 'yummy'];
   const present = new Set(title.releases.map((r) => r.source));
   return [...order.filter((s) => present.has(s)), ...[...present].filter((s) => !order.includes(s))];
+}
+
+/** Подпись склейки в очереди: что это и какое ручное решение принято. */
+export function seasonGlueLabel(item: Pick<MatchQueueItem, 'seasonGlue' | 'glueKind'>): string | null {
+  if (!item.seasonGlue) return null;
+  return item.glueKind === 'collection'
+    ? 'Коллекция фильмов: одной карточки нет, релиз отклоняется'
+    : 'Склейка сезонов: связывать с первой частью вручную';
 }
