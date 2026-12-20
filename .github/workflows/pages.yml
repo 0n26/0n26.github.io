@@ -133,3 +133,46 @@ jobs:
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+  deploy-cloudflare:
+    needs: release
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: cloudflare-production
+      url: https://0n26.pages.dev
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.release.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Apply version and changelog from the release tag
+        env:
+          RELEASE_TAG: ${{ needs.release.outputs.tag }}
+        run: node scripts/release.mjs materialize "$RELEASE_TAG"
+      - run: npm ci
+      - name: Build the Cloudflare mirror without 404.html
+        run: |
+          npm run build:cloudflare
+          test ! -e .cloudflare-dist/404.html
+          test ! -e .cloudflare-dist/catalog-index.json
+      - name: Deploy to Cloudflare Pages production
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          DEPLOY_SHA: ${{ needs.release.outputs.sha }}
+        run: |
+          if [[ -z "$CLOUDFLARE_API_TOKEN" || -z "$CLOUDFLARE_ACCOUNT_ID" ]]; then
+            echo '::error::Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in Settings → Secrets and variables → Actions (or the cloudflare-production environment).'
+            exit 1
+          fi
+          npx --yes wrangler@4.176.0 pages deploy .cloudflare-dist \
+            --project-name=0n26 \
+            --branch=main \
+            --commit-hash="$DEPLOY_SHA" \
+            --commit-message="Deploy $DEPLOY_SHA from GitHub Actions"
