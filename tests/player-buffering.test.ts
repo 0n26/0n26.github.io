@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Stream } from '../src/app/catalog';
 import {
-  HLS_BUFFER_CONFIG, initialStream, shouldPrefetchNextEpisode, streamCacheKey,
+  HLS_BUFFER_CONFIG, initialQualityCap, initialStream, isSlowConnection,
+  shouldPrefetchNextEpisode, shouldPreloadPlayerChunk, streamCacheKey,
 } from '../src/ui/player/buffering';
 import { nextFallback, playableStreams } from '../src/ui/player/streams';
 
@@ -34,6 +35,26 @@ describe('player buffering', () => {
     expect(initialStream([])).toBeNull();
     const unknown: Stream = { kind: 'hls', url: 'https://cdn.example/x.m3u8', quality: null };
     expect(initialStream([hls(1080), unknown])).toBe(unknown);
+  });
+
+  it('слабый канал: старт не выше 480p, чанк плеера заранее не качаем', () => {
+    expect(isSlowConnection({})).toBe(false);
+    expect(isSlowConnection({ effectiveType: '4g', downlink: 10 })).toBe(false);
+    expect(isSlowConnection({ saveData: true })).toBe(true);
+    expect(isSlowConnection({ effectiveType: '3g' })).toBe(true);
+    expect(isSlowConnection({ effectiveType: '4g', downlink: 0.8 })).toBe(true);
+    expect(isSlowConnection({ effectiveType: '4g', downlink: 1.3 })).toBe(false);
+    expect(initialQualityCap({ effectiveType: '3g' })).toBe(480);
+    expect(initialQualityCap({ effectiveType: '4g', downlink: 10 })).toBe(720);
+    expect(initialStream(
+      [hls(1080), hls(720), hls(480), hls(360)],
+      initialQualityCap({ downlink: 0.8 }),
+    )?.quality).toBe(480);
+    // Ниже потолка ничего нет — самый лёгкий из доступных, не пустота.
+    expect(initialStream([hls(1080), hls(720)], 480)?.quality).toBe(720);
+    expect(shouldPreloadPlayerChunk({ effectiveType: '4g' })).toBe(true);
+    expect(shouldPreloadPlayerChunk({ saveData: true })).toBe(false);
+    expect(shouldPreloadPlayerChunk({ downlink: 0.8 })).toBe(false);
   });
 
   it('nextFallback при падении уходит вниз по качеству, а не вверх', () => {

@@ -12,6 +12,9 @@ import {
 import { ErrorState, LoginRequired, isUnauthorized } from '../ui/States';
 import { Poster } from '../ui/TitleCard';
 import { ListControl } from '../ui/ListControl';
+import {
+  currentConnection, shouldPreloadPlayerChunk,
+} from '../ui/player/buffering';
 
 interface CommunityProps { shikimoriId: number }
 interface CharactersProps { shikimoriId: number }
@@ -51,18 +54,22 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shikimoriId, hasSession]);
 
-  // Плеер — тяжёлый чанк Video.js: грузим динамически, когда тайтл пришёл
-  // и у него есть озвучки.
+  // Плеер — тяжёлый чанк Video.js (~286 КБ gzip). На обычном канале
+  // качаем его параллельно с запросом тайтла: раньше импорт стартовал
+  // только после ответа gateway, и старт видео ждал оба RTT подряд.
+  // На слабом канале чанк не спорит за сеть с тайтлом и грузится после,
+  // когда известно, что у тайтла есть озвучки.
   const voices = dedupeVoices(title?.voices);
   const hasVoices = voices.length > 0;
   useEffect(() => {
-    if (!hasVoices || Player) return;
+    if (!hasSession || Player) return;
+    if (!hasVoices && !shouldPreloadPlayerChunk(currentConnection())) return;
     let cancelled = false;
     import('../ui/player/Player')
       .then((mod) => { if (!cancelled) setPlayer(() => mod.Player); })
-      .catch(() => { if (!cancelled) setPlayerError(true); });
+      .catch(() => { if (!cancelled && hasVoices) setPlayerError(true); });
     return () => { cancelled = true; };
-  }, [hasVoices, Player]);
+  }, [hasSession, hasVoices, Player]);
 
   // Отзывы и комментарии — отдельный ленивый чанк: главный бандл не растёт,
   // плеер и каталог от соцслоя не зависят.
