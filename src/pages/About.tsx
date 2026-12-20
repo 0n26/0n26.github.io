@@ -58,7 +58,7 @@ export function AboutPage() {
         </ul>
         <p>
           Обновления сначала проверяются на preview{' '}
-          <a href="https://anhub-stage1.0n26.pages.dev">anhub-stage1.0n26.pages.dev</a>,
+          <a href="https://beta.0n26.pages.dev">beta.0n26.pages.dev</a>,
           и только потом попадают на оба зеркала.
         </p>
         <h2>Contributors</h2>

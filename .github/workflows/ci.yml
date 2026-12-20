@@ -1,7 +1,7 @@
 name: Pull request CI
 
 # Фронтенд-конвейер AnHub: ветка от свежего main -> verify -> preview
-# деплой PR на anhub-stage1 -> авто-merge squash только при зелёных
+# деплой PR на beta -> авто-merge squash только при зелёных
 # проверках, актуальной ветке и не draft. После merge pages.yml деплоит
 # оба зеркала и гоняет smoke production.
 # Красный тест или отставание ветки от main останавливают merge.
@@ -155,14 +155,14 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    # Preview общий (anhub-stage1): только этот origin разрешён gateway
+    # Preview общий (beta): только этот origin разрешён gateway
     # для CORS и OAuth callback, per-PR домен логин и каталог не даст.
     concurrency:
-      group: preview-anhub-stage1
+      group: preview-beta
       cancel-in-progress: false
     environment:
       name: cloudflare-preview
-      url: https://anhub-stage1.0n26.pages.dev
+      url: https://beta.0n26.pages.dev
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -191,14 +191,14 @@ jobs:
           fi
           npx --yes wrangler@4.176.0 pages deploy .cloudflare-dist \
             --project-name=0n26 \
-            --branch=anhub-stage1 \
+            --branch=beta \
             --commit-hash="$HEAD_SHA" \
             --commit-message="Preview $HEAD_SHA from GitHub Actions"
       - name: Smoke preview (shell and changelog)
         run: |
           for path in / /changelog; do
             for attempt in 1 2 3 4 5; do
-              code=$(curl -s -o /dev/null -w '%{http_code}' "https://anhub-stage1.0n26.pages.dev$path")
+              code=$(curl -s -o /dev/null -w '%{http_code}' "https://beta.0n26.pages.dev$path")
               [[ "$code" == 200 ]] && break
               sleep 5
             done
@@ -213,7 +213,7 @@ jobs:
         run: |
           marker='<!-- anhub-preview -->'
           body="$marker
-          Preview этого PR: https://anhub-stage1.0n26.pages.dev (коммит \`$HEAD_SHA\`, проверки verify зелёные)."
+          Preview этого PR: https://beta.0n26.pages.dev (коммит \`$HEAD_SHA\`, проверки verify зелёные)."
           id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" \
             --jq "[.[] | select(.body | startswith(\"$marker\"))][0].id // empty")
           if [[ -n "$id" ]]; then
