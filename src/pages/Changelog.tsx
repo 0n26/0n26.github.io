@@ -7,8 +7,8 @@ export function ChangelogPage() {
     <main className="container page">
       <h1 className="page-title">Что нового</h1>
       <p className="muted">
-        Сейчас в интерфейсе: <strong>{APP_VERSION_LABEL}</strong>. Нумерация
-        продолжается от старого приложения.
+        Сейчас в интерфейсе: <strong>{APP_VERSION_LABEL}</strong>. История
+        собирается из коммитов релизов и продолжается от старого приложения.
       </p>
       <div className="changelog-list">
         {CHANGELOG.map((entry) => (
@@ -19,17 +19,37 @@ export function ChangelogPage() {
           >
             <div className="changelog-head">
               <h2 id={`changelog-${entry.version}`} className="card-title">
-                {entry.version}
+                {entry.compareUrl ? (
+                  <a href={entry.compareUrl} target="_blank" rel="noreferrer">
+                    {entry.version}
+                  </a>
+                ) : entry.version}
               </h2>
-              {entry.status === 'preview' ? (
-                <span className="badge changelog-badge-preview">preview</span>
-              ) : null}
               <span className="muted small">{formatChangelogDate(entry.date)}</span>
             </div>
-            <p className="changelog-entry-title">{entry.title}</p>
-            <ul className="changelog-items">
-              {entry.items.map((item) => <li key={item}>{item}</li>)}
-            </ul>
+            {entry.sections.map((section) => (
+              <div key={section.title} className="changelog-section">
+                <h3 className="changelog-section-title">{section.title}</h3>
+                <ul className="changelog-items">
+                  {section.changes.map((change) => (
+                    <li key={`${change.title}-${change.link?.url ?? ''}`}>
+                      <span className="changelog-change-title">{change.title}</span>
+                      {change.link ? (
+                        <>
+                          {' '}
+                          <a href={change.link.url} target="_blank" rel="noreferrer">
+                            {change.link.label}
+                          </a>
+                        </>
+                      ) : null}
+                      {change.body.map((block) => (
+                        <p key={block} className="changelog-change-body">{block}</p>
+                      ))}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
           </section>
         ))}
       </div>
