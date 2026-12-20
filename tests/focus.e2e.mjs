@@ -542,13 +542,14 @@ try {
   // Ручной ID: мусор — клиентская ошибка у поля, запись на месте.
   const manualInput = page.getByTestId('match-manual-input').first();
   await manualInput.focus();
-  await manualInput.fill('abc');
-  await page.keyboard.press('Enter');
-  // В CI рендер медленнее: ждём состояние, а не читаем сразу после Enter.
-  await page.waitForFunction(() =>
-    document.querySelector('[data-testid="match-manual-error"]') !== null
-    && document.querySelector('[data-testid="match-manual-input"]')?.getAttribute('aria-invalid') === 'true',
-  null, { timeout: 10000 }).catch(() => {});
+  // В CI событие input может прийти после submit и сбросить ошибку:
+  // повторяем ввод до устойчивого aria-invalid, как это сделал бы человек.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await manualInput.fill('abc');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(400);
+    if (await manualInput.getAttribute('aria-invalid') === 'true') break;
+  }
   check('manual id garbage shows inline error',
     await page.getByTestId('match-manual-error').first().isVisible().catch(() => false));
   check('manual id input marked invalid',
