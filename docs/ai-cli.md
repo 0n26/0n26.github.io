@@ -7,7 +7,7 @@
 | Что | Где хранить |
 | --- | --- |
 | Обязательные границы слоёв и ограничения для агента | `AGENTS.md`, короткими проверяемыми правилами. |
-| Как устроен проект и как подключить источник | [README.md](../README.md). |
+| Как устроен проект | [docs/services.md](services.md); границы модулей — [AGENTS.md](../AGENTS.md). |
 | Где менять Worker | Backend AnHub — отдельный приватный репозиторий `0n26/anhub-backend`; обзор — [docs/services.md](services.md). |
 | Ветки, PR, проверки и релизы | [CONTRIBUTING.md](../CONTRIBUTING.md). |
 | Тема, токены и оформление интерфейса | [desing.md](../desing.md). |
