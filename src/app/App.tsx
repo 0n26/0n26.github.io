@@ -26,6 +26,7 @@ import {
 } from './economy';
 import { displayNameOf } from './social';
 import { OfflineBanner } from '../ui/OfflineBanner';
+import { MobileNav } from '../ui/MobileNav';
 
 const nav = [
   { path: '/', label: 'Каталог' },
@@ -368,6 +369,7 @@ export function App() {
       </div>
       <CardDropToast />
       <Footer />
+      <MobileNav path={path} />
     </ChakraProvider>
   );
 }
