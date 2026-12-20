@@ -7,6 +7,11 @@ name: Pull request CI
 # pages.yml деплоит оба зеркала и гоняет smoke production.
 # Красный тест или отставание ветки от main останавливают merge.
 # Метка no-auto-merge на PR отключает авто-merge (merge вручную).
+# Проверка только от Никиты (Linear 0N2-167): auto-merge ждёт его Approve
+# в environment frontend-merge-approval. Обычный approval review невозможен
+# (автор PR и Никита — один аккаунт 0n26, self-approve GitHub не даёт),
+# поэтому гейт — environment с required reviewer 0n26. Подтверждение
+# привязано к run и head SHA: новый push требует нового Approve.
 
 on:
   pull_request:
@@ -136,6 +141,11 @@ jobs:
       !startsWith(github.event.pull_request.head.ref, 'automation/') &&
       !contains(github.event.pull_request.labels.*.name, 'no-auto-merge')
     runs-on: ubuntu-latest
+    # Гейт Никиты: job не стартует, пока он не нажмёт Approve в Actions.
+    # Environment создан заранее с required reviewer 0n26; без него GitHub
+    # создал бы environment без защиты.
+    environment:
+      name: frontend-merge-approval
     permissions:
       contents: write
       pull-requests: write
@@ -147,6 +157,20 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
+          # Перечитать PR непосредственно перед merge: условия if выше
+          # проверялись по payload события и могли устареть за время
+          # verify/preview и ожидания Approve Никиты.
+          state=$(gh pr view "$PR_NUMBER" -R "$GITHUB_REPOSITORY" \
+            --json author,isDraft,labels,headRefOid,state)
+          echo "$state"
+          jq -e --arg sha "$HEAD_SHA" '
+            .state == "OPEN" and .isDraft == false and
+            .author.login == "0n26" and .headRefOid == $sha and
+            ([.labels[].name] | index("no-auto-merge") | not)
+          ' <<< "$state" >/dev/null || {
+            echo '::error::PR изменился после проверок (draft, метка, автор или новый коммит) — авто-merge остановлен.'
+            exit 1
+          }
           behind=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$HEAD_REF" --jq .behind_by)
           echo "branch $HEAD_REF is behind main by $behind commits"
           if [[ "$behind" != 0 ]]; then
