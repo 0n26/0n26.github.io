@@ -192,11 +192,50 @@ export interface LocalCatalogFilters {
   status?: string;
 }
 
+function searchTokens(text: string): string[] {
+  return text.toLowerCase().replace(/ё/g, 'е').split(/[^a-zа-я0-9]+/i).filter(Boolean);
+}
+
+/** Расстояние Левенштейна с ранним выходом за пределом опечаток. */
+function editDistanceWithin(a: string, b: string, limit: number): boolean {
+  if (Math.abs(a.length - b.length) > limit) return false;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    let rowMin = i;
+    for (let j = 1; j <= b.length; j++) {
+      row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      rowMin = Math.min(rowMin, row[j]);
+    }
+    if (rowMin > limit) return false;
+    prev = row;
+  }
+  return prev[b.length] <= limit;
+}
+
+/**
+ * Запрос с опечатками: каждое слово запроса совпадает со словом названия
+ * точно, префиксом или с 1 опечаткой (2 — для слов от 8 букв). Короткие
+ * слова (<4 букв) опечаток не терпят: иначе «кот» находил бы половину каталога.
+ */
+function matchesWithTypos(title: CanonicalTitle, queryTokens: string[]): boolean {
+  const titleTokens = [title.titles.ru, title.titles.en, title.titles.original]
+    .flatMap((t) => (t ? searchTokens(t) : []));
+  return queryTokens.every((queryToken) => titleTokens.some((titleToken) => {
+    if (titleToken.startsWith(queryToken)) return true;
+    if (queryToken.length < 4) return false;
+    return editDistanceWithin(queryToken, titleToken, queryToken.length >= 8 ? 2 : 1);
+  }));
+}
+
 /**
  * Поиск и фильтры по локальной копии с той же семантикой, что backend
  * /index и /search: q — подстрока без учёта регистра в ru/en/original,
  * год — равенство, тип/статус/жанр — равенство без учёта регистра.
  * Порядок — порядок снимка, как в ответах backend.
+ * Если точный поиск пуст, второй проход ищет с опечатками по словам
+ * названия («фрирн» находит Фрирен): точные результаты опечатки не
+ * разбавляют, а пустой экран при одной опечатке больше не тупик.
  */
 export function filterCatalogItems(
   items: CanonicalTitle[],
@@ -207,15 +246,20 @@ export function filterCatalogItems(
   const type = filters.type?.toLowerCase() ?? null;
   const genre = filters.genre?.toLowerCase() ?? null;
   const status = filters.status?.toLowerCase() ?? null;
-  return items.filter((title) => {
-    if (q && ![title.titles.ru, title.titles.en, title.titles.original]
-      .some((t) => t?.toLowerCase().includes(q))) return false;
+  const passesFilters = (title: CanonicalTitle) => {
     if (year !== null && title.year !== year) return false;
     if (type && title.type?.toLowerCase() !== type) return false;
     if (genre && !title.genres.some((g) => g.toLowerCase() === genre)) return false;
     if (status && title.status?.toLowerCase() !== status) return false;
     return true;
-  });
+  };
+  const exact = items.filter((title) => passesFilters(title)
+    && (!q || [title.titles.ru, title.titles.en, title.titles.original]
+      .some((t) => t?.toLowerCase().includes(q))));
+  if (!q || exact.length > 0) return exact;
+  const queryTokens = searchTokens(q);
+  if (queryTokens.length === 0) return exact;
+  return items.filter((title) => passesFilters(title) && matchesWithTypos(title, queryTokens));
 }
 
 // --- синхронизация: проверка версии и фоновое обновление ---

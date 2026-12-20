@@ -86,6 +86,16 @@ describe('catalog-cache: локальный поиск и фильтры зер�
     expect(ids(filterCatalogItems(items, { q: 'нет такого' }))).toEqual([]);
   });
 
+  it('опечатка в запросе находит тайтл, точный поиск опечатками не разбавляется', () => {
+    expect(ids(filterCatalogItems(items, { q: 'фрирн' }))).toEqual([1]);
+    expect(ids(filterCatalogItems(items, { q: 'narito' }))).toEqual([2]);
+    expect(ids(filterCatalogItems(items, { q: 'sousou friern' }))).toEqual([1]);
+    // Точный результат есть — fuzzy-проход не добавляет лишнего.
+    expect(ids(filterCatalogItems(items, { q: 'наруто' }))).toEqual([2]);
+    // Фильтры действуют и на fuzzy-проходе.
+    expect(ids(filterCatalogItems(items, { q: 'фрирн', year: '2002' }))).toEqual([]);
+  });
+
   it('год, тип, жанр, статус — равенство, жанр без учёта регистра', () => {
     expect(ids(filterCatalogItems(items, { year: '2023' }))).toEqual([1, 3]);
     expect(ids(filterCatalogItems(items, { type: 'movie' }))).toEqual([3]);
