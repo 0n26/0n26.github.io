@@ -225,7 +225,7 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
       </section>
 
       {Characters ? (
-        <Characters shikimoriId={shikimoriId} />
+        <Characters key={shikimoriId} shikimoriId={shikimoriId} />
       ) : charactersError ? (
         <section aria-labelledby="characters-title" className="title-section">
           <h2 id="characters-title" className="section-title">Персонажи</h2>

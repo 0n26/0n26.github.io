@@ -54,11 +54,15 @@ Vite + Preact + TypeScript, Chakra UI 3 и Video.js React через `preact/com
   `/feed` и жалобы `/admin/reports` (moderator+) — ленивые чанки,
   отзывы/комментарии на тайтле — ленивый `src/ui/TitleCommunity.tsx`.
   Персонажи тайтла: клиент `src/app/characters.ts`
-  (`GET /api/catalog/title/<id>/characters`, нормализация с тихим откатом
-  при пустом/degraded/ошибке, спойлерный персонаж не показывает имя/постер
-  до клика), блок — ленивый `src/ui/TitleCharacters.tsx` (запрос стартует
-  у вьюпорта, описание в `AppDialog`, группы Главные/Второстепенные только
-  когда обе есть).
+  (`GET /api/catalog/title/<id>/characters`, контракт
+  `{status: ok|empty|error, retryable, characters, degraded?}`: пусто и
+  ошибка различаются, «Повторить» только у retryable-ошибки, degraded-список
+  без кнопки, сетевой сбой/5xx — error, старый формат без status
+  нормализуется по characters/degraded, спойлерный персонаж не показывает
+  имя/постер до клика), блок — ленивый `src/ui/TitleCharacters.tsx`
+  (запрос стартует у вьюпорта, смена тайтла сбрасывает состояние/observer,
+  ответ прежнего тайтла отбрасывается токеном запроса, описание в
+  `AppDialog`, группы Главные/Второстепенные только когда обе есть).
 - `src/ui/overlays/` — единственные обёртки Chakra-оверлеев (Menu, Dialog, Drawer, Select)
   с фокус-обходом для `preact/compat` (см. README папки). Прямое использование
   Chakra-оверлеев в экранах запрещено; регрессии ловят локальные `npm run test:focus` (в CI не запускаются).
