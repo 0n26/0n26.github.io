@@ -13,7 +13,8 @@ import {
 import { adminHomePath, canManageInvites, normalizeRole } from '../app/admin';
 import { animePath, navigate } from '../app/router';
 import {
-  formatTime, listContinue, positionKey, type WatchPosition,
+  continuePlacement, formatTime, listContinue, positionKey,
+  type WatchPosition,
 } from '../app/positions';
 import {
   formatRate, loadPlayerSettings, PLAYBACK_RATES, savePlayerSettings,
@@ -146,20 +147,27 @@ function SettingsCard() {
  * Позиции просмотра из localStorage (positions.ts): ссылка на тайтл
  * продолжает с сохранённой серии и секунды, сброс удаляет запись тайтла.
  */
-function ContinueCard() {
-  const [items, setItems] = useState<WatchPosition[]>(() => listContinue(50));
-
-  const reset = (shikimoriId: number) => {
-    try {
-      localStorage.removeItem(positionKey(shikimoriId));
-    } catch {
-      // Storage недоступен — список ниже всё равно обновим.
-    }
-    setItems((prev) => prev.filter((item) => item.shikimoriId !== shikimoriId));
-  };
-
+function ContinueCard({ items, onReset, placement }: {
+  items: WatchPosition[];
+  onReset: (shikimoriId: number) => void;
+  /**
+   * above-showcases — только с незавершённым просмотром, выше витрин;
+   * overview-empty — только пустое состояние в обзоре, витрины не сдвигает;
+   * always — запасной экран без профиля, блок как раньше.
+   */
+  placement: 'above-showcases' | 'overview-empty' | 'always';
+}) {
+  const actual = continuePlacement(items.length);
+  if (placement === 'above-showcases' && actual !== 'above-showcases') return null;
+  if (placement === 'overview-empty' && actual !== 'overview-empty') return null;
   return (
-    <section className="card card-wide" aria-labelledby="profile-continue-title">
+    <section
+      className={placement === 'above-showcases'
+        ? 'card card-wide profile-continue-above' : 'card card-wide'}
+      aria-labelledby="profile-continue-title"
+      data-testid="profile-continue"
+      data-placement={placement}
+    >
       <h2 id="profile-continue-title" className="card-title">Продолжить просмотр</h2>
       {items.length === 0 ? (
         <>
@@ -189,7 +197,7 @@ function ContinueCard() {
                 type="button"
                 className="btn btn-ghost btn-danger profile-continue-reset"
                 aria-label={`Сбросить позицию просмотра: ${item.title}`}
-                onClick={() => reset(item.shikimoriId)}
+                onClick={() => onReset(item.shikimoriId)}
               >
                 Сбросить
               </button>
@@ -423,6 +431,19 @@ export function ProfilePage() {
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncNotice, setSyncNotice] = useState('');
   const [tab, setTab] = useState('overview');
+  // Позиции просмотра этого устройства: блок выше витрин при незавершённом
+  // просмотре, пустое состояние — в обзоре (continuePlacement).
+  const [continueItems, setContinueItems] = useState<WatchPosition[]>(
+    () => listContinue(50),
+  );
+  const resetContinue = (shikimoriId: number) => {
+    try {
+      localStorage.removeItem(positionKey(shikimoriId));
+    } catch {
+      // Storage недоступен — список ниже всё равно обновим.
+    }
+    setContinueItems((prev) => prev.filter((item) => item.shikimoriId !== shikimoriId));
+  };
   // Экономика профиля: баланс, экипированный фон/рамка, значки и предметы
   // витрин. Ошибка (backend ещё не поднял экономику) просто прячет блок.
   const [economyMe, setEconomyMe] = useState<EconomyMe | null>(null);
@@ -732,6 +753,8 @@ export function ProfilePage() {
       {error ? <p className="alert" role="alert">{error}</p> : null}
       {profile ? (
         <>
+          <ContinueCard items={continueItems} onReset={resetContinue}
+            placement="above-showcases" />
           <ShowcaseGrid
             showcases={profile.showcases}
             slotsTotal={profile.showcaseSlotsTotal}
@@ -775,7 +798,8 @@ export function ProfilePage() {
           >
             {tab === 'overview' ? (
               <div className="profile-grid">
-                <ContinueCard />
+                <ContinueCard items={continueItems} onReset={resetContinue}
+                  placement="overview-empty" />
                 <MyListsCard profile={profile} titles={showcaseTitles} />
                 {/* Обзор не дублирует витрины: раздел здесь, только если
                     его нет среди витрин выше. */}
@@ -849,7 +873,8 @@ export function ProfilePage() {
           </section>
           {shikimoriCard}
           <SettingsCard />
-          <ContinueCard />
+          <ContinueCard items={continueItems} onReset={resetContinue}
+            placement="always" />
           {canManageInvites(user.role)
             ? <InvitesPanel userRole={normalizeRole(user.role)} />
             : null}

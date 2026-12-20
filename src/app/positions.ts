@@ -282,6 +282,18 @@ export function listContinue(limit = 12): WatchPosition[] {
     .slice(0, limit);
 }
 
+/** Где в профиле живёт «Продолжить просмотр». */
+export type ContinuePlacement = 'above-showcases' | 'overview-empty';
+
+/**
+ * Есть незавершённый просмотр — блок выше витрин профиля, это основное
+ * действие возврата. Продолжать нечего — пустой блок витрины не сдвигает
+ * и остаётся компактной карточкой во вкладке обзора.
+ */
+export function continuePlacement(count: number): ContinuePlacement {
+  return count > 0 ? 'above-showcases' : 'overview-empty';
+}
+
 /** Позиция тайтла (для страницы тайтла и плеера). */
 export function latestForTitle(shikimoriId: number): WatchPosition | null {
   return readWatchPosition(shikimoriId);
