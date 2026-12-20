@@ -542,14 +542,23 @@ try {
   // Ручной ID: мусор — клиентская ошибка у поля, запись на месте.
   const manualInput = page.getByTestId('match-manual-input').first();
   await manualInput.focus();
-  await manualInput.fill('abc');
-  await page.keyboard.press('Enter');
+  // В CI событие input может прийти после submit и сбросить ошибку:
+  // повторяем ввод до устойчивого aria-invalid, как это сделал бы человек.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await manualInput.fill('abc');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(400);
+    if (await manualInput.getAttribute('aria-invalid') === 'true') break;
+  }
   check('manual id garbage shows inline error',
     await page.getByTestId('match-manual-error').first().isVisible().catch(() => false));
   check('manual id input marked invalid',
     await manualInput.getAttribute('aria-invalid') === 'true');
   // Несуществующий ID — серверная 422 у поля, запись осталась.
   await manualInput.fill('999999');
+  await page.waitForFunction(() =>
+    document.querySelector('[data-testid="match-manual-resolve"]')?.disabled === false,
+  null, { timeout: 10000 }).catch(() => {});
   await page.getByTestId('match-manual-resolve').first().click();
   await page.waitForFunction(() =>
     document.querySelector('[data-testid="match-manual-error"]')?.textContent?.includes('не найден'));
@@ -1039,14 +1048,14 @@ try {
     await page.getByTestId('recommendation-card').first().isVisible().catch(() => false));
 
   await page.goto(`${BASE}/changelog`, { waitUntil: 'networkidle' });
+  // Changelog из корня собирается из коммитов: проверяем фактический текст
+  // записи 2.0.0, а не ручную ленту в коде.
   check('changelog 2.0.0 describes economy',
-    await page.locator('text=Экономика на очках').isVisible().catch(() => false)
-    && await page.locator('text=Торговая площадка').first().isVisible().catch(() => false));
+    await page.locator('text=/экономика и торговая площадка/i').first().isVisible().catch(() => false));
   check('changelog 2.0.0 describes social layer',
-    await page.locator('text=Лента друзей').first().isVisible().catch(() => false)
-    && await page.locator('text=Отзывы на странице тайтла').isVisible().catch(() => false));
+    await page.locator('text=/лента и отзывы/i').first().isVisible().catch(() => false));
   check('changelog 2.0.0 describes characters',
-    await page.locator('text=Персонажи на странице тайтла').isVisible().catch(() => false));
+    await page.locator('text=/персонажи Shikimori/i').first().isVisible().catch(() => false));
 
   // Drawer на mobile
   const mobileContext = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });

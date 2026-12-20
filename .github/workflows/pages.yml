@@ -176,3 +176,48 @@ jobs:
             --branch=main \
             --commit-hash="$DEPLOY_SHA" \
             --commit-message="Deploy $DEPLOY_SHA from GitHub Actions"
+  smoke:
+    needs: [release, deploy, deploy-cloudflare]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.release.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: .nvmrc
+      - name: Apply version and changelog from the release tag
+        env:
+          RELEASE_TAG: ${{ needs.release.outputs.tag }}
+        run: node scripts/release.mjs materialize "$RELEASE_TAG"
+      - name: Smoke both mirrors (shell, changelog, version signature)
+        run: |
+          version=$(sed -n 's/^## \[\([0-9][^]]*\)\].*/\1/p' changelog.md | head -1)
+          echo "expected signature: AnHub $version"
+          test -n "$version"
+          check_mirror() {
+            base=$1
+            for attempt in 1 2 3 4 5 6; do
+              html=$(curl -s "$base/") && asset=$(grep -o 'assets/index-[^"]*\.js' <<<"$html" | head -1)
+              if [[ -n "$asset" ]] && curl -s "$base/$asset" | grep -q "AnHub $version"; then
+                echo "$base OK ($asset, AnHub $version)"
+                return 0
+              fi
+              echo "$base not ready yet (attempt $attempt)"
+              sleep 10
+            done
+            echo "::error::$base does not serve AnHub $version"
+            return 1
+          }
+          check_mirror https://0n26.pages.dev
+          check_mirror https://0n26.github.io
+          code=$(curl -s -o /dev/null -w '%{http_code}' https://0n26.pages.dev/changelog)
+          echo "pages.dev /changelog -> $code"
+          [[ "$code" == 200 ]]
+          code=$(curl -s -o /dev/null -w '%{http_code}' https://anhub-gateway.0n26.workers.dev/health)
+          echo "gateway /health -> $code"
+          [[ "$code" == 200 ]]
