@@ -1,6 +1,7 @@
 // Социальная лента, отзывы, комментарии и жалобы AnHub (anhub-social).
 // Контракт backend (gateway проксирует в anhub-social):
-//   GET    /api/social/feed?cursor=&limit=
+//   GET    /api/social/feed?cursor=&limit=&filter=all|watch|reviews|
+//          achievements_purchases (курсор внутри фильтра)
 //          -> { items: [{ id, type, actor, titleId?, titleName?, posterUrl?,
 //                         payload, createdAt, likes: { count, likedByMe } }],
 //               nextCursor }
@@ -59,6 +60,63 @@ export interface FeedEvent {
 export interface FeedPage {
   items: FeedEvent[];
   nextCursor: string | null;
+}
+
+/** Фильтр ленты друзей по группам событий. */
+export type FeedFilter = 'all' | 'watch' | 'reviews' | 'achievements_purchases';
+
+export const FEED_FILTER_ITEMS: { value: FeedFilter; label: string }[] = [
+  { value: 'all', label: 'Все' },
+  { value: 'watch', label: 'Просмотр' },
+  { value: 'reviews', label: 'Отзывы' },
+  { value: 'achievements_purchases', label: 'Достижения и покупки' },
+];
+
+/** Типы событий каждой группы фильтра (тот же контракт, что на backend). */
+export const FEED_FILTER_TYPES: Record<Exclude<FeedFilter, 'all'>, string[]> = {
+  watch: ['list_status', 'episodes', 'score'],
+  reviews: ['review'],
+  achievements_purchases: ['achievement', 'level', 'purchase', 'card', 'craft'],
+};
+
+export function parseFeedFilter(value: string | null | undefined): FeedFilter {
+  return FEED_FILTER_ITEMS.some((item) => item.value === value)
+    ? (value as FeedFilter) : 'all';
+}
+
+/** Попадает ли событие в фильтр (клиентская страховка от чужих типов). */
+export function feedEventMatchesFilter(
+  event: Pick<FeedEvent, 'type'>,
+  filter: FeedFilter,
+): boolean {
+  return filter === 'all' || FEED_FILTER_TYPES[filter].includes(event.type);
+}
+
+/** Честное пустое состояние фильтра ленты. */
+export function feedFilterEmptyText(filter: FeedFilter): { title: string; text: string } {
+  switch (filter) {
+    case 'watch':
+      return {
+        title: 'Событий просмотра пока нет.',
+        text: 'Здесь появятся списки, серии и оценки друзей.',
+      };
+    case 'reviews':
+      return {
+        title: 'Отзывов друзей пока нет.',
+        text: 'Здесь появятся отзывы друзей на тайтлы: рекомендуют они их или нет.',
+      };
+    case 'achievements_purchases':
+      return {
+        title: 'Достижений и покупок пока нет.',
+        text: 'Здесь появятся достижения, уровни, покупки и карточки друзей.',
+      };
+    default:
+      return {
+        title: 'Пока тихо.',
+        text: 'Здесь появятся события друзей: списки, оценки, отзывы, '
+          + 'достижения и карточки. Добавьте участников в друзья, чтобы лента ожила.',
+      };
+  }
 }
 
 export interface Review {
@@ -759,8 +817,12 @@ export function canModerateCommunity(role: unknown): boolean {
 
 // --- API ---
 
-export async function fetchFeed(cursor?: string | null, limit = 20): Promise<FeedPage> {
-  const params = new URLSearchParams({ limit: String(limit) });
+export async function fetchFeed(
+  cursor?: string | null,
+  limit = 20,
+  filter: FeedFilter = 'all',
+): Promise<FeedPage> {
+  const params = new URLSearchParams({ limit: String(limit), filter });
   if (cursor) params.set('cursor', cursor);
   return normalizeFeedPage(
     await apiRequest<unknown>(`/api/social/feed?${params.toString()}`, { auth: true }),

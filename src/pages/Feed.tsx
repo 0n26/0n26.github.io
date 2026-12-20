@@ -5,8 +5,10 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { getSession } from '../app/api';
 import { animePath } from '../app/router';
 import {
-  communityErrorMessage, fetchFeed, formatFeedEvent, formatFullDate,
-  formatRelativeTime, toggleFeedLike, type FeedEvent,
+  FEED_FILTER_ITEMS, communityErrorMessage, feedEventMatchesFilter,
+  feedFilterEmptyText, fetchFeed, formatFeedEvent, formatFullDate,
+  formatRelativeTime, parseFeedFilter, toggleFeedLike,
+  type FeedEvent, type FeedFilter,
 } from '../app/community';
 import { catalogSnapshotStore } from '../app/catalog-cache';
 import { catalogTitleMap, type CatalogTitleRef } from '../app/social';
@@ -91,6 +93,9 @@ function FeedCard({ event, titles, onLike }: {
 }
 
 export function FeedPage() {
+  const [filter, setFilter] = useState<FeedFilter>(() => parseFeedFilter(
+    new URLSearchParams(window.location.search).get('filter'),
+  ));
   const [items, setItems] = useState<FeedEvent[] | null>(null);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -101,22 +106,37 @@ export function FeedPage() {
   const hasSession = Boolean(getSession());
   const likeBusy = useRef<Set<string>>(new Set());
   const titlesLoadedFor = useRef<string>('');
+  const requestSeq = useRef(0);
+  const filterRef = useRef(filter);
+  filterRef.current = filter;
 
-  const load = async () => {
+  const load = async (nextFilter: FeedFilter) => {
+    const seq = ++requestSeq.current;
     setError(null);
+    setMoreError('');
+    setItems(null);
+    setNextCursor(null);
     try {
-      const page = await fetchFeed();
-      setItems(page.items);
+      const page = await fetchFeed(null, 20, nextFilter);
+      if (seq !== requestSeq.current) return;
+      setItems(page.items.filter((item) => feedEventMatchesFilter(item, nextFilter)));
       setNextCursor(page.nextCursor);
     } catch (e) {
-      setError(e);
+      if (seq === requestSeq.current) setError(e);
     }
   };
 
   useEffect(() => {
-    if (hasSession) void load();
+    if (hasSession) void load(filter);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasSession]);
+  }, [hasSession, filter]);
+
+  const changeFilter = (nextFilter: FeedFilter) => {
+    if (nextFilter === filter) return;
+    const query = nextFilter === 'all' ? '' : `?filter=${nextFilter}`;
+    window.history.replaceState(null, '', `/feed${query}`);
+    setFilter(nextFilter);
+  };
 
   // Название и постер тайтла — из локальной копии каталога (IndexedDB):
   // backend ленты отдаёт только titleId. Копии нет — fallback «Аниме #id».
@@ -143,17 +163,23 @@ export function FeedPage() {
 
   const loadMore = async () => {
     if (!nextCursor || loadingMore) return;
+    const currentFilter = filterRef.current;
+    const seq = ++requestSeq.current;
     setLoadingMore(true);
     setMoreError('');
     try {
-      const page = await fetchFeed(nextCursor);
+      const page = await fetchFeed(nextCursor, 20, currentFilter);
+      if (seq !== requestSeq.current || filterRef.current !== currentFilter) return;
       setItems((prev) => {
         const seen = new Set((prev ?? []).map((item) => item.id));
-        return [...(prev ?? []), ...page.items.filter((item) => !seen.has(item.id))];
+        return [...(prev ?? []), ...page.items.filter(
+          (item) => !seen.has(item.id)
+            && feedEventMatchesFilter(item, currentFilter),
+        )];
       });
       setNextCursor(page.nextCursor);
     } catch (e) {
-      setMoreError(communityErrorMessage(e));
+      if (seq === requestSeq.current) setMoreError(communityErrorMessage(e));
     } finally {
       setLoadingMore(false);
     }
@@ -199,19 +225,39 @@ export function FeedPage() {
       <p className="muted feed-lead">
         Что смотрят, оценивают и получают ваши друзья в AnHub.
       </p>
+      <div className="feed-filter" role="group" aria-label="Фильтр ленты">
+        {FEED_FILTER_ITEMS.map((item) => (
+          <button
+            key={item.value}
+            type="button"
+            className={filter === item.value
+              ? 'economy-filter-btn active' : 'economy-filter-btn'}
+            aria-pressed={filter === item.value}
+            data-testid={`feed-filter-${item.value}`}
+            onClick={() => changeFilter(item.value)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
       {likeError ? <p className="error" role="alert">{likeError}</p> : null}
       {error && !items ? (
-        <CommunityError error={error} onRetry={() => void load()} />
+        <CommunityError error={error} onRetry={() => void load(filter)} />
       ) : !items ? (
         <CommunitySkeleton label="Загружаем ленту…" rows={4} />
       ) : items.length === 0 ? (
         <div className="empty-state tall" role="status" data-testid="feed-empty">
-          <strong>Пока тихо.</strong>
-          <span>
-            Здесь появятся события друзей: списки, оценки, достижения и карточки.
-            Добавьте участников в друзья, чтобы лента ожила.
-          </span>
-          <a className="btn btn-primary" href="/members">Найти участников</a>
+          <strong>{feedFilterEmptyText(filter).title}</strong>
+          <span>{feedFilterEmptyText(filter).text}</span>
+          {filter === 'all' ? (
+            <a className="btn btn-primary" href="/members">Найти участников</a>
+          ) : (
+            <button type="button" className="btn btn-primary"
+              data-testid="feed-filter-reset"
+              onClick={() => changeFilter('all')}>
+              Показать все события
+            </button>
+          )}
         </div>
       ) : (
         <>
@@ -231,7 +277,11 @@ export function FeedPage() {
               </button>
             </div>
           ) : (
-            <p className="muted small feed-end" role="status">Это все события ленты.</p>
+            <p className="muted small feed-end" role="status">
+              {filter === 'all'
+                ? 'Это все события ленты.'
+                : 'Это все события в выбранном фильтре.'}
+            </p>
           )}
         </>
       )}

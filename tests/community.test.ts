@@ -3,8 +3,10 @@ import { saveSession } from '../src/app/api';
 import {
   adjustReviewSummary, canModerateCommunity, createComment, createReport,
   createReview, createReviewReply, deleteComment, deleteReview,
-  deleteReviewReply, fetchComments, fetchFeed, fetchReports, fetchReviewReplies,
+  deleteReviewReply, feedEventMatchesFilter, feedFilterEmptyText,
+  fetchComments, fetchFeed, fetchReports, fetchReviewReplies,
   fetchReviews, formatFeedEvent, formatRelativeTime, markReplyParentDeleted,
+  parseFeedFilter,
   mergeMessagePage, mergeReviewPage, normalizeComments, normalizeCommentsPage,
   normalizeFeedPage, normalizeReports, normalizeReviewReply,
   normalizeReviewRepliesPage, normalizeReviews, normalizeToggle,
@@ -470,6 +472,11 @@ describe('API-маршруты контракта', () => {
     expect(lastCall().url).toContain('/api/social/feed?');
     expect(lastCall().url).toContain('cursor=cur-1');
     expect(lastCall().url).toContain('limit=20');
+    expect(lastCall().url).toContain('filter=all');
+
+    fetchMock.mockResolvedValue(jsonResponse({ items: [], nextCursor: null }));
+    await fetchFeed(null, 20, 'reviews');
+    expect(lastCall().url).toContain('filter=reviews');
 
     fetchMock.mockResolvedValue(jsonResponse({ liked: true, count: 4 }));
     // ID событий backend содержат двоеточия и точки — обязателен encodeURIComponent.
@@ -641,5 +648,43 @@ describe('API-маршруты контракта', () => {
     await fetchFeed();
     const headers = lastCall().init.headers as Record<string, string>;
     expect(headers.authorization).toBe('Bearer token-1');
+  });
+});
+
+
+describe('фильтр ленты друзей', () => {
+  it('группы типов: просмотр, отзывы, достижения и покупки', () => {
+    const matches = (type: string, filter: Parameters<typeof feedEventMatchesFilter>[1]) =>
+      feedEventMatchesFilter({ type }, filter);
+    for (const type of ['list_status', 'episodes', 'score']) {
+      expect(matches(type, 'watch')).toBe(true);
+      expect(matches(type, 'reviews')).toBe(false);
+    }
+    expect(matches('review', 'reviews')).toBe(true);
+    expect(matches('review', 'watch')).toBe(false);
+    for (const type of ['achievement', 'level', 'purchase', 'card', 'craft']) {
+      expect(matches(type, 'achievements_purchases')).toBe(true);
+      expect(matches(type, 'watch')).toBe(false);
+    }
+    expect(matches('purchase', 'all')).toBe(true);
+    expect(matches('unknown_type', 'all')).toBe(true);
+    expect(matches('unknown_type', 'watch')).toBe(false);
+  });
+
+  it('мусорный фильтр из ссылки — все события, пустые тексты честные', () => {
+    expect(parseFeedFilter('reviews')).toBe('reviews');
+    expect(parseFeedFilter('bogus')).toBe('all');
+    expect(parseFeedFilter(null)).toBe('all');
+    expect(feedFilterEmptyText('reviews').title).toContain('Отзывов');
+    expect(feedFilterEmptyText('watch').title).toContain('просмотра');
+    expect(feedFilterEmptyText('achievements_purchases').title)
+      .toContain('Достижений и покупок');
+  });
+
+  it('событие отзыва подписывается по вердикту', () => {
+    expect(formatFeedEvent({ type: 'review', payload: { recommended: true } }))
+      .toContain('рекомендует');
+    expect(formatFeedEvent({ type: 'review', payload: { recommended: false } }))
+      .toContain('не рекомендует');
   });
 });

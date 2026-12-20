@@ -48,8 +48,9 @@ Vite + Preact + TypeScript, Chakra UI 3 и Video.js React через `preact/com
   общие соц-компоненты — `src/ui/Social.tsx`.
   Лента друзей/отзывы/комментарии/жалобы (anhub-social): клиент
   `src/app/community.ts` (типы событий list_status/episodes/score/
-  achievement/level/purchase/card/craft, titleName/posterUrl ленты всегда
-  null — название и постер из локального кэша каталога по titleId, ID
+  achievement/level/purchase/card/craft/review, фильтр ленты
+  all|watch|reviews|achievements_purchases с курсором внутри фильтра,
+  titleName/posterUrl ленты всегда null — название и постер из локального кэша каталога по titleId, ID
   событий с двоеточиями только через encodeURIComponent; покупка несёт
   только код причины `shop:<itemId>`/`market:buy:<itemKey>` — подпись
   товара восстанавливается при чтении по `SHOP_ITEM_LABELS` в
