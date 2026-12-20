@@ -13,7 +13,7 @@ import {
   type AdminStorage, type AdminSystem,
 } from '../app/admin';
 import {
-  formatAge, formatBytes, formatCount, formatDateTime, percentOfLimit,
+  formatAge, formatBytes, formatCount, formatDateTime, formatPercent, percentOfLimit,
   providerLabel, successRate,
   type CatalogAnalytics,
 } from '../app/analytics';
@@ -151,7 +151,7 @@ function SnapshotStats({ catalog }: { catalog: CatalogAnalytics }) {
 }
 
 function MatchingSummary({ catalog }: { catalog: CatalogAnalytics }) {
-  const { queue, links } = catalog.matching;
+  const { queue, links, quality } = catalog.matching;
   return (
     <>
       <div className="analytics-stats">
@@ -163,7 +163,29 @@ function MatchingSummary({ catalog }: { catalog: CatalogAnalytics }) {
         <Stat label="Тайтлов со связками" value={formatCount(links.distinctTitles)} />
         <Stat label="Средняя уверенность"
           value={links.avgConfidence === null ? '—' : `${Math.round(links.avgConfidence * 100)}%`} />
+        {quality ? (
+          <>
+            <Stat label="Связано из известных релизов" value={formatPercent(quality.linkedPercent)}
+              hint={`известных ${formatCount(quality.knownReleases)} · ожидают ${formatPercent(quality.pendingPercent)}`} />
+            <Stat label="Авто / вручную"
+              value={`${formatPercent(quality.autoPercent)} / ${formatPercent(quality.manualPercent)}`} />
+            <Stat label="Низкая уверенность авто" value={formatCount(quality.lowConfidence)}
+              hint={`${formatPercent(quality.lowConfidencePercent)} авто-связок ниже 92%`} />
+            <Stat label="Очередь решена в связку" value={formatPercent(quality.queueResolutionPercent)}
+              hint="из решённых записей очереди" />
+            <Stat label="Карточек с релизами" value={formatPercent(quality.titlesWithReleasesPercent)} />
+            <Stat label="Старейшая запись очереди"
+              value={quality.oldestPendingAt ? formatDateTime(quality.oldestPendingAt) : '—'}
+              hint={`старше 7 дней: ${formatCount(quality.pendingOlderThan7Days)} · старше 30 дней: ${formatCount(quality.pendingOlderThan30Days)}`} />
+          </>
+        ) : null}
       </div>
+      {quality && quality.confidenceBuckets.length > 0 ? (
+        <p className="muted small" data-testid="admin-matching-quality">
+          Уверенность связок: {quality.confidenceBuckets
+            .map((b) => `${b.key} — ${formatCount(b.count)}`).join(' · ')}
+        </p>
+      ) : null}
       <p>
         <a className="btn btn-ghost" href="/admin/matching">Открыть очередь матчинга</a>
       </p>
@@ -524,6 +546,7 @@ function CatalogContent({ user }: { user: User }) {
                   <tr>
                     <th scope="col">Источник</th><th scope="col">В очереди</th><th scope="col">Ожидают</th>
                     <th scope="col">Связок</th><th scope="col">Авто</th><th scope="col">Вручную</th><th scope="col">Тайтлов</th>
+                    <th scope="col">Связано</th><th scope="col">Низкая уверенность</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -539,6 +562,8 @@ function CatalogContent({ user }: { user: User }) {
                         <td>{formatCount(links?.auto ?? 0)}</td>
                         <td>{formatCount(links?.manual ?? 0)}</td>
                         <td>{formatCount(links?.titles ?? 0)}</td>
+                        <td>{formatPercent(links?.linkedPercent)}</td>
+                        <td>{formatCount(links?.lowConfidence ?? 0)}</td>
                       </tr>
                     );
                   })}

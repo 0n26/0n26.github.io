@@ -348,6 +348,7 @@ export function normalizeCatalog(raw: unknown): AdminCatalogData | null {
   const matching = asRecord(source.matching);
   const queue = asRecord(matching.queue);
   const links = asRecord(matching.links);
+  const quality = asRecord(matching.quality);
   const providers = source.providers;
   return {
     snapshot: {
@@ -406,8 +407,33 @@ export function normalizeCatalog(raw: unknown): AdminCatalogData | null {
         distinctTitles: asNumber(links.distinctTitles),
         avgConfidence: asNullableNumber(links.avgConfidence),
         bySource: asArray<CatalogAnalytics['matching']['links']['bySource'][number]>(links.bySource)
-          .filter((r) => r && typeof r.source === 'string'),
+          .filter((r) => r && typeof r.source === 'string')
+          .map((r) => ({
+            source: r.source,
+            total: asNumber(r.total), auto: asNumber(r.auto),
+            manual: asNumber(r.manual), titles: asNumber(r.titles),
+            avgConfidence: asNullableNumber(r.avgConfidence),
+            lowConfidence: asNumber(r.lowConfidence),
+            linkedPercent: asNullableNumber(r.linkedPercent),
+          })),
       },
+      quality: Object.keys(quality).length > 0 ? {
+        knownReleases: asNumber(quality.knownReleases),
+        linkedPercent: asNullableNumber(quality.linkedPercent),
+        autoPercent: asNullableNumber(quality.autoPercent),
+        manualPercent: asNullableNumber(quality.manualPercent),
+        lowConfidence: asNumber(quality.lowConfidence),
+        lowConfidencePercent: asNullableNumber(quality.lowConfidencePercent),
+        confidenceBuckets: asArray<{ key: string; count: number }>(quality.confidenceBuckets)
+          .filter((r) => r && typeof r.key === 'string')
+          .map((r) => ({ key: r.key, count: asNumber(r.count) })),
+        queueResolutionPercent: asNullableNumber(quality.queueResolutionPercent),
+        pendingPercent: asNullableNumber(quality.pendingPercent),
+        oldestPendingAt: asString(quality.oldestPendingAt),
+        pendingOlderThan7Days: asNumber(quality.pendingOlderThan7Days),
+        pendingOlderThan30Days: asNumber(quality.pendingOlderThan30Days),
+        titlesWithReleasesPercent: asNullableNumber(quality.titlesWithReleasesPercent),
+      } : null,
     },
     errors: asArray<CatalogAnalytics['errors'][number]>(source.errors)
       .filter((e) => e && typeof e.source === 'string' && typeof e.message === 'string'),
