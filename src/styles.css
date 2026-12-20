@@ -458,11 +458,23 @@ a:hover { color: var(--accent-hover); }
 .player-menu-popup {
   --player-menu-max-height: min(70vh, 420px, var(--media-menu-available-height, 70vh));
   max-height: var(--player-menu-max-height);
+  max-width: calc(100vw - 16px);
 }
 .player-menu-popup > .media-menu-content:not([data-submenu]) {
   max-height: calc(var(--player-menu-max-height) - var(--media-spacing) * 2);
 }
-.player-voice-menu { min-width: 260px; max-width: min(360px, 92vw); overflow-y: auto; }
+/* Длинное название озвучки не растягивает попап и не даёт горизонтальной
+   прокрутки: в fullscreen попап был 471px при контенте 360px, имя уходило
+   за край. Полное имя — в title пункта. */
+.player-voice-menu {
+  width: min(360px, 92vw);
+  overflow-y: auto; overflow-x: hidden;
+}
+.player-voice-menu .media-menu-radio-item { min-width: 0; }
+.player-voice-popup { width: min(372px, 94vw); }
+.player-voice-name {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 /* Ширина меню серий задаётся колонками сетки, а не контентом: Video.js
    меряет попап по max-content сетки, колонки 1fr при замере схлопываются
    до ширины цифр, попап получался уже сетки и правые колонки (4–6, 28-я

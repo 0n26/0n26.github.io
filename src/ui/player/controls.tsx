@@ -26,6 +26,39 @@ import {
 } from '@videojs/react/icons';
 import type { Stream, Voice, VoiceEpisode } from '../../app/catalog';
 import { streamLabel } from './streams';
+import { scrollTopToReveal } from './menu-scroll';
+
+/**
+ * При открытии меню озвучек/серий прокрутить список к текущему пункту:
+ * длинный список иначе открывается сверху, и выбранная озвучка или
+ * серия из середины в fullscreen не видна. Меню монтируется после
+ * клика/клавиши, поэтому две попытки — сразу после кадра и после
+ * анимации открытия; видимый пункт прокрутку не трогает.
+ */
+function revealCheckedItem(contentSelector: string): void {
+  const reveal = () => {
+    const content = document.querySelector<HTMLElement>(contentSelector);
+    const checked = content?.querySelector<HTMLElement>('[aria-checked="true"]');
+    if (!content || !checked) return;
+    const contentRect = content.getBoundingClientRect();
+    const itemRect = checked.getBoundingClientRect();
+    content.scrollTop = scrollTopToReveal({
+      scrollTop: content.scrollTop,
+      clientHeight: content.clientHeight,
+      itemTop: content.scrollTop + itemRect.top - contentRect.top,
+      itemHeight: itemRect.height,
+      scrollHeight: content.scrollHeight,
+    });
+  };
+  requestAnimationFrame(() => requestAnimationFrame(reveal));
+  window.setTimeout(reveal, 280);
+}
+
+function revealOnOpen(contentSelector: string) {
+  return (open: boolean) => {
+    if (open) revealCheckedItem(contentSelector);
+  };
+}
 
 export interface PlayerControlsProps {
   voices: Voice[];
@@ -154,7 +187,7 @@ function VoiceMenu({ voices, voiceId, voiceName, onVoice }: Pick<
   PlayerControlsProps, 'voices' | 'voiceId' | 'voiceName' | 'onVoice'
 >) {
   return (
-    <Menu.Root side="top" align="start">
+    <Menu.Root side="top" align="start" onOpenChange={revealOnOpen('.player-voice-menu')}>
       <Menu.Trigger
         className="media-button player-menu-button"
         data-testid="voice-menu-trigger"
@@ -163,7 +196,7 @@ function VoiceMenu({ voices, voiceId, voiceName, onVoice }: Pick<
         <SpeechIcon className="media-button-icon" aria-hidden="true" />
         <span className="player-menu-button-label player-voice-label">{voiceName ?? 'Озвучка'}</span>
       </Menu.Trigger>
-      <Menu.Popup className="media-popup media-popup-surface media-menu-popup player-menu-popup">
+      <Menu.Popup className="media-popup media-popup-surface media-menu-popup player-menu-popup player-voice-popup">
         <Menu.Content className="media-menu-content player-voice-menu">
           <Menu.RadioGroup
             className="media-menu-radio-group"
@@ -172,8 +205,8 @@ function VoiceMenu({ voices, voiceId, voiceName, onVoice }: Pick<
             aria-label="Озвучка"
           >
             {voices.map((voice) => (
-              <RadioItem key={voice.id} value={voice.id}>
-                <span>
+              <RadioItem key={voice.id} value={voice.id} title={voice.name}>
+                <span className="player-voice-name">
                   {voice.name}
                   {voice.episodeCount > 0 ? (
                     <span className="media-menu-hint-label"> · {voice.episodeCount} сер.</span>
@@ -192,7 +225,7 @@ function EpisodesMenu({ episode, episodes, onEpisode }: Pick<
   PlayerControlsProps, 'episode' | 'episodes' | 'onEpisode'
 >) {
   return (
-    <Menu.Root side="top" align="start">
+    <Menu.Root side="top" align="start" onOpenChange={revealOnOpen('.player-episode-menu')}>
       <Menu.Trigger
         className="media-button player-menu-button"
         data-testid="episodes-menu-trigger"
