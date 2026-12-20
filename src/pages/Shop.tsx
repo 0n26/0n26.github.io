@@ -4,8 +4,8 @@
 import { useEffect, useState } from 'preact/hooks';
 import { ApiError, getSession } from '../app/api';
 import {
-  buyShopItem, economyErrorMessage, fetchShop, formatPointsWithWord,
-  kindLabel, type ShopItem,
+  buyButtonLabel, buyShopItem, economyErrorMessage, fetchShop,
+  formatPointsWithWord, kindLabel, missingPoints, type ShopItem,
 } from '../app/economy';
 import { EconomyHeader, ItemPreview, KindLine, PointsAmount } from '../ui/Economy';
 import { ErrorState, LoginRequired, isUnauthorized } from '../ui/States';
@@ -161,7 +161,12 @@ export function ShopPage() {
         </div>
       ) : (
         <ul className="economy-grid">
-          {visible.map((item) => (
+          {visible.map((item) => {
+            // Нехватка видна до нажатия и пересчитывается с балансом:
+            // кнопка честно disabled, цифра — рядом с ней, а не в тосте.
+            const missing = balance !== null ? missingPoints(balance, item.price) : 0;
+            const missingId = `shop-missing-${item.id.replace(/[^a-z0-9_-]/gi, '-')}`;
+            return (
             <li key={item.id} className="economy-card">
               <ItemPreview kind={item.kind} name={item.name} rarity={item.rarity} data={item.data} large />
               <div className="economy-card-body">
@@ -175,18 +180,30 @@ export function ShopPage() {
                   {item.owned ? (
                     <span className="economy-owned" data-testid="shop-owned">Уже у вас</span>
                   ) : (
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-small"
-                      onClick={() => { setActionError(''); setConfirming(item); }}
-                    >
-                      Купить
-                    </button>
+                    <div className="economy-buy">
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-small"
+                        disabled={missing > 0}
+                        aria-label={buyButtonLabel(item.name, missing)}
+                        aria-describedby={missing > 0 ? missingId : undefined}
+                        data-testid="shop-buy"
+                        onClick={() => { setActionError(''); setConfirming(item); }}
+                      >
+                        Купить
+                      </button>
+                      {missing > 0 ? (
+                        <span id={missingId} className="economy-missing" data-testid="shop-missing">
+                          Не хватает {formatPointsWithWord(missing)}
+                        </span>
+                      ) : null}
+                    </div>
                   )}
                 </div>
               </div>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
 
@@ -202,6 +219,7 @@ export function ShopPage() {
               Отмена
             </button>
             <button type="button" className="btn btn-primary" disabled={busy || !affordable}
+              aria-label={buyButtonLabel(confirming.name, balance !== null ? missingPoints(balance, confirming.price) : 0)}
               data-testid="shop-buy-confirm" onClick={() => void buy()}>
               {busy ? 'Покупаем…' : `Купить за ${formatPointsWithWord(confirming.price)}`}
             </button>

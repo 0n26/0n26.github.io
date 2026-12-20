@@ -131,6 +131,23 @@ export function formatPointsWithWord(value: number): string {
   return `${formatPoints(value)} ${pointsWord(value)}`;
 }
 
+/** Сколько очков не хватает на товар: 0, если баланса хватает. */
+export function missingPoints(balance: number, price: number): number {
+  if (!Number.isFinite(balance) || !Number.isFinite(price)) return 0;
+  return Math.max(0, Math.ceil(price - balance));
+}
+
+/**
+ * Доступное имя кнопки покупки: товар назван всегда, нехватка очков —
+ * сразу в имени, чтобы кнопки различались для скринридера и состояние
+ * было понятно до нажатия. Видимый текст кнопки остаётся «Купить».
+ */
+export function buyButtonLabel(itemName: string, missing: number): string {
+  return missing > 0
+    ? `Купить: ${itemName}. Не хватает ${formatPointsWithWord(missing)}`
+    : `Купить: ${itemName}`;
+}
+
 export const KIND_LABELS: Record<string, string> = {
   background: 'Фон профиля',
   frame: 'Рамка аватара',
