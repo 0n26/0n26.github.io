@@ -961,7 +961,21 @@ a:hover { color: var(--accent-hover); }
 }
 .social-activity-list.is-compact .social-activity-row:last-child { border-bottom: 0; }
 .continue-poster-small { width: 36px; }
-.friendship-remove { border-color: transparent; color: var(--text-muted); text-decoration: underline; text-underline-offset: 3px; }
+.friendship-remove {
+  border-color: transparent; color: var(--text-muted); font-weight: 500;
+  font-size: 13px; padding-inline: 8px;
+  text-decoration: underline; text-underline-offset: 3px;
+}
+.friendship-confirm {
+  display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap;
+}
+.friendship-confirm-text { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.member-profile-hint {
+  color: var(--accent); font-size: 13px; font-weight: 650;
+  display: inline-flex; align-items: center; gap: 2px;
+}
+.member-profile-chevron { font-size: 16px; line-height: 1; }
+.member-main:hover .member-profile-hint { text-decoration: underline; text-underline-offset: 3px; }
 .friendship-remove:hover { color: var(--danger); background: var(--surface-muted); }
 .social-stats { margin-bottom: 0; }
 .social-stats .analytics-stat-value { font-size: 20px; font-variant-numeric: tabular-nums; }
@@ -995,6 +1009,10 @@ a:hover { color: var(--accent-hover); }
   .member-main { flex: 1 1 100%; }
   .friendship { margin-left: 0; width: 100%; }
   .friendship-actions .btn { flex: 1 1 auto; }
+  /* Удаление не растягивается на всю строку и не спорит с профилем. */
+  .friendship-actions .friendship-remove { flex: 0 1 auto; align-self: flex-start; }
+  .friendship-confirm { width: 100%; }
+  .friendship-confirm-text { flex: 1 1 100%; }
   .social-title-list { grid-template-columns: 1fr; }
   .privacy-grid { grid-template-columns: 1fr; }
   .list-control-row .field { flex: 1 1 100%; }

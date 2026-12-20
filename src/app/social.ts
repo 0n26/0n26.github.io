@@ -347,6 +347,11 @@ export function friendshipAfter(action: FriendAction): Friendship {
   }
 }
 
+/** Текст подтверждения удаления из друзей: имя названо явно. */
+export function removeFriendConfirmText(name: string): string {
+  return `Удалить ${name} из друзей?`;
+}
+
 /** Честная заглушка закрытого раздела чужого профиля. */
 export function closedSectionText(visibility: unknown): string {
   if (visibility === 'friends') return 'Этот раздел виден только друзьям.';

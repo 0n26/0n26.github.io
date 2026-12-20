@@ -11,7 +11,8 @@ import {
   normalizeListEntries, normalizeMemberCard, normalizeMemberProfile,
   normalizeMyProfile, normalizePrivacy, normalizeProfileLevel,
   normalizeScore, normalizeShowcases, normalizeStats, normalizeSync,
-  patchMyProfile, performFriendAction, putMyListEntry, saveShowcases,
+  patchMyProfile, performFriendAction, putMyListEntry, removeFriendConfirmText,
+  saveShowcases,
   socialErrorMessage, syncMyLists, syncStateLabel, visibilityLabel,
   type ListEntry,
 } from '../src/app/social';
@@ -84,6 +85,10 @@ describe('подписи и чистые хелперы', () => {
     expect(friendshipAfter('cancel')).toBe('none');
     expect(friendshipAfter('decline')).toBe('none');
     expect(friendshipAfter('remove')).toBe('none');
+  });
+
+  it('подтверждение удаления из друзей называет друга', () => {
+    expect(removeFriendConfirmText('Аня')).toBe('Удалить Аня из друзей?');
   });
 
   it('заглушки закрытых разделов честные', () => {
