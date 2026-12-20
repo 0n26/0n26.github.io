@@ -708,6 +708,38 @@ export function buildRecommendations(
   return { shelves, coldStart, topGenres: profile.topGenres };
 }
 
+/** Пустое состояние витрины «Друзья смотрят»: случаи различаются. */
+export interface FriendsShelfEmptyState {
+  title: string;
+  text: string;
+  actionLabel: string;
+  actionHref: string;
+}
+
+/**
+ * Нет друзей и друзья ничего не смотрят — разные тексты, переход один:
+ * «Найти друзей» на страницу «Участники». Число друзей — из сигналов
+ * backend (приватность уже применена на сервере).
+ */
+export function friendsShelfEmptyState(friendCount: number): FriendsShelfEmptyState {
+  if (friendCount <= 0) {
+    return {
+      title: 'У вас пока нет друзей.',
+      text: 'Добавьте участников в друзья — здесь появятся тайтлы, '
+        + 'которые они смотрят и высоко оценивают.',
+      actionLabel: 'Найти друзей',
+      actionHref: '/members',
+    };
+  }
+  return {
+    title: 'Друзья пока ничего не смотрят.',
+    text: 'Здесь появятся тайтлы из списков друзей, когда они начнут '
+      + 'смотреть и оценивать аниме. Можно найти ещё друзей в участниках.',
+    actionLabel: 'Найти друзей',
+    actionHref: '/members',
+  };
+}
+
 /** Название тайтла для уведомлений страницы. */
 export function recommendationTitleName(title: CanonicalTitle): string {
   return titleName(title.titles);

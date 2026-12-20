@@ -13,6 +13,7 @@ import {
 } from '../app/catalog-cache';
 import {
   buildRecommendations, deleteRecommendationFeedback, fetchRecommendationSignals,
+  friendsShelfEmptyState,
   putRecommendationFeedback, recommendationTitleName,
   type FeedbackKind, type RecommendationItem, type RecommendationShelf,
   type RecommendationSignals,
@@ -317,17 +318,20 @@ export function RecommendationsPage() {
               <p className="muted small recommendations-shelf-subtitle">
                 {shelf.id === 'personal' ? personalSubtitle : SHELF_SUBTITLES[shelf.id]}
               </p>
-              {shelf.items.length === 0 ? (
-                <div className="empty-state" role="status"
-                  data-testid="recommendations-friends-empty">
-                  <strong>Друзья пока ничего не смотрят.</strong>
-                  <span>
-                    Здесь появятся тайтлы из списков друзей, когда они начнут
-                    смотреть и оценивать аниме.
-                  </span>
-                  <a className="btn btn-ghost" href="/members">Найти участников</a>
-                </div>
-              ) : (
+              {shelf.items.length === 0 ? (() => {
+                const empty = friendsShelfEmptyState(signals?.friends.length ?? 0);
+                return (
+                  <div className="empty-state" role="status"
+                    data-testid="recommendations-friends-empty">
+                    <strong>{empty.title}</strong>
+                    <span>{empty.text}</span>
+                    <a className="btn btn-primary" href={empty.actionHref}
+                      data-testid="recommendations-find-friends">
+                      {empty.actionLabel}
+                    </a>
+                  </div>
+                );
+              })() : (
                 <div className="poster-grid">
                   {shelf.items.map((item) => (
                     <RecommendationCard

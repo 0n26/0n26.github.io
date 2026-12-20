@@ -8,6 +8,7 @@ import {
 } from '../src/app/catalog-sort';
 import {
   buildRecommendations, deleteRecommendationFeedback, entryTasteWeight,
+  friendsShelfEmptyState,
   fetchRecommendationSignals, friendEntryWeight,
   normalizeRecommendationSignals, putRecommendationFeedback,
   type RecommendationSignals,
@@ -537,5 +538,22 @@ describe('catalog-sort', () => {
   it('по названию (русская локаль), исходный массив не мутируется', () => {
     expect(ids(sortCatalogItems(items, 'title'))).toEqual([2, 1, 3, 4]);
     expect(ids(items)).toEqual([1, 2, 3, 4]);
+  });
+});
+
+
+describe('friendsShelfEmptyState', () => {
+  it('нет друзей: текст про отсутствие друзей и переход «Найти друзей»', () => {
+    const empty = friendsShelfEmptyState(0);
+    expect(empty.title).toContain('нет друзей');
+    expect(empty.actionLabel).toBe('Найти друзей');
+    expect(empty.actionHref).toBe('/members');
+  });
+
+  it('друзья есть, но ничего не смотрят: другой текст, тот же переход', () => {
+    const empty = friendsShelfEmptyState(3);
+    expect(empty.title).toContain('ничего не смотрят');
+    expect(empty.actionLabel).toBe('Найти друзей');
+    expect(empty.actionHref).toBe('/members');
   });
 });
