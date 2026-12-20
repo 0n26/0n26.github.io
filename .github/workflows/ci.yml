@@ -1,9 +1,17 @@
 name: Pull request CI
 
+# Фронтенд-конвейер AnHub (решение Никиты 2026-12-20, Linear 0N2-166):
+# задача Linear -> ветка от свежего main -> verify (типы, тесты, сборка,
+# фокус-тесты) -> preview деплой PR на anhub-stage1 -> авто-merge squash
+# только при зелёных проверках, актуальной ветке и не draft. После merge
+# pages.yml деплоит оба зеркала и гоняет smoke production.
+# Красный тест или отставание ветки от main останавливают merge.
+# Метка no-auto-merge на PR отключает авто-merge (merge вручную).
+
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, edited, ready_for_review]
+    types: [opened, synchronize, reopened, edited, ready_for_review, labeled, unlabeled]
 
 permissions:
   contents: read
@@ -30,5 +38,122 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - name: Run all checks
+      - name: Run all checks (types, tests, production build)
         run: npm run check
+      - name: Cache Playwright Chromium
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - name: Install Chromium for focus tests
+        run: |
+          version=$(node -p "require('./package-lock.json').packages['node_modules/playwright-core'].version")
+          npx --yes "playwright@$version" install --with-deps chromium
+      - name: Focus tests (overlays, player menus)
+        run: npm run test:focus
+
+  preview:
+    needs: verify
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !startsWith(github.event.pull_request.head.ref, 'automation/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    # Preview общий (anhub-stage1): только этот origin разрешён gateway
+    # для CORS и OAuth callback, per-PR домен логин и каталог не даст.
+    concurrency:
+      group: preview-anhub-stage1
+      cancel-in-progress: false
+    environment:
+      name: cloudflare-preview
+      url: https://anhub-stage1.0n26.pages.dev
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          submodules: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Build the Cloudflare preview without 404.html
+        run: |
+          npm run build:cloudflare
+          test ! -e .cloudflare-dist/404.html
+          test ! -e .cloudflare-dist/catalog-index.json
+      - name: Deploy PR head to Cloudflare Pages preview
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ -z "$CLOUDFLARE_API_TOKEN" || -z "$CLOUDFLARE_ACCOUNT_ID" ]]; then
+            echo '::error::Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in Settings → Secrets and variables → Actions.'
+            exit 1
+          fi
+          npx --yes wrangler@4.176.0 pages deploy .cloudflare-dist \
+            --project-name=0n26 \
+            --branch=anhub-stage1 \
+            --commit-hash="$HEAD_SHA" \
+            --commit-message="Preview $HEAD_SHA from GitHub Actions"
+      - name: Smoke preview (shell and changelog)
+        run: |
+          for path in / /changelog; do
+            for attempt in 1 2 3 4 5; do
+              code=$(curl -s -o /dev/null -w '%{http_code}' "https://anhub-stage1.0n26.pages.dev$path")
+              [[ "$code" == 200 ]] && break
+              sleep 5
+            done
+            echo "preview $path -> $code"
+            [[ "$code" == 200 ]]
+          done
+      - name: Comment preview link on the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          marker='<!-- anhub-preview -->'
+          body="$marker
+          Preview этого PR: https://anhub-stage1.0n26.pages.dev (коммит \`$HEAD_SHA\`, проверки verify зелёные)."
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/comments" \
+            --jq "[.[] | select(.body | startswith(\"$marker\"))][0].id // empty")
+          if [[ -n "$id" ]]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" >/dev/null
+          else
+            gh pr comment "$PR_NUMBER" -R "$GITHUB_REPOSITORY" --body "$body"
+          fi
+
+  auto-merge:
+    needs: [verify, preview]
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !startsWith(github.event.pull_request.head.ref, 'automation/') &&
+      !contains(github.event.pull_request.labels.*.name, 'no-auto-merge')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Merge only an up-to-date branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          behind=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$HEAD_REF" --jq .behind_by)
+          echo "branch $HEAD_REF is behind main by $behind commits"
+          if [[ "$behind" != 0 ]]; then
+            gh pr comment "$PR_NUMBER" -R "$GITHUB_REPOSITORY" --body \
+              "Авто-merge остановлен: ветка отстаёт от main на $behind коммит(ов). Нужен rebase на свежий main и повторные проверки."
+            exit 1
+          fi
+          gh pr merge "$PR_NUMBER" -R "$GITHUB_REPOSITORY" \
+            --squash --match-head-commit "$HEAD_SHA"
