@@ -6,7 +6,7 @@ import {
   type MarketListing,
 } from '../src/app/economy';
 import { matchRoute, titleFor } from '../src/app/router';
-import { latestChangelogEntry } from '../src/app/changelog';
+import { CHANGELOG } from '../src/app/changelog';
 
 describe('economy formatting', () => {
   it('groups thousands and survives garbage', () => {
@@ -133,7 +133,7 @@ describe('economy routes and changelog', () => {
   });
 
   it('2.0.0 changelog draft describes the economy', () => {
-    const text = latestChangelogEntry().items.join('\n');
+    const text = CHANGELOG.find((entry) => entry.version === '2.0.0')!.items.join('\n');
     expect(text).toContain('Экономика на очках');
     expect(text).toContain('Магазин очков');
     expect(text).toContain('Инвентарь и карточки');
