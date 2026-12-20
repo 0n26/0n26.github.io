@@ -4,6 +4,7 @@ import {
   canModerateCommunity, createComment, createReport, createReview,
   deleteComment, deleteReview, fetchComments, fetchFeed, fetchReports,
   fetchReviews, formatFeedEvent, formatRelativeTime, normalizeComments,
+  normalizeCommentsPage,
   normalizeFeedPage, normalizeReports, normalizeReviews, normalizeToggle,
   resolveReport, reviewSummaryLabel, toggleFeedLike, toggleReviewHelpful,
   updateComment, updateReview,
@@ -163,12 +164,14 @@ describe('отзывы: нормализация и сводка', () => {
         },
       ],
       summary: { recommended: 7, notRecommended: 2 },
+      nextCursor: 'reviews-cursor-2',
       myReview: {
         id: 'r9', author: { id: 'u1', displayName: 'Никита', role: 'member' },
         recommended: true, body: 'Мой', spoiler: false,
       },
     });
     expect(data.summary).toEqual({ recommended: 7, notRecommended: 2 });
+    expect(data.nextCursor).toBe('reviews-cursor-2');
     expect(data.myReview?.id).toBe('r9');
     expect(data.items[0].helpful).toEqual({ count: 4, markedByMe: true });
     expect(data.items[1].helpful).toEqual({ count: 1, markedByMe: false });
@@ -208,6 +211,13 @@ describe('комментарии и жалобы: нормализация', () 
     });
     expect(items).toHaveLength(1);
     expect(items[0].spoiler).toBe(true);
+    const page = normalizeCommentsPage({
+      items: [{ id: 'c1', body: 'x', spoiler: false }],
+      nextCursor: 'comments-cursor-2',
+    });
+    expect(page.items).toHaveLength(1);
+    expect(page.nextCursor).toBe('comments-cursor-2');
+    expect(normalizeCommentsPage(null)).toEqual({ items: [], nextCursor: null });
   });
 
   it('жалобы со снапшотом цели', () => {
@@ -278,6 +288,9 @@ describe('API-маршруты контракта', () => {
     fetchMock.mockResolvedValue(jsonResponse({ items: [], summary: { recommended: 0, notRecommended: 0 }, myReview: null }));
     await fetchReviews(52991, 'new');
     expect(lastCall().url).toContain('/api/social/titles/52991/reviews?sort=new');
+    fetchMock.mockResolvedValue(jsonResponse({ items: [], summary: { recommended: 0, notRecommended: 0 }, myReview: null, nextCursor: null }));
+    await fetchReviews(52991, 'helpful', 'cur:2');
+    expect(lastCall().url).toContain('cursor=cur%3A2');
 
     fetchMock.mockResolvedValue(jsonResponse({
       review: { id: 'r1', recommended: true, body: 'Хорошо', spoiler: false },
@@ -304,9 +317,13 @@ describe('API-маршруты контракта', () => {
   });
 
   it('комментарии: список, создать, изменить, удалить', async () => {
-    fetchMock.mockResolvedValue(jsonResponse({ items: [] }));
-    await fetchComments(52991);
+    fetchMock.mockResolvedValue(jsonResponse({ items: [], nextCursor: 'c2' }));
+    const commentsPage = await fetchComments(52991);
+    expect(commentsPage.nextCursor).toBe('c2');
     expect(lastCall().url).toContain('/api/social/titles/52991/comments');
+    fetchMock.mockResolvedValue(jsonResponse({ items: [], nextCursor: null }));
+    await fetchComments(52991, 'cur:2');
+    expect(lastCall().url).toContain('cursor=cur%3A2');
 
     fetchMock.mockResolvedValue(jsonResponse({
       comment: { id: 'c1', body: 'Привет', spoiler: false },
