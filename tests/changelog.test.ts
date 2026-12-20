@@ -5,14 +5,14 @@ import {
 } from '../src/app/changelog';
 
 describe('changelog data', () => {
-  it('next release is preview on top, 2.0.0 released below it', () => {
+  it('2.1.0 released on top, 2.0.0 released below it', () => {
     const latest = latestChangelogEntry();
-    expect(latest.version).toBe('2.0.1');
-    expect(latest.status).toBe('preview');
-    expect(latest.date).toBeNull();
-    // Версия приложения меняется только с релизом, не с preview-записью.
-    expect(APP_VERSION).toBe('2.0.0');
-    expect(APP_VERSION_LABEL).toBe('AnHub 2.0.0');
+    expect(latest.version).toBe('2.1.0');
+    expect(latest.status).toBe('released');
+    expect(latest.date).toBe('2026-12-20');
+    // Подпись версии совпадает с последним релизом (тег v2.1.0).
+    expect(APP_VERSION).toBe('2.1.0');
+    expect(APP_VERSION_LABEL).toBe('AnHub 2.1.0');
     const released = CHANGELOG[1];
     expect(released.version).toBe('2.0.0');
     expect(released.status).toBe('released');

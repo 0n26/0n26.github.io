@@ -18,9 +18,9 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: readonly ChangelogEntry[] = [
   {
-    version: '2.0.1',
-    date: null,
-    status: 'preview',
+    version: '2.1.0',
+    date: '2026-12-20',
+    status: 'released',
     title: 'Каталог: полнота и качество матчинга',
     items: [
       'Каталог догружается быстрее: начальное перечисление источников больше не встаёт в ожидании ежечасного расписания, фазы загрузки идут по трафику и каждые полчаса.',
