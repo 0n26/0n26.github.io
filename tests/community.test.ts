@@ -136,6 +136,52 @@ describe('текст событий ленты', () => {
       .toBe('новая активность');
   });
 
+  it('старые покупки: код товара заменяется подписью, код в текст не попадает', () => {
+    // Старое событие ленты: в payload только причина журнала shop:<itemId>.
+    const page = normalizeFeedPage({
+      items: [{
+        id: 'purchase:1', type: 'purchase',
+        actor: { id: 'u2', displayName: 'Аня', role: 'member' },
+        payload: { reason: 'shop:card-pack', price: 200 },
+        createdAt: '2026-12-19T10:00:00Z',
+        likes: { count: 0, likedByMe: false },
+      }],
+    });
+    const text = formatFeedEvent(page.items[0]);
+    expect(text).toBe('купил(а) в магазине «Набор карточек» · 200 очк.');
+    expect(text).not.toContain('shop:');
+    expect(text).not.toContain('card-pack');
+    // Остальные товары магазина и площадки подписываются так же.
+    expect(formatFeedEvent({ type: 'purchase', payload: { reason: 'shop:bg-frieren', price: 500 } }))
+      .toBe('купил(а) в магазине «Фон: Фрирен» · 500 очк.');
+    expect(formatFeedEvent({ type: 'purchase', payload: { reason: 'shop:showcase-slot', price: 1000 } }))
+      .toContain('«Слот витрины»');
+    expect(formatFeedEvent({ type: 'purchase', payload: { reason: 'market:buy:frame-neon', price: 250 } }))
+      .toBe('купил(а) на площадке «Рамка: неон» · 250 очк.');
+    // Неизвестный код: общая фраза, кода в тексте нет и рендер не падает.
+    const unknown = formatFeedEvent({
+      type: 'purchase', payload: { reason: 'shop:future-thing', price: 10 },
+    });
+    expect(unknown).toBe('совершил(а) покупку в магазине · 10 очк.');
+    expect(unknown).not.toContain('future-thing');
+    const unknownMarket = formatFeedEvent({
+      type: 'purchase', payload: { reason: 'market:buy:card:52991:5', price: 10 },
+    });
+    expect(unknownMarket).toBe('совершил(а) покупку на площадке · 10 очк.');
+    expect(unknownMarket).not.toContain('52991');
+    // Человеческое имя товара в payload по-прежнему показывается.
+    expect(formatFeedEvent({
+      type: 'purchase', payload: { reason: 'shop_buy', name: 'Набор карточек', price: 200 },
+    })).toContain('«Набор карточек»');
+    // Код вместо имени карточки/предмета не утекает в подпись.
+    expect(formatFeedEvent({
+      type: 'card', payload: { cardNo: 2, source: 'card_pack', name: 'shop:card-pack' },
+    })).toBe('получил(а) карточку №2');
+    expect(formatFeedEvent({
+      type: 'craft', payload: { itemId: 'badge-1', name: 'craft:set:52991' },
+    })).toBe('скрафтил(а) предмет');
+  });
+
   it('относительное время по-русски', () => {
     const now = new Date('2026-12-20T12:00:00Z');
     expect(formatRelativeTime('2026-12-20T11:59:30Z', now)).toBe('только что');
