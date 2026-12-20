@@ -50,7 +50,10 @@ Vite + Preact + TypeScript, Chakra UI 3 и Video.js React через `preact/com
   `src/app/community.ts` (типы событий list_status/episodes/score/
   achievement/level/purchase/card/craft, titleName/posterUrl ленты всегда
   null — название и постер из локального кэша каталога по titleId, ID
-  событий с двоеточиями только через encodeURIComponent), страница
+  событий с двоеточиями только через encodeURIComponent; покупка несёт
+  только код причины `shop:<itemId>`/`market:buy:<itemKey>` — подпись
+  товара восстанавливается при чтении по `SHOP_ITEM_LABELS` в
+  `src/app/economy.ts`, внутренние коды участнику не показываются), страница
   `/feed` и жалобы `/admin/reports` (moderator+) — ленивые чанки,
   отзывы/комментарии на тайтле — ленивый `src/ui/TitleCommunity.tsx`.
   Персонажи тайтла: клиент `src/app/characters.ts`

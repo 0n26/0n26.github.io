@@ -23,6 +23,7 @@
 import { apiRequest, friendlyError, type Role } from './api';
 import { normalizeRole } from './admin';
 import { listStatusLabel } from './social';
+import { shopItemLabel } from './economy';
 
 export interface CommunityActor {
   id: string;
@@ -416,10 +417,14 @@ export function formatFeedEvent(event: Pick<FeedEvent, 'type' | 'payload'>): str
   const episodes = payloadNum(payload, 'episodes', 'episodesWatched');
   const level = payloadNum(payload, 'level', 'newLevel', 'new_level');
   const xp = payloadNum(payload, 'xp');
-  const name = payloadStr(
+  const rawName = payloadStr(
     payload, 'name', 'title', 'achievementTitle', 'achievement_title',
     'itemName', 'item_name', 'cardName', 'card_name', 'badgeName',
   );
+  // Внутренние коды вида shop:card-pack / card_pack участнику не показываем:
+  // такое «имя» считаем отсутствующим, ветка события даст общую подпись.
+  const name = rawName && !/^[a-z0-9]+(?:[:_-][a-z0-9]+)+$/i.test(rawName.trim())
+    ? rawName : null;
 
   if (type === 'list_status' || type.includes('list') || type === 'status') {
     const parts = ['обновил(а) список'];
@@ -463,15 +468,30 @@ export function formatFeedEvent(event: Pick<FeedEvent, 'type' | 'payload'>): str
   }
   if (type === 'purchase' || type.includes('purchase') || type.includes('shop')
     || type.includes('buy') || type.includes('market')) {
-    const reason = payloadStr(payload, 'reason');
+    // Старые и новые события несут только код причины журнала:
+    // shop:<itemId> (магазин) или market:buy:<itemKey> (площадка).
+    // Подпись товара восстанавливаем по коду при чтении, сам код в UI
+    // не попадает; неизвестный товар — общая фраза без кода.
+    const reason = payloadStr(payload, 'reason', 'itemId', 'item_id', 'itemKey', 'item_key');
     const price = payloadNum(payload, 'price');
-    // reason показываем, только если это человеческий текст, а не код вида shop_buy.
-    const humanReason = reason && !/^[a-z0-9_]+$/i.test(reason) ? reason : null;
-    const parts = [humanReason
-      ? `купил(а) в магазине «${humanReason}»`
-      : name
-        ? `купил(а) в магазине «${name}»`
-        : 'совершил(а) покупку в магазине'];
+    let place = 'в магазине';
+    let itemId: string | null = null;
+    if (reason?.startsWith('market:buy:')) {
+      place = 'на площадке';
+      itemId = reason.slice('market:buy:'.length);
+    } else if (reason?.startsWith('shop:')) {
+      itemId = reason.slice('shop:'.length);
+    } else if (reason && shopItemLabel(reason)) {
+      itemId = reason;
+    }
+    // Человеческий reason (если backend когда-нибудь пришлёт текст) тоже
+    // годится в подпись, код вида shop_buy — нет.
+    const humanReason = reason && !itemId
+      && !/^[a-z0-9]+(?:[:_-][a-z0-9]+)*$/i.test(reason.trim()) ? reason : null;
+    const label = shopItemLabel(itemId) ?? name ?? humanReason;
+    const parts = [label
+      ? `купил(а) ${place} «${label}»`
+      : `совершил(а) покупку ${place}`];
     if (price !== null && price > 0) parts.push(`${Math.floor(price)} очк.`);
     return parts.join(' · ');
   }
