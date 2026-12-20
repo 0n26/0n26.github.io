@@ -21,11 +21,12 @@ export function parseCatalogSort(value: string | null | undefined): CatalogSort 
     : 'default';
 }
 
+// Один Collator на модуль: localeCompare с опциями на каждое сравнение
+// сортировал 24k карточек секунды, готовый коллатор — десятки миллисекунд.
+const titleCollator = new Intl.Collator('ru', { sensitivity: 'base', numeric: true });
+
 function compareTitle(a: CanonicalTitle, b: CanonicalTitle): number {
-  const byName = titleName(a.titles).localeCompare(titleName(b.titles), 'ru', {
-    sensitivity: 'base',
-    numeric: true,
-  });
+  const byName = titleCollator.compare(titleName(a.titles), titleName(b.titles));
   return byName !== 0 ? byName : a.shikimoriId - b.shikimoriId;
 }
 

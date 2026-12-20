@@ -4,9 +4,9 @@
 // Почему IndexedDB, а не Cache Storage (как оболочка и постеры в SW):
 // снимок — структурированные данные (тысячи карточек), по которым клиент
 // сам ищет, фильтрует и листает; Cache Storage хранит HTTP-ответы по URL
-// и годится для страниц/картинок, но не для запроса по данным. Одна запись
-// IndexedDB заменяется атомарно одним put: читатель никогда не видит
-// полуобновлённый каталог. Постеры остаются в SW-кэше anhub-posters-v1,
+// и годится для страниц/картинок, но не для запроса по данным. Карточки и метаданные
+// пишутся одной транзакцией: читатель никогда не видит полуобновлённый
+// каталог, а дельта трогает только изменившиеся карточки. Постеры остаются в SW-кэше anhub-posters-v1,
 // страницы тайтла/расписания — в SW-кэше anhub-catalog-v1 (офлайн-запасной
 // путь), stream/auth/admin/видео не кэшируются нигде.
 //
@@ -15,9 +15,11 @@
 // интерфейс его не показывает и не читает.
 import { ApiError } from './api';
 import {
-  fetchCatalogSnapshot, fetchCatalogVersion,
-  type CanonicalTitle, type CatalogSnapshotResponse, type CatalogVersionResponse,
+  fetchCatalogDelta, fetchCatalogSnapshot, fetchCatalogVersion,
+  type CanonicalTitle, type CatalogDeltaResponse, type CatalogSnapshotResponse,
+  type CatalogVersionResponse,
 } from './catalog';
+import { catalogIndexFor, fuzzyPositions, searchTokens } from './catalog-index';
 
 /** Локальная копия снимка каталога целиком. */
 export interface CatalogSnapshotData {
@@ -101,12 +103,97 @@ export function normalizeStoredSnapshot(raw: unknown): CatalogSnapshotData | nul
 export interface CatalogSnapshotStore {
   read(): Promise<CatalogSnapshotData | null>;
   write(snapshot: CatalogSnapshotData): Promise<void>;
+  /** Записать только изменившиеся карточки дельты и метаданные версии. */
+  writeDelta?(snapshot: CatalogSnapshotData, delta: CatalogDeltaResponse): Promise<void>;
+}
+
+/**
+ * Применение дельты к локальной копии. Чистая функция: любая нестыковка
+ * цепочки версий, счётчиков, дублей или итогового total — null, вызывающий
+ * уходит в полную загрузку, старая копия не трогается. Порядок: существующие
+ * карточки сохраняют позицию, удалённые вырезаются, новые добавляются в
+ * конец в порядке шагов.
+ */
+export function applyCatalogDelta(
+  local: CatalogSnapshotData,
+  delta: CatalogDeltaResponse | null | undefined,
+  storedAt = new Date().toISOString(),
+): CatalogSnapshotData | null {
+  if (!delta || delta.status !== 'ok' || !Array.isArray(delta.steps)) return null;
+  if (delta.fromVersion !== local.version) return null;
+  const toVersion = normalizeCatalogVersion(delta.toVersion);
+  if (toVersion === null || toVersion <= local.version) return null;
+  if (normalizeCatalogVersion(delta.version) !== toVersion) return null;
+  const byId = new Map(local.items.map((item) => [item.shikimoriId, item]));
+  const order = local.items.map((item) => item.shikimoriId);
+  let expectedFrom = local.version;
+  for (const step of delta.steps) {
+    if (!step || step.fromVersion !== expectedFrom
+      || !Array.isArray(step.upserts) || !Array.isArray(step.deletedIds)
+      || step.upsertCount !== step.upserts.length
+      || step.deletedCount !== step.deletedIds.length) return null;
+    const upsertIds = new Set<number>();
+    for (const item of step.upserts) {
+      if (!item || typeof item.shikimoriId !== 'number' || !item.titles
+        || upsertIds.has(item.shikimoriId)) return null;
+      upsertIds.add(item.shikimoriId);
+    }
+    const deletedIds = new Set(step.deletedIds);
+    if (deletedIds.size !== step.deletedIds.length
+      || step.deletedIds.some((id) => typeof id !== 'number' || upsertIds.has(id))) return null;
+    for (const id of step.deletedIds) {
+      if (byId.delete(id)) order.splice(order.indexOf(id), 1);
+    }
+    for (const item of step.upserts) {
+      if (!byId.has(item.shikimoriId)) order.push(item.shikimoriId);
+      byId.set(item.shikimoriId, item);
+    }
+    expectedFrom = step.toVersion;
+  }
+  if (expectedFrom !== toVersion) return null;
+  const items = order.map((id) => byId.get(id)!).filter(Boolean);
+  if (typeof delta.total !== 'number' || items.length !== delta.total) return null;
+  return {
+    version: toVersion,
+    builtAt: typeof delta.builtAt === 'string' ? delta.builtAt : local.builtAt,
+    sources: Array.isArray(delta.sources)
+      ? delta.sources.filter((source) => typeof source === 'string') : local.sources,
+    degraded: Array.isArray(delta.degraded)
+      ? delta.degraded.filter((source) => typeof source === 'string') : local.degraded,
+    total: delta.total,
+    items,
+    storedAt,
+  };
 }
 
 const DB_NAME = 'anhub-catalog';
-const DB_VERSION = 1;
-const STORE_NAME = 'snapshot';
+const DB_VERSION = 2;
+const LEGACY_STORE_NAME = 'snapshot';
+const TITLES_STORE_NAME = 'titles';
+const META_STORE_NAME = 'meta';
 const RECORD_KEY = 'current';
+
+interface CatalogMetaRecord {
+  version: number;
+  builtAt: string | null;
+  sources: string[];
+  degraded: string[];
+  total: number;
+  order: number[];
+  storedAt: string;
+}
+
+function metaOf(snapshot: CatalogSnapshotData): CatalogMetaRecord {
+  return {
+    version: snapshot.version,
+    builtAt: snapshot.builtAt,
+    sources: snapshot.sources,
+    degraded: snapshot.degraded,
+    total: snapshot.total,
+    order: snapshot.items.map((item) => item.shikimoriId),
+    storedAt: snapshot.storedAt,
+  };
+}
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -115,9 +202,26 @@ function openDb(): Promise<IDBDatabase> {
       return;
     }
     const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = () => {
-      if (!request.result.objectStoreNames.contains(STORE_NAME)) {
-        request.result.createObjectStore(STORE_NAME);
+    request.onupgradeneeded = (event) => {
+      const db = request.result;
+      const tx = request.transaction;
+      if (!db.objectStoreNames.contains(TITLES_STORE_NAME)) {
+        db.createObjectStore(TITLES_STORE_NAME, { keyPath: 'shikimoriId' });
+      }
+      if (!db.objectStoreNames.contains(META_STORE_NAME)) {
+        db.createObjectStore(META_STORE_NAME);
+      }
+      // Миграция v1: одна запись current раскладывается по карточкам и
+      // метаданным в той же upgrade-транзакции, старая копия не теряется.
+      if (event.oldVersion < 2 && tx && db.objectStoreNames.contains(LEGACY_STORE_NAME)) {
+        const legacy = tx.objectStore(LEGACY_STORE_NAME).get(RECORD_KEY);
+        legacy.onsuccess = () => {
+          const snapshot = normalizeStoredSnapshot(legacy.result);
+          if (!snapshot) return;
+          const titles = tx.objectStore(TITLES_STORE_NAME);
+          for (const item of snapshot.items) titles.put(item);
+          tx.objectStore(META_STORE_NAME).put(metaOf(snapshot), RECORD_KEY);
+        };
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -133,21 +237,42 @@ function idbRequest<T>(request: IDBRequest<T>): Promise<T> {
   });
 }
 
+function txDone(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB tx failed'));
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB tx aborted'));
+  });
+}
+
 /**
- * IndexedDB-хранилище: одна запись на весь снимок. Сбой IndexedDB (приватный
- * режим, квота, блокировка) не роняет каталог: read отдаёт null, write
- * молча не сохраняет — экран работает на скачанном снимке из памяти, а
- * офлайн в таком браузере честно недоступен.
+ * IndexedDB-хранилище v2: карточки по shikimoriId + метаданные с порядком.
+ * Полная замена и дельта — одна транзакция на оба store, читатель видит
+ * либо старую, либо новую версию целиком. Сбой IndexedDB (приватный режим,
+ * квота, блокировка) не роняет каталог: read отдаёт null, write молча не
+ * сохраняет — экран работает на снимке из памяти. Копия также держится в
+ * памяти вкладки: переходы Каталог/Рекомендации/Лента не перечитывают и
+ * не десериализуют весь каталог заново.
  */
 export function createIndexedDbCatalogStore(): CatalogSnapshotStore {
+  let memory: CatalogSnapshotData | null = null;
   return {
     async read() {
+      if (memory) return memory;
       try {
         const db = await openDb();
         try {
-          const tx = db.transaction(STORE_NAME, 'readonly');
-          const raw = await idbRequest(tx.objectStore(STORE_NAME).get(RECORD_KEY));
-          return normalizeStoredSnapshot(raw);
+          const tx = db.transaction([TITLES_STORE_NAME, META_STORE_NAME], 'readonly');
+          const [meta, titles] = await Promise.all([
+            idbRequest(tx.objectStore(META_STORE_NAME).get(RECORD_KEY)) as Promise<CatalogMetaRecord | undefined>,
+            idbRequest(tx.objectStore(TITLES_STORE_NAME).getAll()) as Promise<CanonicalTitle[]>,
+          ]);
+          if (!meta || !Array.isArray(meta.order)) return null;
+          const byId = new Map(titles.map((item) => [item.shikimoriId, item]));
+          const items = meta.order.map((id) => byId.get(id)).filter(Boolean) as CanonicalTitle[];
+          if (items.length !== meta.total || items.length !== titles.length) return null;
+          memory = normalizeStoredSnapshot({ ...meta, items });
+          return memory;
         } finally {
           db.close();
         }
@@ -156,16 +281,36 @@ export function createIndexedDbCatalogStore(): CatalogSnapshotStore {
       }
     },
     async write(snapshot) {
+      memory = snapshot;
       try {
         const db = await openDb();
         try {
-          const tx = db.transaction(STORE_NAME, 'readwrite');
-          await idbRequest(tx.objectStore(STORE_NAME).put(snapshot, RECORD_KEY));
-          await new Promise<void>((resolve, reject) => {
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => reject(tx.error ?? new Error('IndexedDB tx failed'));
-            tx.onabort = () => reject(tx.error ?? new Error('IndexedDB tx aborted'));
-          });
+          const tx = db.transaction([TITLES_STORE_NAME, META_STORE_NAME], 'readwrite');
+          const titles = tx.objectStore(TITLES_STORE_NAME);
+          titles.clear();
+          for (const item of snapshot.items) titles.put(item);
+          tx.objectStore(META_STORE_NAME).put(metaOf(snapshot), RECORD_KEY);
+          await txDone(tx);
+        } finally {
+          db.close();
+        }
+      } catch {
+        /* квота/приватный режим: снимок останется только в памяти вкладки */
+      }
+    },
+    async writeDelta(snapshot, delta) {
+      memory = snapshot;
+      try {
+        const db = await openDb();
+        try {
+          const tx = db.transaction([TITLES_STORE_NAME, META_STORE_NAME], 'readwrite');
+          const titles = tx.objectStore(TITLES_STORE_NAME);
+          for (const step of delta.steps) {
+            for (const id of step.deletedIds) titles.delete(id);
+            for (const item of step.upserts) titles.put(item);
+          }
+          tx.objectStore(META_STORE_NAME).put(metaOf(snapshot), RECORD_KEY);
+          await txDone(tx);
         } finally {
           db.close();
         }
@@ -192,47 +337,12 @@ export interface LocalCatalogFilters {
   status?: string;
 }
 
-function searchTokens(text: string): string[] {
-  return text.toLowerCase().replace(/ё/g, 'е').split(/[^a-zа-я0-9]+/i).filter(Boolean);
-}
-
-/** Расстояние Левенштейна с ранним выходом за пределом опечаток. */
-function editDistanceWithin(a: string, b: string, limit: number): boolean {
-  if (Math.abs(a.length - b.length) > limit) return false;
-  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i++) {
-    const row = [i];
-    let rowMin = i;
-    for (let j = 1; j <= b.length; j++) {
-      row[j] = Math.min(prev[j] + 1, row[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-      rowMin = Math.min(rowMin, row[j]);
-    }
-    if (rowMin > limit) return false;
-    prev = row;
-  }
-  return prev[b.length] <= limit;
-}
-
-/**
- * Запрос с опечатками: каждое слово запроса совпадает со словом названия
- * точно, префиксом или с 1 опечаткой (2 — для слов от 8 букв). Короткие
- * слова (<4 букв) опечаток не терпят: иначе «кот» находил бы половину каталога.
- */
-function matchesWithTypos(title: CanonicalTitle, queryTokens: string[]): boolean {
-  const titleTokens = [title.titles.ru, title.titles.en, title.titles.original]
-    .flatMap((t) => (t ? searchTokens(t) : []));
-  return queryTokens.every((queryToken) => titleTokens.some((titleToken) => {
-    if (titleToken.startsWith(queryToken)) return true;
-    if (queryToken.length < 4) return false;
-    return editDistanceWithin(queryToken, titleToken, queryToken.length >= 8 ? 2 : 1);
-  }));
-}
-
 /**
  * Поиск и фильтры по локальной копии с той же семантикой, что backend
  * /index и /search: q — подстрока без учёта регистра в ru/en/original,
  * год — равенство, тип/статус/жанр — равенство без учёта регистра.
- * Порядок — порядок снимка, как в ответах backend.
+ * Порядок — порядок снимка, как в ответах backend. Названия нормализует
+ * поисковый индекс один раз на снимок (catalog-index.ts).
  * Если точный поиск пуст, второй проход ищет с опечатками по словам
  * названия («фрирн» находит Фрирен): точные результаты опечатки не
  * разбавляют, а пустой экран при одной опечатке больше не тупик.
@@ -246,20 +356,28 @@ export function filterCatalogItems(
   const type = filters.type?.toLowerCase() ?? null;
   const genre = filters.genre?.toLowerCase() ?? null;
   const status = filters.status?.toLowerCase() ?? null;
-  const passesFilters = (title: CanonicalTitle) => {
-    if (year !== null && title.year !== year) return false;
-    if (type && title.type?.toLowerCase() !== type) return false;
-    if (genre && !title.genres.some((g) => g.toLowerCase() === genre)) return false;
-    if (status && title.status?.toLowerCase() !== status) return false;
+  const index = catalogIndexFor(items);
+  const passes = (position: number) => {
+    const entry = index.entries[position];
+    if (year !== null && entry.title.year !== year) return false;
+    if (type && entry.type !== type) return false;
+    if (genre && !entry.genres.has(genre)) return false;
+    if (status && entry.status !== status) return false;
     return true;
   };
-  const exact = items.filter((title) => passesFilters(title)
-    && (!q || [title.titles.ru, title.titles.en, title.titles.original]
-      .some((t) => t?.toLowerCase().includes(q))));
+  const exact: CanonicalTitle[] = [];
+  index.entries.forEach((entry, position) => {
+    if (passes(position) && (!q || entry.haystacks.some((name) => name.includes(q)))) {
+      exact.push(entry.title);
+    }
+  });
   if (!q || exact.length > 0) return exact;
   const queryTokens = searchTokens(q);
   if (queryTokens.length === 0) return exact;
-  return items.filter((title) => passesFilters(title) && matchesWithTypos(title, queryTokens));
+  const positions = fuzzyPositions(index, queryTokens);
+  return index.entries
+    .filter((_, position) => positions.has(position) && passes(position))
+    .map((entry) => entry.title);
 }
 
 // --- синхронизация: проверка версии и фоновое обновление ---
@@ -268,6 +386,7 @@ export interface CatalogSyncDeps {
   store: CatalogSnapshotStore;
   fetchVersion?: () => Promise<CatalogVersionResponse>;
   fetchSnapshot?: () => Promise<CatalogSnapshotResponse>;
+  fetchDelta?: (fromVersion: number) => Promise<CatalogDeltaResponse>;
   /** navigator.onLine в момент сбоя: отличает офлайн от ошибки сервера. */
   isOnline?: () => boolean;
   onStatus?: (status: CatalogCacheStatus) => void;
@@ -308,8 +427,8 @@ function failureState(error: unknown, isOnline: () => boolean): 'offline' | 'sta
  * Проверка версии и обновление локальной копии.
  *
  * Локальная копия (если есть) остаётся на экране весь процесс: сначала
- * лёгкий запрос версии, при новой версии — скачивание снимка фоном и
- * атомарная замена записи IndexedDB. Ошибка сети/500 на любом шаге копию
+ * лёгкий запрос версии, при новой версии — дельта изменившихся карточек
+ * (или полный снимок фоном) и атомарная замена в IndexedDB. Ошибка сети/500 на любом шаге копию
  * не теряет и не портит: состояние offline/stale, следующая проверка
  * повторит. Версия сервера ниже локальной (eventual consistency KV,
  * откат) копию не даунгрейдит. 401 — сессия истекла: ошибка возвращается
@@ -321,6 +440,7 @@ export async function syncCatalogSnapshot(
 ): Promise<CatalogSyncResult> {
   const fetchVersion = deps.fetchVersion ?? fetchCatalogVersion;
   const fetchSnapshot = deps.fetchSnapshot ?? fetchCatalogSnapshot;
+  const fetchDelta = deps.fetchDelta ?? fetchCatalogDelta;
   const isOnline = deps.isOnline
     ?? (() => typeof navigator === 'undefined' || navigator.onLine);
   const emit = (status: CatalogCacheStatus) => deps.onStatus?.(status);
@@ -351,6 +471,28 @@ export async function syncCatalogSnapshot(
   }
 
   emit(statusOf(local ? 'updating' : 'loading', local, remoteVersion));
+  // Сначала дельта: изменившиеся карточки вместо всего снимка. Любой
+  // отказ дельты (история кончилась, слишком большая, битая форма) —
+  // честный откат на полную загрузку частями ниже.
+  if (local && typeof remote.deltaFromVersion === 'number'
+    && remote.deltaFromVersion <= local.version) {
+    try {
+      const delta = await fetchDelta(local.version);
+      const applied = applyCatalogDelta(local, delta);
+      if (applied && applied.version >= (remoteVersion ?? applied.version)) {
+        if (deps.store.writeDelta) await deps.store.writeDelta(applied, delta);
+        else await deps.store.write(applied);
+        const status = statusOf('current', applied, applied.version);
+        emit(status);
+        return { snapshot: applied, status, error: null };
+      }
+    } catch (error) {
+      if (isUnauthorized(error)) {
+        return { snapshot: local, status: statusOf('unavailable', local), error };
+      }
+      /* дельта недоступна: полная загрузка ниже */
+    }
+  }
   let downloaded: CatalogSnapshotData | null;
   try {
     downloaded = snapshotFromResponse(await fetchSnapshot());

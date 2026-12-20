@@ -304,6 +304,33 @@ export interface CatalogVersionResponse {
   degraded?: string[];
   /** Число частей снимка ~512 КБ; null/нет — старый backend одним ответом. */
   parts?: number | null;
+  /** Самая старая версия, от которой backend может отдать цепочку дельт. */
+  deltaFromVersion?: number | null;
+}
+
+export interface CatalogDeltaStep {
+  fromVersion: number;
+  toVersion: number;
+  upsertCount: number;
+  deletedCount: number;
+  upserts: CanonicalTitle[];
+  deletedIds: number[];
+}
+
+export interface CatalogDeltaResponse {
+  status: 'ok' | 'up_to_date' | 'full_required' | string;
+  fromVersion: number;
+  toVersion: number;
+  version: number;
+  builtAt: string | null;
+  total: number;
+  sources?: string[];
+  degraded?: string[];
+  deltaFromVersion?: number | null;
+  steps: CatalogDeltaStep[];
+  upsertCount?: number;
+  deletedCount?: number;
+  reason?: string;
 }
 
 /** Снимок каталога (карточки без описаний); part/parts — при загрузке частями. */
@@ -325,6 +352,14 @@ export interface CatalogSnapshotResponse {
  */
 export function fetchCatalogVersion(): Promise<CatalogVersionResponse> {
   return apiRequest<CatalogVersionResponse>('/api/catalog/version', { auth: true });
+}
+
+/** Дельта снимка от локальной версии: только изменившиеся карточки. */
+export function fetchCatalogDelta(fromVersion: number): Promise<CatalogDeltaResponse> {
+  return apiRequest<CatalogDeltaResponse>(
+    `/api/catalog/delta?fromVersion=${encodeURIComponent(String(fromVersion))}`,
+    { auth: true },
+  );
 }
 
 async function fetchSnapshotPart(part: number, version?: number | string): Promise<CatalogSnapshotResponse> {
@@ -350,7 +385,7 @@ async function fetchSnapshotPart(part: number, version?: number | string): Promi
  * Снимок целиком для IndexedDB частями ~512 КБ; вызывается только при
  * новой версии. Весь снимок одним ответом на выросшем каталоге убивал
  * воркер по CPU (502 snapshot): backend режет части из сырого KV-текста
- * без парсинга, клиент собирает их последовательно и проверяет, что все
+ * без парсинга, клиент собирает их ограниченно параллельно и проверяет, что все
  * части одной версии. Смена версии посреди загрузки — один рестарт.
  * Старый backend без частей отвечает целым снимком на ?part=0 — принимаем.
  */
@@ -360,27 +395,45 @@ export async function fetchCatalogSnapshot(): Promise<CatalogSnapshotResponse> {
     if (first.part !== 0 || typeof first.parts !== 'number' || first.parts < 1) {
       return first; // старый backend: весь снимок одним ответом
     }
-    const items = [...first.items];
+    // Части качаем ограниченно параллельно: последовательные 38 запросов
+    // платили RTT каждой части, а безлимитная параллельность устроила бы
+    // шторм воркеру. Порядок сборки сохраняется по номеру части.
+    const chunks: CatalogSnapshotResponse[] = [first];
     let changed = false;
-    for (let part = 1; part < first.parts; part += 1) {
-      try {
-        const chunk = await fetchSnapshotPart(part, first.version);
-        if (chunk.part !== part || chunk.parts !== first.parts
-          || String(chunk.version) !== String(first.version)
-          || !Array.isArray(chunk.items)) {
-          changed = true;
-          break;
+    let nextPart = 1;
+    const worker = async () => {
+      while (!changed && nextPart < first.parts!) {
+        const part = nextPart;
+        nextPart += 1;
+        try {
+          const chunk = await fetchSnapshotPart(part, first.version);
+          if (chunk.part !== part || chunk.parts !== first.parts
+            || String(chunk.version) !== String(first.version)
+            || !Array.isArray(chunk.items)) {
+            changed = true;
+            return;
+          }
+          chunks[part] = chunk;
+        } catch (error) {
+          if (error instanceof ApiError && error.code === 'snapshot_changed') {
+            changed = true;
+            return;
+          }
+          throw error;
         }
-        items.push(...chunk.items);
-      } catch (error) {
-        if (error instanceof ApiError && error.code === 'snapshot_changed') {
-          changed = true;
-          break;
-        }
-        throw error;
       }
+    };
+    await Promise.all(Array.from(
+      { length: Math.min(4, Math.max(0, first.parts - 1)) },
+      () => worker(),
+    ));
+    if (!changed) {
+      const items = chunks.flatMap((chunk) => chunk.items);
+      if (typeof first.total === 'number' && items.length !== first.total) {
+        throw new Error('snapshot parts total mismatch');
+      }
+      return { ...first, items };
     }
-    if (!changed) return { ...first, items };
     if (restart >= 1) throw new Error('snapshot version changed during download');
   }
 }

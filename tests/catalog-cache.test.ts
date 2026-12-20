@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../src/app/api';
 import type { CanonicalTitle } from '../src/app/catalog';
 import {
-  catalogCacheStatusLabel, filterCatalogItems, normalizeCatalogVersion,
+  applyCatalogDelta, catalogCacheStatusLabel, filterCatalogItems, normalizeCatalogVersion,
   normalizeStoredSnapshot, snapshotFromResponse, syncCatalogSnapshot,
   type CatalogSnapshotData, type CatalogSnapshotStore,
 } from '../src/app/catalog-cache';
@@ -245,5 +245,58 @@ describe('catalog-cache: индикатор', () => {
     expect(label('checking', 110)).toContain('v110');
     expect(label('loading', null)).toBe('Загружаем каталог…');
     expect(label('unavailable', null)).toBeNull();
+  });
+});
+
+
+describe('catalog-cache: дельты снимка', () => {
+  const delta = {
+    status: 'ok', fromVersion: 110, toVersion: 111, version: 111,
+    builtAt: '2026-12-20T00:00:00.000Z', total: 2, sources: [], degraded: [],
+    deltaFromVersion: 110, upsertCount: 1, deletedCount: 1,
+    steps: [{
+      fromVersion: 110, toVersion: 111, upsertCount: 1, deletedCount: 1,
+      upserts: [title({ shikimoriId: 3, titles: { ru: 'Новое', en: null, original: null } })],
+      deletedIds: [1],
+    }],
+  };
+
+  it('применяет upsert/delete и сохраняет порядок существующих', () => {
+    const local = snapshot(110, [title({}), title({ shikimoriId: 2 })]);
+    const applied = applyCatalogDelta(local, delta as never);
+    expect(applied?.version).toBe(111);
+    expect(applied?.items.map((item) => item.shikimoriId)).toEqual([2, 3]);
+  });
+
+  it('битая цепочка или total не применяются', () => {
+    const local = snapshot(110, [title({}), title({ shikimoriId: 2 })]);
+    expect(applyCatalogDelta(local, { ...delta, total: 3 } as never)).toBeNull();
+    expect(applyCatalogDelta(local, { ...delta, fromVersion: 109 } as never)).toBeNull();
+  });
+
+  it('sync сначала берёт дельту и не качает полный снимок', async () => {
+    const local = snapshot(110, [title({}), title({ shikimoriId: 2 })]);
+    const mem = memoryStore(local);
+    const fetchSnapshot = vi.fn(async () => snapshotResponse(111));
+    const result = await syncCatalogSnapshot(local, {
+      store: mem.store,
+      fetchVersion: async () => ({ ...versionResponse(111), deltaFromVersion: 110 }),
+      fetchDelta: async () => delta as never,
+      fetchSnapshot,
+    });
+    expect(result.snapshot?.version).toBe(111);
+    expect(mem.stored?.items.map((item) => item.shikimoriId)).toEqual([2, 3]);
+    expect(fetchSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('full_required честно откатывается на полный снимок', async () => {
+    const local = snapshot(110);
+    const result = await syncCatalogSnapshot(local, {
+      store: memoryStore(local).store,
+      fetchVersion: async () => ({ ...versionResponse(111), deltaFromVersion: 100 }),
+      fetchDelta: async () => ({ ...delta, status: 'full_required', steps: [] }) as never,
+      fetchSnapshot: async () => snapshotResponse(111),
+    });
+    expect(result.snapshot?.version).toBe(111);
   });
 });

@@ -174,7 +174,7 @@ export function isStaleShellCache(name: string): boolean {
 // в кэш постеров не попадают.
 //
 // Стратегия в sw.js — stale-while-revalidate: есть кэш — отдаём сразу и
-// обновляем в фоне; нет кэша — сеть, HTTP-ошибку и сетевой сбой отдаём как
+// обновляем в фоне не чаще раза в неделю; нет кэша — сеть, HTTP-ошибку и сетевой сбой отдаём как
 // есть, заглушкой/чужим постером не подменяем. Видео и stream не попадают
 // сюда по построению: только GET с destination=image, только расширения
 // картинок, сегменты stream/episodes/screenshots запрещены явно.
@@ -222,6 +222,20 @@ export const POSTER_MAX_SINGLE_BYTES = 2097152; // 2 МиБ
  */
 export const POSTER_MAX_OPAQUE_ENTRIES = 60;
 export const POSTER_OPAQUE_ESTIMATED_BYTES = 524288; // 512 КиБ
+/** Постеры по сути иммутабельны: фоновая ревалидация не чаще раза в неделю. */
+export const POSTER_REVALIDATE_MS = 7 * 24 * 60 * 60 * 1000;
+/** Полный скан кэша для вытеснения — не на каждой записи, а пачками. */
+export const POSTER_TRIM_EVERY_WRITES = 20;
+
+export function shouldRevalidatePoster(dateHeader: string | null, now = Date.now()): boolean {
+  if (!dateHeader) return true;
+  const cachedAt = Date.parse(dateHeader);
+  return !Number.isFinite(cachedAt) || now - cachedAt >= POSTER_REVALIDATE_MS;
+}
+
+export function shouldTrimPosterCache(entryCount: number, writesSinceTrim: number): boolean {
+  return entryCount > POSTER_MAX_ENTRIES || writesSinceTrim >= POSTER_TRIM_EVERY_WRITES;
+}
 
 export interface PosterRequestLike {
   method: string;

@@ -295,6 +295,12 @@ export function CatalogPage() {
         phaseRef.current = 'snapshot';
         setPhase('snapshot');
         setCacheStatus({ state: 'checking', version: local.version, builtAt: local.builtAt });
+      } else if (!local) {
+        // Первый визит: первая страница постраничного пути показывается
+        // сразу, пока полный снимок качается фоном для офлайна и поиска.
+        phaseRef.current = 'fallback';
+        setPhase('fallback');
+        void loadFallback(0, false);
       }
       void syncRef.current();
     })();
@@ -498,7 +504,9 @@ export function CatalogPage() {
             {filters.q.trim() ? 'Найдено' : 'Тайтлов в каталоге'}: {total}
           </p>
           <div className="poster-grid" data-testid="catalog-grid">
-            {items.map((title) => <TitleCard key={title.shikimoriId} title={title} />)}
+            {items.map((title, index) => (
+              <TitleCard key={title.shikimoriId} title={title} priority={index < 12} />
+            ))}
           </div>
           {appendError ? (
             <p className="alert" role="alert">
