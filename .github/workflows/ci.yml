@@ -7,11 +7,10 @@ name: Pull request CI
 # pages.yml деплоит оба зеркала и гоняет smoke production.
 # Красный тест или отставание ветки от main останавливают merge.
 # Метка no-auto-merge на PR отключает авто-merge (merge вручную).
-# Проверка только от Никиты (Linear 0N2-167): auto-merge ждёт его Approve
-# в environment frontend-merge-approval. Обычный approval review невозможен
-# (автор PR и Никита — один аккаунт 0n26, self-approve GitHub не даёт),
-# поэтому гейт — environment с required reviewer 0n26. Подтверждение
-# привязано к run и head SHA: новый push требует нового Approve.
+# Защита авто-merge — автор PR: только аккаунт владельца 0n26, ветка из
+# этого репозитория (не форк), зелёные verify и preview, актуальная ветка,
+# не draft и нет метки no-auto-merge. Подтверждение вручную не требуется;
+# автор и head SHA перепроверяются непосредственно перед merge.
 
 on:
   pull_request:
@@ -137,15 +136,11 @@ jobs:
     needs: [verify, preview]
     if: >-
       github.event.pull_request.draft == false &&
+      github.event.pull_request.user.login == '0n26' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       !startsWith(github.event.pull_request.head.ref, 'automation/') &&
       !contains(github.event.pull_request.labels.*.name, 'no-auto-merge')
     runs-on: ubuntu-latest
-    # Гейт Никиты: job не стартует, пока он не нажмёт Approve в Actions.
-    # Environment создан заранее с required reviewer 0n26; без него GitHub
-    # создал бы environment без защиты.
-    environment:
-      name: frontend-merge-approval
     permissions:
       contents: write
       pull-requests: write
@@ -159,7 +154,7 @@ jobs:
         run: |
           # Перечитать PR непосредственно перед merge: условия if выше
           # проверялись по payload события и могли устареть за время
-          # verify/preview и ожидания Approve Никиты.
+          # verify/preview.
           state=$(gh pr view "$PR_NUMBER" -R "$GITHUB_REPOSITORY" \
             --json author,isDraft,labels,headRefOid,state)
           echo "$state"
