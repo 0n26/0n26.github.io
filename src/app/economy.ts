@@ -50,6 +50,10 @@ export interface InventoryCard {
   name: string;
   rarity: Rarity;
   count: number;
+  /** Копии в инвентаре (доступны для крафта и выставления). */
+  ownedCount: number;
+  /** Копии, уже выставленные на площадку. */
+  listedCount: number;
 }
 
 export interface CardSet {
@@ -364,13 +368,32 @@ function normalizeInventoryItem(raw: unknown): InventoryItem {
 
 function normalizeCard(raw: unknown): InventoryCard {
   const card = asRecord(raw);
+  const count = Math.max(0, asNumber(card.count, 1));
+  const listedCount = Math.max(0, asNumber(card.listedCount, 0));
   return {
     animeId: asNumber(card.animeId),
     cardNo: asNumber(card.cardNo),
     name: asString(card.name, 'Карточка'),
     rarity: asString(card.rarity, 'common'),
-    count: Math.max(0, asNumber(card.count, 1)),
+    count,
+    ownedCount: Math.max(0, asNumber(card.ownedCount, count - listedCount)),
+    listedCount,
   };
+}
+
+/**
+ * Имя карточки для участника: у непопулярных тайтлов backend знает только
+ * «Карточка N · тайтл <id>», настоящее название берётся из каталога.
+ */
+export function cardDisplayName(
+  card: { animeId: number; cardNo: number; name: string },
+  titleName?: string | null,
+): string {
+  if (titleName && !titleName.startsWith('Аниме #')) {
+    return `${titleName} · карточка ${card.cardNo}`;
+  }
+  return card.name.replace(/ · тайтл \d+$/, ` · карточка ${card.cardNo}`)
+    .replace(/^Карточка \d+ · карточка/, 'Карточка');
 }
 
 function normalizeListing(raw: unknown): MarketListing {

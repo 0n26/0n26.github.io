@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  buyFromMarket, buyShopItem, cancelListing, craftBadge, economyErrorMessage,
+  buyFromMarket, buyShopItem, cancelListing, cardDisplayName, craftBadge, economyErrorMessage,
   equipItem, fetchEconomyMe, fetchInventory, fetchLedger, fetchMarket,
   fetchProfileEconomy, fetchShop, formatPoints, formatPointsWithWord,
   framePaint, groupListings, itemImageUrl, ledgerReasonLabel, listOnMarket,
@@ -74,6 +74,19 @@ function listing(patch: Partial<MarketListing>): MarketListing {
     ...patch,
   };
 }
+
+describe('card display names', () => {
+  it('непопулярный тайтл получает имя из каталога, без каталога — без id', () => {
+    const card = { animeId: 12345, cardNo: 3, name: 'Карточка 3 · тайтл 12345' };
+    expect(cardDisplayName(card, 'Непопулярное аниме'))
+      .toBe('Непопулярное аниме · карточка 3');
+    expect(cardDisplayName(card)).toBe('Карточка 3');
+    expect(cardDisplayName(card, 'Аниме #12345')).toBe('Карточка 3');
+    expect(cardDisplayName(
+      { animeId: 52991, cardNo: 5, name: 'Фрирен · карточка 5' },
+    )).toBe('Фрирен · карточка 5');
+  });
+});
 
 describe('market grouping', () => {
   it('groups by itemKey with min price and sorted listings', () => {
@@ -218,13 +231,18 @@ describe('economy API contract', () => {
     fetchMock.mockImplementation(async () => jsonResponse({
       balance: 1200,
       items: [{ instanceId: 'i1', itemId: 'bg-1', kind: 'background', name: 'Неон', equipped: true }],
-      cards: [{ animeId: 52991, cardNo: 2, name: 'Фрирен', count: 2 }],
+      cards: [{
+        animeId: 52991, cardNo: 2, name: 'Фрирен', count: 3,
+        ownedCount: 2, listedCount: 1,
+      }],
       sets: [{ animeId: 52991, owned: 3, total: 5, complete: false }],
     }));
     const inventory = await fetchInventory();
     expect(lastCall().path).toBe('/api/economy/inventory');
     expect(inventory.items[0].equipped).toBe(true);
-    expect(inventory.cards[0].count).toBe(2);
+    expect(inventory.cards[0].count).toBe(3);
+    expect(inventory.cards[0].ownedCount).toBe(2);
+    expect(inventory.cards[0].listedCount).toBe(1);
     expect(inventory.sets[0]).toEqual({ animeId: 52991, owned: 3, total: 5, complete: false });
 
     fetchMock.mockImplementation(async () => jsonResponse({

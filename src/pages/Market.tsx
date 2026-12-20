@@ -4,13 +4,14 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import { getSession } from '../app/api';
 import {
-  buyFromMarket, cancelListing, economyErrorMessage, fetchMarket,
+  buyFromMarket, cancelListing, cardDisplayName, economyErrorMessage, fetchMarket,
   formatPointsWithWord, groupListings, kindLabel, sellerReceives,
   type MarketGroup, type MarketListing,
 } from '../app/economy';
 import { EconomyHeader, ItemPreview, KindLine, PointsAmount } from '../ui/Economy';
 import { ErrorState, LoginRequired, isUnauthorized } from '../ui/States';
 import { AppDialog } from '../ui/overlays/Dialog';
+import { useCatalogTitles } from '../ui/Social';
 
 const FILTERS = [
   { value: 'all', label: 'Все лоты' },
@@ -47,11 +48,37 @@ export function MarketPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasSession]);
 
-  const groups = useMemo(() => groupListings(listings ?? []), [listings]);
+  // Имена карточек непопулярных тайтлов backend отдаёт как «тайтл <id>»:
+  // настоящее название подтягивается из локального каталога.
+  const cardAnimeIds = useMemo(
+    () => [...new Set((listings ?? [])
+      .filter((listing) => listing.kind === 'card')
+      .map((listing) => Number(listing.data.animeId))
+      .filter((id) => Number.isInteger(id) && id > 0))],
+    [listings],
+  );
+  const titles = useCatalogTitles(cardAnimeIds);
+  const displayListings = useMemo(
+    () => (listings ?? []).map((listing) => {
+      if (listing.kind !== 'card') return listing;
+      const animeId = Number(listing.data.animeId);
+      const cardNo = Number(listing.data.cardNo);
+      if (!Number.isInteger(animeId) || !Number.isInteger(cardNo)) return listing;
+      return {
+        ...listing,
+        name: cardDisplayName(
+          { animeId, cardNo, name: listing.name },
+          titles.get(animeId)?.name,
+        ),
+      };
+    }),
+    [listings, titles],
+  );
+  const groups = useMemo(() => groupListings(displayListings), [displayListings]);
   const visibleGroups = groups.filter(
     (group) => filter === 'all' || group.kind === filter,
   );
-  const myListings = (listings ?? []).filter((listing) => listing.mine);
+  const myListings = displayListings.filter((listing) => listing.mine);
 
   if (!hasSession || isUnauthorized(error)) {
     return (
