@@ -1,26 +1,29 @@
 <!doctype html>
-<html lang="ru" data-mantine-color-scheme="dark">
+<html lang="ru">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="strict-origin" />
     <script>
+      // Тема до первой отрисовки: без вспышки чужой темы.
       try {
-        const scheme = localStorage.getItem('mantine-color-scheme-value');
-        if (scheme === 'light' || (scheme === 'auto' && matchMedia('(prefers-color-scheme: light)').matches)) {
-          document.documentElement.dataset.mantineColorScheme = 'light';
+        var t = localStorage.getItem('anhub-theme');
+        if (t === 'dark' || ((t !== 'light') && matchMedia('(prefers-color-scheme: dark)').matches)) {
+          document.documentElement.classList.add('dark');
         }
-      } catch {}
+      } catch (e) {}
     </script>
-    <meta name="theme-color" content="#14141a" />
-    <meta name="description" content="Каталог аниме и HLS-плеер с Anime4K." />
+    <meta name="theme-color" content="#FAFAF8" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#101014" media="(prefers-color-scheme: dark)" />
+    <meta name="description" content="AnHub — закрытый каталог аниме по приглашениям: AniLiberty, AnimeVost и AnimeLIB." />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
-    <title>Ночной сеанс — аниме-каталог</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <title>AnHub</title>
   </head>
   <body>
-    <div id="root"></div>
-    <noscript>Для каталога и плеера нужен JavaScript.</noscript>
+    <div id="app"></div>
+    <noscript>Для AnHub нужен JavaScript.</noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

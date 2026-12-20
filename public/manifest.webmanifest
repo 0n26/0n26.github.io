@@ -1,0 +1,83 @@
+{
+  "background_color": "#101014",
+  "categories": [
+    "entertainment"
+  ],
+  "description": "Закрытый каталог аниме по приглашениям",
+  "dir": "ltr",
+  "display": "standalone",
+  "icons": [
+    {
+      "purpose": "any",
+      "sizes": "192x192",
+      "src": "icon-192.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "any",
+      "sizes": "512x512",
+      "src": "icon-512.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "maskable",
+      "sizes": "512x512",
+      "src": "icon-maskable-512.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "any",
+      "sizes": "any",
+      "src": "icon.svg",
+      "type": "image/svg+xml"
+    }
+  ],
+  "id": "/",
+  "lang": "ru",
+  "name": "AnHub",
+  "scope": "/",
+  "short_name": "AnHub",
+  "shortcuts": [
+    {
+      "description": "Каталог аниме AnHub",
+      "icons": [
+        {
+          "sizes": "192x192",
+          "src": "icon-192.png",
+          "type": "image/png"
+        }
+      ],
+      "name": "Каталог",
+      "short_name": "Каталог",
+      "url": "/"
+    },
+    {
+      "description": "Расписание выхода серий",
+      "icons": [
+        {
+          "sizes": "192x192",
+          "src": "icon-192.png",
+          "type": "image/png"
+        }
+      ],
+      "name": "Расписание",
+      "short_name": "Расписание",
+      "url": "/schedule"
+    },
+    {
+      "description": "Профиль участника AnHub",
+      "icons": [
+        {
+          "sizes": "192x192",
+          "src": "icon-192.png",
+          "type": "image/png"
+        }
+      ],
+      "name": "Профиль",
+      "short_name": "Профиль",
+      "url": "/profile"
+    }
+  ],
+  "start_url": "/",
+  "theme_color": "#101014"
+}

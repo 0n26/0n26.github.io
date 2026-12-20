@@ -1,0 +1,358 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { saveSession } from '../src/app/api';
+import {
+  canModerateCommunity, createComment, createReport, createReview,
+  deleteComment, deleteReview, fetchComments, fetchFeed, fetchReports,
+  fetchReviews, formatFeedEvent, formatRelativeTime, normalizeComments,
+  normalizeFeedPage, normalizeReports, normalizeReviews, normalizeToggle,
+  resolveReport, reviewSummaryLabel, toggleFeedLike, toggleReviewHelpful,
+  updateComment, updateReview,
+} from '../src/app/community';
+
+function memoryStorage(): Storage {
+  const map = new Map<string, string>();
+  return {
+    get length() { return map.size; },
+    clear: () => map.clear(),
+    getItem: (k) => map.get(k) ?? null,
+    key: (i) => [...map.keys()][i] ?? null,
+    removeItem: (k) => { map.delete(k); },
+    setItem: (k, v) => { map.set(k, String(v)); },
+  };
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+const fetchMock = vi.fn();
+
+beforeEach(() => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  vi.stubGlobal('sessionStorage', memoryStorage());
+  vi.stubGlobal('fetch', fetchMock);
+  fetchMock.mockReset();
+  saveSession({
+    sessionToken: 'token-1',
+    user: { id: 'u1', username: 'nikita', avatarUrl: null, role: 'member' },
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+function lastCall(): { url: string; init: RequestInit } {
+  const call = fetchMock.mock.calls.at(-1) as [string, RequestInit];
+  return { url: call[0], init: call[1] };
+}
+
+describe('нормализация ленты', () => {
+  it('контрактная форма: items, actor, likes, nextCursor', () => {
+    const page = normalizeFeedPage({
+      items: [{
+        id: 'e1', type: 'list_updated',
+        actor: { id: 'u2', displayName: 'Аня', avatarUrl: null, role: 'member' },
+        titleId: 52991, titleName: 'Фрирен', posterUrl: 'https://x/p.jpg',
+        payload: { status: 'watching', episodes: 12 },
+        createdAt: '2026-12-19T10:00:00Z',
+        likes: { count: 3, likedByMe: true },
+      }],
+      nextCursor: 'cursor-2',
+    });
+    expect(page.nextCursor).toBe('cursor-2');
+    expect(page.items).toHaveLength(1);
+    expect(page.items[0].actor.displayName).toBe('Аня');
+    expect(page.items[0].titleId).toBe(52991);
+    expect(page.items[0].likes).toEqual({ count: 3, likedByMe: true });
+  });
+
+  it('data-обёртка, snake_case и битые записи', () => {
+    const page = normalizeFeedPage({
+      data: {
+        items: [
+          {
+            id: 'e2', type: 'level_up',
+            author: { id: 'u3', username: 'boris', avatar_url: null, role: 'moderator' },
+            payload: { level: 10 }, created_at: '2026-12-19T10:00:00Z',
+            likeCount: 1, liked_by_me: false,
+          },
+          { type: 'без id' },
+          null,
+          'мусор',
+        ],
+        next_cursor: null,
+      },
+    });
+    expect(page.items).toHaveLength(1);
+    expect(page.items[0].actor.displayName).toBe('boris');
+    expect(page.items[0].actor.role).toBe('moderator');
+    expect(page.items[0].likes).toEqual({ count: 1, likedByMe: false });
+    expect(page.nextCursor).toBeNull();
+  });
+
+  it('пустой и мусорный ответ — пустая страница, не падение', () => {
+    expect(normalizeFeedPage(null)).toEqual({ items: [], nextCursor: null });
+    expect(normalizeFeedPage({ items: 'нет' }).items).toEqual([]);
+  });
+});
+
+describe('текст событий ленты', () => {
+  it('списки, оценки, достижения, уровень, покупки, карточки', () => {
+    // Точные типы и payload backend anhub-social.
+    expect(formatFeedEvent({ type: 'list_status', payload: { status: 'planned' } }))
+      .toContain('обновил(а) список');
+    expect(formatFeedEvent({ type: 'list_status', payload: { status: 'watching' } }))
+      .toContain('Смотрю');
+    expect(formatFeedEvent({ type: 'episodes', payload: { status: 'watching', episodes: 18 } }))
+      .toBe('посмотрел(а) 18 сер.');
+    expect(formatFeedEvent({ type: 'score', payload: { status: 'completed', score: 9 } }))
+      .toBe('оценил(а) на 9/10');
+    expect(formatFeedEvent({ type: 'achievement', payload: { code: 'first', title: 'Первый шаг', xp: 100 } }))
+      .toContain('достижение «Первый шаг»');
+    expect(formatFeedEvent({ type: 'achievement', payload: { code: 'first', title: 'Первый шаг', xp: 100 } }))
+      .toContain('+100 XP');
+    expect(formatFeedEvent({ type: 'level', payload: { level: 10, xp: 5000 } }))
+      .toBe('достиг(ла) уровня 10');
+    expect(formatFeedEvent({ type: 'purchase', payload: { reason: 'shop_buy', price: 500 } }))
+      .toBe('совершил(а) покупку в магазине · 500 очк.');
+    expect(formatFeedEvent({ type: 'card', payload: { cardNo: 3, source: 'watch', episode: 12, name: 'Ферн' } }))
+      .toContain('карточку «Ферн»');
+    expect(formatFeedEvent({ type: 'card', payload: { cardNo: 3, source: 'watch' } }))
+      .toContain('карточку №3');
+    expect(formatFeedEvent({ type: 'card', payload: { cardNo: 3, source: 'секретный-источник' } }))
+      .not.toContain('секретный');
+    expect(formatFeedEvent({ type: 'craft', payload: { itemId: 'badge-1', name: 'Значок Фрирен', rarity: 'rare' } }))
+      .toContain('скрафтил(а) «Значок Фрирен»');
+    expect(formatFeedEvent({ type: 'review_created', payload: { recommended: true } }))
+      .toContain('рекомендует');
+    expect(formatFeedEvent({ type: 'comment_created', payload: {} }))
+      .toContain('комментарий');
+    expect(formatFeedEvent({ type: 'неведомое', payload: {} }))
+      .toBe('новая активность');
+  });
+
+  it('относительное время по-русски', () => {
+    const now = new Date('2026-12-20T12:00:00Z');
+    expect(formatRelativeTime('2026-12-20T11:59:30Z', now)).toBe('только что');
+    expect(formatRelativeTime('2026-12-20T11:45:00Z', now)).toBe('15 мин назад');
+    expect(formatRelativeTime('2026-12-20T09:00:00Z', now)).toBe('3 ч назад');
+    expect(formatRelativeTime('2026-12-19T12:00:00Z', now)).toBe('вчера');
+    expect(formatRelativeTime('мусор', now)).toBe('');
+    expect(formatRelativeTime(null, now)).toBe('');
+  });
+});
+
+describe('отзывы: нормализация и сводка', () => {
+  it('summary и myReview из контракта', () => {
+    const data = normalizeReviews({
+      items: [
+        {
+          id: 'r1', author: { id: 'u2', displayName: 'Аня', role: 'member' },
+          recommended: true, body: 'Отлично', spoiler: false,
+          createdAt: '2026-12-19T10:00:00Z',
+          helpful: { count: 4, markedByMe: true },
+        },
+        {
+          id: 'r2', author: { id: 'u3', displayName: 'Борис', role: 'member' },
+          recommended: false, body: 'Скучно', spoiler: true,
+          helpfulCount: 1, helpfulByMe: false,
+        },
+      ],
+      summary: { recommended: 7, notRecommended: 2 },
+      myReview: {
+        id: 'r9', author: { id: 'u1', displayName: 'Никита', role: 'member' },
+        recommended: true, body: 'Мой', spoiler: false,
+      },
+    });
+    expect(data.summary).toEqual({ recommended: 7, notRecommended: 2 });
+    expect(data.myReview?.id).toBe('r9');
+    expect(data.items[0].helpful).toEqual({ count: 4, markedByMe: true });
+    expect(data.items[1].helpful).toEqual({ count: 1, markedByMe: false });
+    expect(data.items[1].spoiler).toBe(true);
+  });
+
+  it('без сводки считает по списку', () => {
+    const data = normalizeReviews({
+      data: {
+        reviews: [
+          { id: 'r1', recommended: true, body: 'да' },
+          { id: 'r2', recommended: false, body: 'нет' },
+          { id: 'r3', recommended: true, body: 'да' },
+        ],
+      },
+    });
+    expect(data.summary).toEqual({ recommended: 2, notRecommended: 1 });
+    expect(data.myReview).toBeNull();
+  });
+
+  it('словесная сводка в стиле Steam', () => {
+    expect(reviewSummaryLabel(0, 0)).toBe('Отзывов пока нет');
+    expect(reviewSummaryLabel(9, 1)).toContain('В основном положительные');
+    expect(reviewSummaryLabel(9, 1)).toContain('90%');
+    expect(reviewSummaryLabel(5, 5)).toContain('Смешанные');
+    expect(reviewSummaryLabel(1, 9)).toContain('В основном отрицательные');
+  });
+});
+
+describe('комментарии и жалобы: нормализация', () => {
+  it('комментарии с автором и спойлером', () => {
+    const items = normalizeComments({
+      items: [{
+        id: 'c1', author: { id: 'u2', displayName: 'Аня', role: 'member' },
+        body: 'Финал сильный', spoiler: true, createdAt: '2026-12-19T10:00:00Z',
+      }, { body: 'без id' }],
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0].spoiler).toBe(true);
+  });
+
+  it('жалобы со снапшотом цели', () => {
+    const items = normalizeReports({
+      items: [{
+        id: 'rep1', targetType: 'comment', targetId: 'c1',
+        reason: 'Спойлер без пометки', status: 'open', openCount: 3,
+        createdAt: '2026-12-19T10:00:00Z',
+        reporter: { id: 'u2', displayName: 'Аня', role: 'member' },
+        target: {
+          body: 'Текст комментария',
+          author: { id: 'u3', displayName: 'Борис', role: 'member' },
+          titleId: 52991, titleName: 'Фрирен',
+        },
+      }],
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0].targetBody).toBe('Текст комментария');
+    expect(items[0].targetAuthor?.displayName).toBe('Борис');
+    expect(items[0].reporter?.displayName).toBe('Аня');
+    expect(items[0].titleId).toBe(52991);
+    expect(items[0].openCount).toBe(3);
+  });
+
+  it('toggle-ответы в разных формах', () => {
+    expect(normalizeToggle({ likes: { count: 5, likedByMe: true } }, 'likes'))
+      .toEqual({ count: 5, active: true, pointsAwarded: 0 });
+    // Контракт helpful backend: { helpful: boolean, count, pointsAwarded }.
+    expect(normalizeToggle({ helpful: true, count: 3, pointsAwarded: 5 }, 'helpful'))
+      .toEqual({ count: 3, active: true, pointsAwarded: 5 });
+    expect(normalizeToggle({ helpful: false, count: 2, pointsAwarded: 0 }, 'helpful'))
+      .toEqual({ count: 2, active: false, pointsAwarded: 0 });
+    expect(normalizeToggle({ liked: true, count: 4 }, 'likes'))
+      .toEqual({ count: 4, active: true, pointsAwarded: 0 });
+    expect(normalizeToggle({ ok: true }, 'likes')).toBeNull();
+    expect(normalizeToggle(null, 'helpful')).toBeNull();
+  });
+
+  it('модерация доступна moderator+', () => {
+    expect(canModerateCommunity('moderator')).toBe(true);
+    expect(canModerateCommunity('admin')).toBe(true);
+    expect(canModerateCommunity('developer')).toBe(true);
+    expect(canModerateCommunity('member')).toBe(false);
+    expect(canModerateCommunity('мусор')).toBe(false);
+  });
+});
+
+describe('API-маршруты контракта', () => {
+  it('лента с курсором и лимитом, лайк toggle', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ items: [], nextCursor: null }));
+    await fetchFeed('cur-1', 20);
+    expect(lastCall().url).toContain('/api/social/feed?');
+    expect(lastCall().url).toContain('cursor=cur-1');
+    expect(lastCall().url).toContain('limit=20');
+
+    fetchMock.mockResolvedValue(jsonResponse({ liked: true, count: 4 }));
+    // ID событий backend содержат двоеточия и точки — обязателен encodeURIComponent.
+    await expect(toggleFeedLike('list:u2.52991:2026'))
+      .resolves.toEqual({ count: 4, active: true, pointsAwarded: 0 });
+    expect(lastCall().url).toContain('/api/social/feed/list%3Au2.52991%3A2026/like');
+    expect(lastCall().init.method).toBe('POST');
+  });
+
+  it('отзывы: список, создать, изменить, удалить, полезность', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ items: [], summary: { recommended: 0, notRecommended: 0 }, myReview: null }));
+    await fetchReviews(52991);
+    expect(lastCall().url).toContain('/api/social/titles/52991/reviews?sort=helpful');
+    fetchMock.mockResolvedValue(jsonResponse({ items: [], summary: { recommended: 0, notRecommended: 0 }, myReview: null }));
+    await fetchReviews(52991, 'new');
+    expect(lastCall().url).toContain('/api/social/titles/52991/reviews?sort=new');
+
+    fetchMock.mockResolvedValue(jsonResponse({
+      review: { id: 'r1', recommended: true, body: 'Хорошо', spoiler: false },
+    }));
+    const created = await createReview(52991, { recommended: true, body: 'Хорошо', spoiler: false });
+    expect(created?.id).toBe('r1');
+    expect(lastCall().init.method).toBe('POST');
+    expect(JSON.parse(lastCall().init.body as string))
+      .toEqual({ recommended: true, body: 'Хорошо', spoiler: false });
+
+    fetchMock.mockResolvedValue(jsonResponse({ id: 'r1', recommended: false, body: 'Передумал', spoiler: true }));
+    await updateReview('r1', { recommended: false, body: 'Передумал', spoiler: true });
+    expect(lastCall().url).toContain('/api/social/reviews/r1');
+    expect(lastCall().init.method).toBe('PATCH');
+
+    fetchMock.mockResolvedValue(jsonResponse({ ok: true }));
+    await deleteReview('r1');
+    expect(lastCall().init.method).toBe('DELETE');
+
+    fetchMock.mockResolvedValue(jsonResponse({ helpful: true, count: 3, pointsAwarded: 5 }));
+    await expect(toggleReviewHelpful('r1'))
+      .resolves.toEqual({ count: 3, active: true, pointsAwarded: 5 });
+    expect(lastCall().url).toContain('/api/social/reviews/r1/helpful');
+  });
+
+  it('комментарии: список, создать, изменить, удалить', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ items: [] }));
+    await fetchComments(52991);
+    expect(lastCall().url).toContain('/api/social/titles/52991/comments');
+
+    fetchMock.mockResolvedValue(jsonResponse({
+      comment: { id: 'c1', body: 'Привет', spoiler: false },
+    }));
+    const created = await createComment(52991, { body: 'Привет', spoiler: false });
+    expect(created?.id).toBe('c1');
+    expect(lastCall().init.method).toBe('POST');
+
+    fetchMock.mockResolvedValue(jsonResponse({ id: 'c1', body: 'Правка', spoiler: true }));
+    await updateComment('c1', { body: 'Правка', spoiler: true });
+    expect(lastCall().url).toContain('/api/social/comments/c1');
+    expect(lastCall().init.method).toBe('PATCH');
+
+    fetchMock.mockResolvedValue(jsonResponse({ ok: true }));
+    await deleteComment('c1');
+    expect(lastCall().init.method).toBe('DELETE');
+  });
+
+  it('жалобы: создать, очередь, resolve dismiss/delete', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ ok: true }));
+    await createReport('review', 'r1', 'Оскорбления');
+    expect(lastCall().url).toContain('/api/social/reports');
+    expect(JSON.parse(lastCall().init.body as string))
+      .toEqual({ targetType: 'review', targetId: 'r1', reason: 'Оскорбления' });
+
+    fetchMock.mockResolvedValue(jsonResponse({ items: [] }));
+    await fetchReports();
+    expect(lastCall().url).toContain('/api/social/admin/reports?status=open');
+    fetchMock.mockResolvedValue(jsonResponse({ items: [] }));
+    await fetchReports('all');
+    expect(lastCall().url).toContain('/api/social/admin/reports?status=all');
+
+    fetchMock.mockResolvedValue(jsonResponse({ ok: true }));
+    await resolveReport('rep1', 'dismiss');
+    expect(lastCall().url).toContain('/api/social/admin/reports/rep1/resolve');
+    expect(JSON.parse(lastCall().init.body as string)).toEqual({ action: 'dismiss' });
+
+    fetchMock.mockResolvedValue(jsonResponse({ ok: true }));
+    await resolveReport('rep2', 'delete');
+    expect(JSON.parse(lastCall().init.body as string)).toEqual({ action: 'delete' });
+  });
+
+  it('все запросы с авторизацией', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ items: [], nextCursor: null }));
+    await fetchFeed();
+    const headers = lastCall().init.headers as Record<string, string>;
+    expect(headers.authorization).toBe('Bearer token-1');
+  });
+});

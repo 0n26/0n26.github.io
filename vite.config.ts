@@ -1,73 +1,60 @@
 import { fileURLToPath } from 'node:url';
-import react from '@vitejs/plugin-react';
+import preact from '@preact/preset-vite';
 import { normalizePath } from 'vite';
-import { VitePWA } from 'vite-plugin-pwa';
 import { defineConfig } from 'vitest/config';
 
+// Зеркальная сборка: dist содержит _redirects для Cloudflare Pages и 404.html
+// (копию index.html) для GitHub Pages. Важно: на Cloudflare 404.html деплоить нельзя,
+// Pages отдаёт его со статусом 404 вместо SPA-fallback, поэтому для Cloudflare
+// собирается .cloudflare-dist без 404.html (npm run build:cloudflare), проверено вживую.
+const mirrorFallback = {
+  name: 'anhub-mirror-fallback',
+  apply: 'build' as const,
+  generateBundle: {
+    order: 'post' as const,
+    handler(
+      _options: unknown,
+      bundle: Record<string, { type: string; source?: string | Uint8Array }>,
+      emit: (asset: { type: 'asset'; fileName: string; source: string | Uint8Array }) => void,
+    ) {
+      const index = bundle['index.html'];
+      if (index?.type !== 'asset' || index.source === undefined) {
+        throw new Error('Missing index.html for mirror fallback');
+      }
+      emit({ type: 'asset', fileName: '404.html', source: index.source });
+      emit({ type: 'asset', fileName: '_redirects', source: '/* /index.html 200\n' });
+    },
+  },
+};
+
 export default defineConfig({
+  plugins: [
+    preact(),
+    {
+      name: mirrorFallback.name,
+      apply: 'build' as const,
+      generateBundle: {
+        order: 'post' as const,
+        handler(options: unknown, bundle: Record<string, { type: string; source?: string | Uint8Array }>) {
+          mirrorFallback.generateBundle.handler(options, bundle, (asset) => this.emitFile(asset));
+        },
+      },
+    },
+  ],
+  resolve: {
+    alias: {
+      react: 'preact/compat',
+      'react-dom': 'preact/compat',
+      'react-dom/client': 'preact/compat/client',
+      'react/jsx-runtime': 'preact/jsx-runtime',
+    },
+  },
   server: {
     fs: {
-      // Keep Vite's default deny list when excluding private service checkouts.
       deny: ['.env', '.env.*', '*.{crt,pem,key,p12,pfx,cer,der}', '.npmrc', '.yarnrc.yml', '**/.git/**',
         `${normalizePath(fileURLToPath(new URL('./services/', import.meta.url)))}**`],
     },
   },
-  test: {
-    include: ['tests/**/*.{test,spec}.?(c|m)[jt]s?(x)'],
-  },
-  plugins: [
-    react(),
-    {
-      name: 'title-retry-url',
-      resolveId(id) {
-        if (id === 'virtual:title-retry-url') return '\0' + id;
-      },
-      load(id) {
-        if (id !== '\0virtual:title-retry-url') return;
-        if (this.environment.mode !== 'build') return 'export default "/src/pages/title/index.ts"';
-        const ref = this.emitFile({ type: 'chunk', id: fileURLToPath(new URL('./src/pages/title/index.ts', import.meta.url)) });
-        return `export default import.meta.ROLLUP_FILE_URL_${ref}`;
-      },
-    },
-    {
-      name: 'pages-oauth-callback',
-      apply: 'build',
-      generateBundle: {
-        order: 'post',
-        handler(_options, bundle) {
-          const index = bundle['index.html'];
-          if (index?.type !== 'asset') this.error('Missing application HTML for the OAuth callback');
-          // Pages serves callback.html at the exact slashless URL before trying a directory redirect.
-          for (const fileName of ['auth/callback.html', 'auth/callback/index.html']) {
-            this.emitFile({ type: 'asset', fileName, source: index.source });
-          }
-        },
-      },
-    },
-    VitePWA({
-      injectRegister: false,
-      manifest: {
-        name: 'Ночной сеанс',
-        short_name: 'Ночной сеанс',
-        description: 'Каталог и плеер аниме',
-        lang: 'ru',
-        theme_color: '#14141a',
-        background_color: '#14141a',
-        display: 'standalone',
-        icons: [
-          { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },
-          { src: 'icon-512.png', sizes: '512x512', type: 'image/png' },
-        ],
-      },
-      workbox: {
-        // Only the manifest icons are precached; navigations and Gateway requests stay on the network.
-        cacheId: '0n26',
-        importScripts: ['pwa-cache-cleanup.js'],
-        globPatterns: [],
-        navigateFallback: null,
-        inlineWorkboxRuntime: true,
-        cleanupOutdatedCaches: false,
-      },
-    }),
-  ],
+  build: { chunkSizeWarningLimit: 2000 },
+  test: { include: ['tests/**/*.test.{ts,mjs}'] },
 });

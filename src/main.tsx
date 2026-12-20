@@ -1,45 +1,47 @@
-import '@mantine/core/styles.css';
-import { MantineProvider } from '@mantine/core';
-import { StrictMode, Suspense, useMemo } from 'react';
-import { createRoot } from 'react-dom/client';
-import { HashRouter } from 'react-router';
-import { restoreSession } from './api';
+import { render } from 'preact';
+import '@fontsource-variable/inter';
+import '@fontsource/unbounded/600.css';
 import { App } from './app/App';
-import { SignInScreen } from './app/SignInScreen';
-import { cssVariablesResolver, themeForSeason } from './app/theme';
-import { SeasonThemeProvider, useSeasonTheme } from './app/seasonalTheme';
-import './app/seasonal-theme.css';
+import './styles.css';
 
-window.addEventListener('pageshow', (event) => {
-  if (event.persisted) window.location.reload();
+// beforeinstallprompt стреляет один раз за загрузку страницы, а кнопка
+// установки (src/ui/InstallPrompt.tsx) может смонтироваться позже, например
+// только в профиле. Перехватываем событие рано и прячем для компонента;
+// он заберёт его при монтировании или по событию anhub:installprompt.
+window.addEventListener('beforeinstallprompt', (event) => {
+  event.preventDefault();
+  (window as unknown as { __anhubDeferredInstall?: Event }).__anhubDeferredInstall = event;
+  window.dispatchEvent(new Event('anhub:installprompt'));
+});
+window.addEventListener('appinstalled', () => {
+  delete (window as unknown as { __anhubDeferredInstall?: Event }).__anhubDeferredInstall;
 });
 
-const restoringSession = restoreSession();
-const initialUrl = location.href;
-const session = restoringSession.then((state) => {
-  // Async OAuth callbacks replace the hash after HashRouter starts listening.
-  if (location.href !== initialUrl) window.dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
-  return state;
-});
+render(<App />, document.getElementById('app')!);
 
-function AppRoot({ session }: { session: Promise<Awaited<typeof restoringSession>> }) {
-  const { season } = useSeasonTheme();
-  const mantineTheme = useMemo(() => themeForSeason(season), [season]);
-  return (
-    <MantineProvider theme={mantineTheme} cssVariablesResolver={cssVariablesResolver} defaultColorScheme="dark">
-      <HashRouter>
-        <Suspense fallback={<SignInScreen status="checking" />}>
-          <App initialSession={session} />
-        </Suspense>
-      </HashRouter>
-    </MantineProvider>
-  );
+// Service worker только в production: оболочка PWA + офлайн-каталог
+// (стратегии и запреты — public/sw.js и src/app/sw-rules.ts).
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  // Была ли страница уже под контролем SW до регистрации. Первая установка
+  // (controller === null) перезагрузки не требует: страница и так свежая.
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    // Новый SW активировался (skipWaiting + clients.claim в sw.js) и снёс
+    // кэш старой оболочки: открытая страница со старым бандлом может
+    // запросить уже удалённый хешированный чанк. Один мягкий reload
+    // приводит страницу к новой оболочке. Защита от цикла: флаг на время
+    // жизни страницы + метка в sessionStorage (не чаще раза в 30 секунд).
+    if (!hadController || reloading) return;
+    try {
+      const last = Number(sessionStorage.getItem('anhub.swReloadAt') ?? 0);
+      if (Date.now() - last < 30_000) return;
+      sessionStorage.setItem('anhub.swReloadAt', String(Date.now()));
+    } catch { /* sessionStorage недоступен — хватит флага reloading */ }
+    reloading = true;
+    window.location.reload();
+  });
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => { /* приложение работает и без SW */ });
+  });
 }
-
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <SeasonThemeProvider>
-      <AppRoot session={session} />
-    </SeasonThemeProvider>
-  </StrictMode>,
-);

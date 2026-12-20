@@ -1,0 +1,261 @@
+// Страница тайтла /anime/<shikimori-id>: информация Shikimori и один
+// встроенный плеер. Всё просмотровое (озвучка, серии, качество, скорость,
+// Anime4K) — внутри плеера; выбора релиза/источника на странице нет,
+// источник и провайдер в UI не показываются. Плеер — ленивый чанк.
+import { useEffect, useState } from 'preact/hooks';
+import type { ComponentType } from 'preact';
+import { ApiError, getSession } from '../app/api';
+import {
+  dedupeVoices, descriptionParagraphs, episodesLabel, fetchTitle, statusLabel, titleAltName,
+  titleName, typeLabel, type CanonicalTitle, type Voice,
+} from '../app/catalog';
+import { ErrorState, LoginRequired, isUnauthorized } from '../ui/States';
+import { Poster } from '../ui/TitleCard';
+import { ListControl } from '../ui/ListControl';
+
+interface CommunityProps { shikimoriId: number }
+interface CharactersProps { shikimoriId: number }
+
+interface PlayerProps {
+  shikimoriId: number;
+  title: string;
+  posterUrl: string | null;
+  voices: Voice[];
+  screenshots?: string[];
+}
+
+export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
+  const [title, setTitle] = useState<CanonicalTitle | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [Player, setPlayer] = useState<ComponentType<PlayerProps> | null>(null);
+  const [playerError, setPlayerError] = useState(false);
+  const [Community, setCommunity] = useState<ComponentType<CommunityProps> | null>(null);
+  const [communityError, setCommunityError] = useState(false);
+  const [Characters, setCharacters] = useState<ComponentType<CharactersProps> | null>(null);
+  const [charactersError, setCharactersError] = useState(false);
+  const hasSession = Boolean(getSession());
+
+  const loadTitle = async () => {
+    setError(null);
+    try {
+      const data = await fetchTitle(shikimoriId);
+      setTitle(data);
+      document.title = `${titleName(data.titles)} — AnHub`;
+    } catch (e) {
+      setError(e);
+    }
+  };
+
+  useEffect(() => {
+    if (hasSession) void loadTitle();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shikimoriId, hasSession]);
+
+  // Плеер — тяжёлый чанк Video.js: грузим динамически, когда тайтл пришёл
+  // и у него есть озвучки.
+  const voices = dedupeVoices(title?.voices);
+  const hasVoices = voices.length > 0;
+  useEffect(() => {
+    if (!hasVoices || Player) return;
+    let cancelled = false;
+    import('../ui/player/Player')
+      .then((mod) => { if (!cancelled) setPlayer(() => mod.Player); })
+      .catch(() => { if (!cancelled) setPlayerError(true); });
+    return () => { cancelled = true; };
+  }, [hasVoices, Player]);
+
+  // Отзывы и комментарии — отдельный ленивый чанк: главный бандл не растёт,
+  // плеер и каталог от соцслоя не зависят.
+  useEffect(() => {
+    if (!title || Community) return;
+    let cancelled = false;
+    import('../ui/TitleCommunity')
+      .then((mod) => { if (!cancelled) setCommunity(() => mod.TitleCommunity); })
+      .catch(() => { if (!cancelled) setCommunityError(true); });
+    return () => { cancelled = true; };
+  }, [title, Community]);
+
+  // Персонажи — отдельный ленивый чанк, запрос внутри стартует у вьюпорта:
+  // страница и плеер от блока не зависят, ошибка блока страницу не роняет.
+  useEffect(() => {
+    if (!title || Characters) return;
+    let cancelled = false;
+    import('../ui/TitleCharacters')
+      .then((mod) => { if (!cancelled) setCharacters(() => mod.TitleCharacters); })
+      .catch(() => { if (!cancelled) setCharactersError(true); });
+    return () => { cancelled = true; };
+  }, [title, Characters]);
+
+  if (!hasSession || isUnauthorized(error)) {
+    return (
+      <main className="container page">
+        <h1 className="page-title">Аниме</h1>
+        <LoginRequired returnTo={`/anime/${shikimoriId}`} what="Страница тайтла" />
+      </main>
+    );
+  }
+
+  if (error && !title) {
+    const notFound = error instanceof ApiError && error.status === 404;
+    return (
+      <main className="container page">
+        <h1 className="page-title">Аниме</h1>
+        {notFound ? (
+          <div className="empty-state tall" role="status">
+            <strong>Такого тайтла в каталоге AnHub нет.</strong>
+            <span>Он мог ещё не сматчиться с источниками или адрес неверный.</span>
+            <a className="btn btn-primary" href="/">В каталог</a>
+          </div>
+        ) : (
+          <ErrorState error={error} onRetry={() => void loadTitle()} />
+        )}
+      </main>
+    );
+  }
+
+  if (!title) {
+    return (
+      <main className="container page">
+        <h1 className="page-title">Аниме</h1>
+        <p className="muted" role="status">Загружаем тайтл…</p>
+        <div className="title-head" aria-hidden="true">
+          <div className="poster title-poster skeleton-poster" />
+          <div className="title-main">
+            <div className="skeleton-line" />
+            <div className="skeleton-line short" />
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  const name = titleName(title.titles);
+  const alt = titleAltName(title.titles);
+  const meta = [
+    title.year ? String(title.year) : null,
+    typeLabel(title.type),
+    statusLabel(title.status),
+    episodesLabel(title, voices),
+  ].filter(Boolean);
+  // Описание — plain text от backend; пустое блок не рендерит вовсе.
+  const description = descriptionParagraphs(title.description);
+
+  return (
+    <main className="container page">
+      <p className="small"><a className="back-link" href="/">← Каталог</a></p>
+      <div className="title-head">
+        <span className="poster title-poster">
+          <Poster url={title.posterUrl} name={name} />
+          {title.rating !== null ? (
+            <span className="rating-badge">★ {title.rating.toFixed(2)}</span>
+          ) : null}
+        </span>
+        <div className="title-main">
+          <h1 className="page-title">{name}</h1>
+          {alt ? <p className="muted">{alt}</p> : null}
+          {meta.length ? <p className="title-meta">{meta.join(' · ')}</p> : null}
+          {title.nextEpisodeAt ? (
+            <p className="muted small">
+              Следующая серия:{' '}
+              {new Intl.DateTimeFormat('ru-RU', {
+                day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
+              }).format(new Date(title.nextEpisodeAt))}
+            </p>
+          ) : null}
+          {title.genres.length ? (
+            <p className="badge-row">
+              {title.genres.map((genre) => (
+                <a key={genre} className="badge badge-link" href={`/?genre=${encodeURIComponent(genre)}`}>
+                  {genre}
+                </a>
+              ))}
+            </p>
+          ) : null}
+          {description.length ? (
+            <div data-testid="title-description">
+              {description.map((paragraph, i) => (
+                <p key={i} className="title-description">{paragraph}</p>
+              ))}
+            </div>
+          ) : null}
+          <p className="small">
+            <a className="back-link" href={`https://shikimori.one/animes/${shikimoriId}`} target="_blank" rel="noreferrer">
+              Открыть на Shikimori ↗
+            </a>
+          </p>
+        </div>
+      </div>
+
+      <ListControl shikimoriId={shikimoriId} episodesTotal={title.episodes} />
+
+      <section aria-labelledby="player-title" className="title-section">
+        <h2 id="player-title" className="section-title">Смотреть</h2>
+        {!hasVoices ? (
+          <div className="empty-state" role="status" data-testid="no-voices">
+            <strong>Озвучек пока нет.</strong>
+            <span>Для этого тайтла ещё не подключена ни одна озвучка.</span>
+          </div>
+        ) : playerError ? (
+          <div className="empty-state" role="alert">
+            <strong>Плеер не загрузился.</strong>
+            <span>Обновите страницу и попробуйте ещё раз.</span>
+          </div>
+        ) : Player ? (
+          <Player
+            shikimoriId={shikimoriId}
+            title={name}
+            posterUrl={title.posterUrl}
+            voices={voices}
+            screenshots={title.screenshots}
+          />
+        ) : (
+          <div className="player-block" role="status">
+            <div className="player-frame player-loading">
+              <p className="muted">Загружаем плеер…</p>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {Characters ? (
+        <Characters shikimoriId={shikimoriId} />
+      ) : charactersError ? (
+        <section aria-labelledby="characters-title" className="title-section">
+          <h2 id="characters-title" className="section-title">Персонажи</h2>
+          <p className="muted character-quiet">Персонажи не загрузились. Обновите страницу и попробуйте ещё раз.</p>
+        </section>
+      ) : (
+        <section aria-labelledby="characters-title" className="title-section" aria-busy="true">
+          <h2 id="characters-title" className="section-title">Персонажи</h2>
+          <p className="sr-only" role="status">Загружаем персонажей…</p>
+          <div className="character-grid" aria-hidden="true">
+            {Array.from({ length: 6 }, (_, i) => (
+              <div key={i} className="character-card character-skeleton">
+                <span className="poster character-poster skeleton-poster" />
+                <span className="skeleton-line" />
+                <span className="skeleton-line short" />
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {Community ? (
+        <Community shikimoriId={shikimoriId} />
+      ) : communityError ? (
+        <section aria-labelledby="reviews-title" className="title-section">
+          <h2 id="reviews-title" className="section-title">Отзывы участников</h2>
+          <div className="empty-state" role="alert">
+            <strong>Отзывы и комментарии не загрузились.</strong>
+            <span>Обновите страницу и попробуйте ещё раз.</span>
+          </div>
+        </section>
+      ) : (
+        <section aria-labelledby="reviews-title" className="title-section" aria-busy="true">
+          <h2 id="reviews-title" className="section-title">Отзывы участников</h2>
+          <p className="muted" role="status">Загружаем отзывы и комментарии…</p>
+        </section>
+      )}
+    </main>
+  );
+}

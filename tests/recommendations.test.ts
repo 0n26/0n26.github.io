@@ -1,0 +1,533 @@
+// Рекомендации (0N2-114): локальный скоринг по снимку каталога, исключения,
+// друзья, холодный старт, разнообразие, feedback и сортировка каталога.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { saveSession } from '../src/app/api';
+import type { CanonicalTitle } from '../src/app/catalog';
+import {
+  parseCatalogSort, sortCatalogItems,
+} from '../src/app/catalog-sort';
+import {
+  buildRecommendations, deleteRecommendationFeedback, entryTasteWeight,
+  fetchRecommendationSignals, friendEntryWeight,
+  normalizeRecommendationSignals, putRecommendationFeedback,
+  type RecommendationSignals,
+} from '../src/app/recommendations';
+import { matchRoute, titleFor } from '../src/app/router';
+import type { ListEntry, ListStatus } from '../src/app/social';
+
+function title(partial: Partial<CanonicalTitle> & { shikimoriId: number }): CanonicalTitle {
+  return {
+    titles: { ru: `Тайтл ${partial.shikimoriId}`, en: null, original: null },
+    posterUrl: null,
+    year: 2020,
+    type: 'tv',
+    genres: ['Драма'],
+    rating: 8,
+    status: 'released',
+    episodes: 12,
+    episodesAired: 12,
+    nextEpisodeAt: null,
+    releases: [{
+      source: 'aniliberty', sourceId: String(partial.shikimoriId),
+      dubLabel: null, episodesTotal: 12, posterUrl: null,
+      year: 2020, type: 'tv', updatedAt: null, scheduleDay: null,
+    }],
+    ...partial,
+  };
+}
+
+function entry(
+  shikimoriId: number,
+  status: ListStatus,
+  score: number | null = null,
+): ListEntry {
+  return {
+    shikimoriId, status, episodes: 0, score, createdAt: null, updatedAt: null,
+  };
+}
+
+function signals(partial: Partial<RecommendationSignals> = {}): RecommendationSignals {
+  return { lists: [], feedback: [], friends: [], ...partial };
+}
+
+function shelfIds(
+  result: ReturnType<typeof buildRecommendations>,
+  id: string,
+): number[] {
+  return result.shelves.find((shelf) => shelf.id === id)!
+    .items.map((item) => item.title.shikimoriId);
+}
+
+function allIds(result: ReturnType<typeof buildRecommendations>): number[] {
+  return result.shelves.flatMap((shelf) => shelf.items.map((i) => i.title.shikimoriId));
+}
+
+const YEAR = 2026;
+
+describe('recommendations: маршрут', () => {
+  it('/recommendations — чистый маршрут с заголовком', () => {
+    expect(matchRoute('/recommendations')).toBe('/recommendations');
+    expect(matchRoute('/recommendations/')).toBe('/recommendations');
+    expect(titleFor('/recommendations')).toContain('Рекомендации');
+  });
+});
+
+describe('recommendations: веса вкуса', () => {
+  it('completed/watching с высокой оценкой — позитив, dropped/низкая — негатив', () => {
+    expect(entryTasteWeight(entry(1, 'completed', 10))).toBeGreaterThan(1);
+    expect(entryTasteWeight(entry(1, 'watching', 9))).toBeGreaterThan(0.5);
+    expect(entryTasteWeight(entry(1, 'completed'))).toBeGreaterThan(0);
+    expect(entryTasteWeight(entry(1, 'completed', 3))).toBeLessThan(0);
+    expect(entryTasteWeight(entry(1, 'watching', 4))).toBeLessThan(0);
+    expect(entryTasteWeight(entry(1, 'dropped'))).toBeLessThan(-0.9);
+    expect(entryTasteWeight(entry(1, 'dropped', 9))).toBeLessThan(0);
+    expect(entryTasteWeight(entry(1, 'planned'))).toBeGreaterThan(0);
+    expect(entryTasteWeight(entry(1, 'planned')))
+      .toBeLessThan(entryTasteWeight(entry(1, 'watching')));
+  });
+
+  it('вклад друга: смотрит/высокая оценка — позитив, бросил/низкая — негатив', () => {
+    expect(friendEntryWeight(entry(1, 'watching'))).toBeGreaterThan(0.5);
+    expect(friendEntryWeight(entry(1, 'completed', 10)))
+      .toBeGreaterThan(friendEntryWeight(entry(1, 'completed')));
+    expect(friendEntryWeight(entry(1, 'dropped'))).toBeLessThan(0);
+    expect(friendEntryWeight(entry(1, 'completed', 2))).toBeLessThan(0);
+  });
+});
+
+describe('recommendations: исключения из всех витрин', () => {
+  it('все свои статусы и feedback не попадают ни в одну витрину', () => {
+    const statuses: ListStatus[] = ['watching', 'planned', 'completed', 'on_hold', 'dropped'];
+    const catalog = [
+      // Свои и feedback — самые рейтинговые и свежие, друзья их смотрят:
+      // без исключений они заняли бы все витрины.
+      ...statuses.map((_, i) => title({
+        shikimoriId: i + 1, rating: 9.9, year: YEAR, status: 'ongoing',
+      })),
+      title({ shikimoriId: 10, rating: 9.8, year: YEAR, status: 'ongoing' }),
+      title({ shikimoriId: 11, rating: 9.7, year: YEAR, status: 'ongoing' }),
+      ...Array.from({ length: 30 }, (_, i) => title({
+        shikimoriId: 100 + i, rating: 7 + (i % 10) / 10, year: 2010 + (i % 15),
+        genres: [['Драма'], ['Комедия'], ['Экшен']][i % 3],
+      })),
+    ];
+    const result = buildRecommendations(catalog, signals({
+      lists: statuses.map((status, i) => entry(i + 1, status, 9)),
+      feedback: [
+        { shikimoriId: 10, kind: 'hidden' },
+        { shikimoriId: 11, kind: 'not_interested' },
+      ],
+      friends: [{
+        id: 'f1', username: 'anna', displayName: 'Анна', avatarUrl: null,
+        entries: [entry(1, 'watching'), entry(2, 'watching'), entry(10, 'watching')],
+      }],
+    }), { currentYear: YEAR });
+    const ids = allIds(result);
+    for (const excluded of [1, 2, 3, 4, 5, 10, 11]) {
+      expect(ids, `исключён ${excluded}`).not.toContain(excluded);
+    }
+    expect(ids.length).toBeGreaterThan(0);
+  });
+
+  it('planned не рекомендуется повторно, даже если жанры любимые', () => {
+    const catalog = [
+      title({ shikimoriId: 1, genres: ['Драма'] }),
+      title({ shikimoriId: 2, genres: ['Драма'], rating: 9.9 }),
+      title({ shikimoriId: 3, genres: ['Драма'], rating: 7 }),
+    ];
+    const result = buildRecommendations(catalog, signals({
+      lists: [entry(1, 'completed', 10), entry(2, 'planned')],
+    }), { currentYear: YEAR });
+    expect(allIds(result)).not.toContain(2);
+    expect(shelfIds(result, 'personal')).toContain(3);
+  });
+});
+
+describe('recommendations: персональный скоринг', () => {
+  it('любимый жанр обгоняет чужой при меньшем рейтинге, причина называет жанр', () => {
+    const catalog = [
+      title({ shikimoriId: 1, genres: ['Драма'] }),
+      title({ shikimoriId: 2, genres: ['Драма'], rating: 7.5 }),
+      title({ shikimoriId: 3, genres: ['Экшен'], rating: 9.2 }),
+    ];
+    const result = buildRecommendations(catalog, signals({
+      lists: [entry(1, 'completed', 10)],
+    }), { currentYear: YEAR, limit: 2 });
+    expect(result.coldStart).toBeNull();
+    expect(shelfIds(result, 'personal')[0]).toBe(2);
+    const personal = result.shelves[0];
+    expect(personal.items[0].reason).toContain('Драма');
+    expect(result.topGenres).toContain('Драма');
+  });
+
+  it('брошенное и низкая оценка штрафуют жанр', () => {
+    const catalog = [
+      title({ shikimoriId: 1, genres: ['Ужасы'] }),
+      title({ shikimoriId: 2, genres: ['Комедия'] }),
+      title({ shikimoriId: 3, genres: ['Ужасы'], rating: 9.5 }),
+      title({ shikimoriId: 4, genres: ['Комедия'], rating: 7.2 }),
+      title({ shikimoriId: 5, genres: ['Экшен'], rating: 7.5 }),
+    ];
+    const result = buildRecommendations(catalog, signals({
+      lists: [entry(1, 'dropped'), entry(2, 'completed', 9)],
+    }), { currentYear: YEAR, limit: 2 });
+    expect(shelfIds(result, 'personal')[0]).toBe(4);
+    expect(shelfIds(result, 'personal')).not.toContain(3);
+  });
+
+  it('«не интересно» штрафует жанры в пересчёте, «скрыть» — нет', () => {
+    const catalog = [
+      title({ shikimoriId: 1, genres: ['Драма'] }),
+      title({ shikimoriId: 2, genres: ['Драма'], rating: 8.6 }),
+      title({ shikimoriId: 3, genres: ['Драма'], rating: 8.5 }),
+      title({ shikimoriId: 4, genres: ['Комедия'], rating: 8.4 }),
+    ];
+    const base = signals({ lists: [entry(1, 'completed', 8)] });
+    const before = buildRecommendations(catalog, base, { currentYear: YEAR, limit: 2 });
+    expect(shelfIds(before, 'personal')[0]).toBe(2);
+
+    const notInterested = buildRecommendations(catalog, signals({
+      ...base,
+      feedback: [{ shikimoriId: 2, kind: 'not_interested' }],
+    }), { currentYear: YEAR, limit: 2 });
+    // Драма просела: комедия обогнала оставшуюся драму.
+    expect(shelfIds(notInterested, 'personal')[0]).toBe(4);
+    expect(allIds(notInterested)).not.toContain(2);
+
+    const hidden = buildRecommendations(catalog, signals({
+      ...base,
+      feedback: [{ shikimoriId: 2, kind: 'hidden' }],
+    }), { currentYear: YEAR, limit: 2 });
+    // Скрытие убирает только сам тайтл, жанр не страдает.
+    expect(shelfIds(hidden, 'personal')[0]).toBe(3);
+    expect(allIds(hidden)).not.toContain(2);
+  });
+});
+
+describe('recommendations: друзья', () => {
+  it('причина с именем и числом друзей, только присланные entries', () => {
+    const catalog = [
+      title({ shikimoriId: 1, genres: ['Драма'] }),
+      title({ shikimoriId: 2, genres: ['Комедия'], rating: 7 }),
+      title({ shikimoriId: 3, genres: ['Комедия'], rating: 7 }),
+      title({ shikimoriId: 4, genres: ['Комедия'], rating: 9.9 }),
+      // Заполнители любимого жанра: персональная витрина занимает их,
+      // а не тайтлы друзей (дедуп между витринами).
+      ...Array.from({ length: 10 }, (_, i) => title({
+        shikimoriId: 10 + i, genres: ['Драма'], rating: 8.5,
+      })),
+    ];
+    const result = buildRecommendations(catalog, signals({
+      lists: [entry(1, 'completed', 9)],
+      friends: [
+        {
+          id: 'f1', username: 'anna', displayName: 'Анна', avatarUrl: null,
+          entries: [entry(2, 'watching'), entry(3, 'completed', 10), entry(999, 'watching')],
+        },
+        {
+          id: 'f2', username: 'boris', displayName: null, avatarUrl: null,
+          entries: [entry(2, 'watching'), entry(3, 'dropped')],
+        },
+        {
+          id: 'f3', username: 'vera', displayName: 'Вера', avatarUrl: null,
+          entries: [entry(2, 'planned')],
+        },
+      ],
+    }), { currentYear: YEAR, limit: 4 });
+    const friends = result.shelves.find((shelf) => shelf.id === 'friends')!;
+    const two = friends.items.find((item) => item.title.shikimoriId === 2);
+    expect(two).toBeDefined();
+    expect(two!.friendCount).toBe(3);
+    expect(two!.reason).toContain('3 друга');
+    expect(two!.reason).toContain('Анна');
+    // Тайтл без сигнала друзей в витрину друзей не попадает, тайтл вне
+    // каталога (999) не выдумывается.
+    expect(shelfIds(result, 'friends')).not.toContain(4);
+    expect(allIds(result)).not.toContain(999);
+  });
+
+  it('брошенное другом не рекомендуется в витрине друзей', () => {
+    const catalog = [
+      title({ shikimoriId: 1, rating: 9.9 }),
+      title({ shikimoriId: 2, rating: 7 }),
+    ];
+    const result = buildRecommendations(catalog, signals({
+      friends: [{
+        id: 'f1', username: 'anna', displayName: 'Анна', avatarUrl: null,
+        entries: [entry(1, 'dropped'), entry(2, 'completed', 3)],
+      }],
+    }), { currentYear: YEAR });
+    expect(shelfIds(result, 'friends')).toEqual([]);
+  });
+});
+
+describe('recommendations: холодный старт, популярное, новинки', () => {
+  const catalog = Array.from({ length: 60 }, (_, i) => title({
+    shikimoriId: i + 1,
+    rating: 6 + (i % 40) / 10,
+    year: 2000 + (i % 27),
+    genres: [['Драма'], ['Комедия'], ['Экшен'], ['Фэнтези']][i % 4],
+    type: i % 5 === 0 ? 'movie' : 'tv',
+  }));
+
+  it('без списков персональная витрина — популярное/новинки с честной причиной', () => {
+    const result = buildRecommendations(catalog, signals(), {
+      currentYear: YEAR, limit: 6,
+    });
+    expect(result.coldStart).toBe('no-lists');
+    const personal = result.shelves[0];
+    expect(personal.items).toHaveLength(6);
+    for (const item of personal.items) {
+      expect(item.reason).toMatch(/Популярное|Новинка/);
+    }
+    // Страница не пустая и витрины не дублируют друг друга.
+    const ids = allIds(result);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(shelfIds(result, 'popular').length).toBeGreaterThan(0);
+    expect(shelfIds(result, 'new').length).toBeGreaterThan(0);
+  });
+
+  it('списки вне каталога — тоже честный холодный старт', () => {
+    const result = buildRecommendations(catalog, signals({
+      lists: [entry(424242, 'completed', 10)],
+    }), { currentYear: YEAR, limit: 4 });
+    expect(result.coldStart).toBe('no-profile');
+    expect(result.shelves[0].items.length).toBeGreaterThan(0);
+  });
+
+  it('популярное — по рейтингу, новинки — по году, причины на месте', () => {
+    const small = [
+      title({ shikimoriId: 1, rating: 9.5, year: 2010 }),
+      title({ shikimoriId: 2, rating: 7, year: YEAR, status: 'ongoing' }),
+      title({ shikimoriId: 3, rating: 8, year: 2024 }),
+      title({ shikimoriId: 4, rating: null, year: 2025 }),
+    ];
+    const result = buildRecommendations(small, signals({
+      lists: [entry(3, 'completed', 9)],
+    }), { currentYear: YEAR, limit: 1 });
+    // Дедуп: персональная забрала один тайтл, остальные витрины — другие.
+    const ids = allIds(result);
+    expect(new Set(ids).size).toBe(ids.length);
+    const popular = result.shelves.find((shelf) => shelf.id === 'popular')!;
+    if (popular.items.length > 0) {
+      expect(popular.items[0].reason).toContain('рейтинг');
+    }
+    const fresh = result.shelves.find((shelf) => shelf.id === 'new')!;
+    if (fresh.items.length > 0) {
+      expect(fresh.items[0].reason).toMatch(/Онгоинг|Вышло|Анонс/);
+    }
+  });
+});
+
+describe('recommendations: разнообразие и дедуп', () => {
+  it('штраф за повтор жанров пропускает другой жанр в топ', () => {
+    const catalog = [
+      title({ shikimoriId: 1, genres: ['Драма'] }),
+      title({ shikimoriId: 2, genres: ['Комедия'] }),
+      title({ shikimoriId: 3, genres: ['Драма'], rating: 8.6 }),
+      title({ shikimoriId: 4, genres: ['Драма'], rating: 8.55 }),
+      title({ shikimoriId: 5, genres: ['Драма'], rating: 8.5 }),
+      title({ shikimoriId: 6, genres: ['Комедия'], rating: 8.45 }),
+    ];
+    const result = buildRecommendations(catalog, signals({
+      lists: [entry(1, 'completed', 10), entry(2, 'completed', 9)],
+    }), { currentYear: YEAR, limit: 3 });
+    const personal = shelfIds(result, 'personal');
+    expect(personal).toContain(6);
+    expect(personal.filter((id) => [3, 4, 5].includes(id)).length).toBeLessThan(3);
+  });
+
+  it('тайтл не повторяется между витринами', () => {
+    const catalog = Array.from({ length: 80 }, (_, i) => title({
+      shikimoriId: i + 1,
+      rating: 9.9 - i / 100,
+      year: YEAR - (i % 3),
+      status: 'ongoing',
+      genres: [['Драма'], ['Комедия']][i % 2],
+    }));
+    const result = buildRecommendations(catalog, signals({
+      lists: [entry(80, 'completed', 10)],
+      friends: [{
+        id: 'f1', username: 'anna', displayName: 'Анна', avatarUrl: null,
+        entries: catalog.slice(0, 20).map((t) => entry(t.shikimoriId, 'watching')),
+      }],
+    }), { currentYear: YEAR, limit: 8 });
+    const ids = allIds(result);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const shelf of result.shelves) {
+      expect(shelf.items.length, shelf.id).toBe(8);
+    }
+  });
+});
+
+describe('recommendations: масштаб', () => {
+  it('12k тайтлов: витрины полные, исключения соблюдены', () => {
+    const genres = ['Драма', 'Комедия', 'Экшен', 'Фэнтези', 'Романтика', 'Триллер'];
+    const catalog = Array.from({ length: 12_000 }, (_, i) => title({
+      shikimoriId: i + 1,
+      rating: 5 + ((i * 37) % 50) / 10,
+      year: 1980 + (i % 47),
+      genres: [genres[i % genres.length], genres[(i + 2) % genres.length]],
+      type: i % 7 === 0 ? 'movie' : 'tv',
+      status: i % 11 === 0 ? 'ongoing' : 'released',
+    }));
+    const lists = Array.from({ length: 200 }, (_, i) => entry(
+      i * 50 + 1,
+      i % 5 === 0 ? 'dropped' : 'completed',
+      5 + (i % 6),
+    ));
+    const result = buildRecommendations(catalog, signals({
+      lists,
+      feedback: [{ shikimoriId: 2, kind: 'not_interested' }],
+      friends: Array.from({ length: 20 }, (_, f) => ({
+        id: `f${f}`, username: `friend${f}`, displayName: null, avatarUrl: null,
+        entries: Array.from({ length: 100 }, (_, i) => entry(
+          ((f * 100 + i) * 13) % 12_000 + 1, 'watching',
+        )),
+      })),
+    }), { currentYear: YEAR, limit: 12 });
+    const excluded = new Set([...lists.map((e) => e.shikimoriId), 2]);
+    const ids = allIds(result);
+    expect(ids).toHaveLength(48);
+    expect(new Set(ids).size).toBe(48);
+    for (const id of ids) expect(excluded.has(id)).toBe(false);
+    for (const shelf of result.shelves) {
+      for (const item of shelf.items) expect(item.reason.length).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('recommendations: нормализация сигналов', () => {
+  it('мусор отбрасывается, дубли схлопываются, последняя feedback побеждает', () => {
+    const normalized = normalizeRecommendationSignals({
+      lists: [
+        { shikimoriId: 1, status: 'completed', episodes: 12, score: 9 },
+        { shikimoriId: '2', status: 'watching', episodes: 3, score: null },
+        { shikimoriId: 3, status: 'bogus' },
+        null,
+      ],
+      feedback: [
+        { shikimoriId: 5, kind: 'hidden' },
+        { shikimoriId: 5, kind: 'not_interested' },
+        { shikimoriId: 6, kind: 'whatever' },
+        { shikimoriId: -1, kind: 'hidden' },
+      ],
+      friends: [
+        {
+          id: 'f1', username: 'anna', displayName: 'Анна', avatarUrl: 'https://x/y.png',
+          entries: [{ shikimoriId: 7, status: 'watching', episodes: 1, score: null }],
+        },
+        { id: 'f1', username: 'anna2', displayName: null, avatarUrl: 'javascript:alert(1)', entries: [] },
+        { username: 'no-id', entries: [] },
+        null,
+      ],
+    });
+    expect(normalized.lists.map((e) => e.shikimoriId)).toEqual([1, 2]);
+    expect(normalized.feedback).toEqual([{ shikimoriId: 5, kind: 'not_interested' }]);
+    expect(normalized.friends).toHaveLength(1);
+    expect(normalized.friends[0].username).toBe('anna2');
+    expect(normalized.friends[0].avatarUrl).toBeNull();
+    expect(normalizeRecommendationSignals(null)).toEqual({
+      lists: [], feedback: [], friends: [],
+    });
+  });
+});
+
+describe('recommendations: API-клиент', () => {
+  const fetchMock = vi.fn();
+
+  function memoryStorage(): Storage {
+    const map = new Map<string, string>();
+    return {
+      get length() { return map.size; },
+      clear: () => map.clear(),
+      getItem: (k) => map.get(k) ?? null,
+      key: (i) => [...map.keys()][i] ?? null,
+      removeItem: (k) => { map.delete(k); },
+      setItem: (k, v) => { map.set(k, String(v)); },
+    };
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', memoryStorage());
+    vi.stubGlobal('sessionStorage', memoryStorage());
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock.mockReset();
+    saveSession({
+      sessionToken: 'tok-1',
+      user: { id: 'u1', username: 'nikita', avatarUrl: null, role: 'member' },
+    });
+    fetchMock.mockImplementation(() => Promise.resolve(new Response(
+      JSON.stringify({ lists: [], feedback: [], friends: [], ok: true }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )));
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('signals GET, feedback PUT/DELETE по контракту с авторизацией', async () => {
+    await fetchRecommendationSignals();
+    expect(new URL(fetchMock.mock.calls[0][0]).pathname)
+      .toBe('/api/me/recommendations/signals');
+    expect(fetchMock.mock.calls[0][1].headers.authorization).toContain('Bearer ');
+
+    await putRecommendationFeedback(52991, 'not_interested');
+    expect(new URL(fetchMock.mock.calls[1][0]).pathname)
+      .toBe('/api/me/recommendations/feedback/52991');
+    expect(fetchMock.mock.calls[1][1].method).toBe('PUT');
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body))
+      .toEqual({ kind: 'not_interested' });
+
+    await deleteRecommendationFeedback(52991);
+    expect(new URL(fetchMock.mock.calls[2][0]).pathname)
+      .toBe('/api/me/recommendations/feedback/52991');
+    expect(fetchMock.mock.calls[2][1].method).toBe('DELETE');
+  });
+});
+
+describe('catalog-sort', () => {
+  const items = [
+    title({
+      shikimoriId: 1, rating: 8.5, year: 2020,
+      titles: { ru: 'Бета', en: null, original: null },
+    }),
+    title({
+      shikimoriId: 2, rating: null, year: 2024,
+      titles: { ru: 'Альфа', en: null, original: null },
+    }),
+    title({
+      shikimoriId: 3, rating: 9.1, year: null,
+      titles: { ru: 'Гамма', en: null, original: null },
+    }),
+    title({
+      shikimoriId: 4, rating: 8.5, year: 2022,
+      titles: { ru: 'Дельта', en: null, original: null },
+    }),
+  ];
+  const ids = (list: CanonicalTitle[]) => list.map((t) => t.shikimoriId);
+
+  it('default — порядок снимка без копии, мусорный параметр — default', () => {
+    expect(sortCatalogItems(items, 'default')).toBe(items);
+    expect(parseCatalogSort('rating')).toBe('rating');
+    expect(parseCatalogSort('year-desc')).toBe('year-desc');
+    expect(parseCatalogSort('bogus')).toBe('default');
+    expect(parseCatalogSort(null)).toBe('default');
+    expect(parseCatalogSort(undefined)).toBe('default');
+  });
+
+  it('рейтинг по убыванию, null в конце, тай-брейк по году', () => {
+    expect(ids(sortCatalogItems(items, 'rating'))).toEqual([3, 4, 1, 2]);
+  });
+
+  it('год новые/старые, null всегда в конце', () => {
+    expect(ids(sortCatalogItems(items, 'year-desc'))).toEqual([2, 4, 1, 3]);
+    expect(ids(sortCatalogItems(items, 'year-asc'))).toEqual([1, 4, 2, 3]);
+  });
+
+  it('по названию (русская локаль), исходный массив не мутируется', () => {
+    expect(ids(sortCatalogItems(items, 'title'))).toEqual([2, 1, 3, 4]);
+    expect(ids(items)).toEqual([1, 2, 3, 4]);
+  });
+});
