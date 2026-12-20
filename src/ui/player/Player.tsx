@@ -55,6 +55,10 @@ import {
 } from './pip';
 import { PlayerControls } from './controls';
 import {
+  HOLD_RATE, HOLD_RATE_DELAY_MS, holdMovedTooFar, orientationAction,
+  rateAfterHold, shouldStartHold,
+} from './mobile-gestures';
+import {
   activeSkipSegment, fetchSkipSegments, SKIP_LABELS, type SkipSegment,
 } from './aniskip';
 
@@ -136,6 +140,9 @@ export function Player({
   // каждые ~6 секунд с crossfade. После первого play уходит навсегда
   // (на паузе не возвращается); нет кадров или все битые — обложка Poster.
   const [started, setStarted] = useState(false);
+  // Удержание пальца: скорость 2x, пока палец на видео (mobile-gestures).
+  const [holdRate, setHoldRate] = useState(false);
+  const holdRef = useRef<{ pointerId: number; x: number; y: number; timer: number; prevRate: number; active: boolean } | null>(null);
   const [failedShots, setFailedShots] = useState<ReadonlySet<string>>(new Set());
   const shots = useMemo(
     () => normalizeScreenshots(screenshots).filter((url) => !failedShots.has(url)),
@@ -800,11 +807,85 @@ export function Player({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [enhanced]);
 
+
+  // Полный экран на сенсорном устройстве — альбомная ориентация; API
+  // может отсутствовать (iOS Safari) или отказать — тихий откат.
+  useEffect(() => {
+    const onFullscreen = () => {
+      const coarse = window.matchMedia('(pointer: coarse)').matches;
+      const action = orientationAction(Boolean(document.fullscreenElement), coarse);
+      const orientation = screen.orientation as ScreenOrientation & {
+        lock?: (value: string) => Promise<void>;
+      };
+      if (action === 'lock-landscape') {
+        orientation.lock?.('landscape').catch(() => { /* ориентация как есть */ });
+      } else if (action === 'unlock') {
+        try { orientation.unlock(); } catch { /* не была зафиксирована */ }
+      }
+    };
+    document.addEventListener('fullscreenchange', onFullscreen);
+    return () => document.removeEventListener('fullscreenchange', onFullscreen);
+  }, []);
+
+  const endHold = () => {
+    const hold = holdRef.current;
+    if (!hold) return;
+    window.clearTimeout(hold.timer);
+    holdRef.current = null;
+    if (hold.active) {
+      const video = videoRef.current;
+      if (video) video.playbackRate = rateAfterHold(hold.prevRate);
+      setHoldRate(false);
+    }
+  };
+  const onPlayerPointerDown = (event: PointerEvent) => {
+    const video = videoRef.current;
+    const target = event.target as HTMLElement | null;
+    const onControl = Boolean(target?.closest(
+      'button, a, input, select, textarea, [role="menu"], [role="slider"], .media-menu-popup',
+    ));
+    if (!video || !shouldStartHold({
+      pointerType: event.pointerType, onControl,
+      playing: !video.paused && !video.ended,
+      alreadyHolding: holdRef.current !== null,
+    })) return;
+    const hold = {
+      pointerId: event.pointerId, x: event.clientX, y: event.clientY,
+      prevRate: video.playbackRate, active: false, timer: 0,
+    };
+    hold.timer = window.setTimeout(() => {
+      if (holdRef.current !== hold) return;
+      hold.active = true;
+      const current = videoRef.current;
+      if (current) current.playbackRate = HOLD_RATE;
+      setHoldRate(true);
+    }, HOLD_RATE_DELAY_MS);
+    holdRef.current = hold;
+  };
+  const onPlayerPointerMove = (event: PointerEvent) => {
+    const hold = holdRef.current;
+    if (!hold || hold.pointerId !== event.pointerId) return;
+    if (holdMovedTooFar(hold.x, hold.y, event.clientX, event.clientY)) endHold();
+  };
+  const onPlayerPointerEnd = (event: PointerEvent) => {
+    if (holdRef.current?.pointerId === event.pointerId) endHold();
+  };
+  // Уход со страницы посреди удержания не оставляет скорость 2x.
+  useEffect(() => () => {
+    const hold = holdRef.current;
+    if (hold) window.clearTimeout(hold.timer);
+  }, []);
+
   return (
     <div className="player-block">
       <div
         className="player-frame"
         role="region"
+        onPointerDown={onPlayerPointerDown}
+        onPointerMove={onPlayerPointerMove}
+        onPointerUp={onPlayerPointerEnd}
+        onPointerCancel={onPlayerPointerEnd}
+        onPointerLeave={onPlayerPointerEnd}
         aria-label={`Видеоплеер, серия ${episode}${voice ? `, озвучка ${voice.name}` : ''}`}
       >
         <VideoPlayer poster={posterUrl ?? undefined} title={playerTitle}>
@@ -939,6 +1020,9 @@ export function Player({
                   {SKIP_LABELS[activeSkip.kind]}
                 </button>
               ) : null}
+              {holdRate ? (
+                <p className="player-hold-rate-badge" role="status" data-testid="player-hold-rate">2x</p>
+              ) : null}
               {phase === 'loading' ? (
                 <p className="player-loading-badge" role="status">Загружаем…</p>
               ) : null}
@@ -997,7 +1081,9 @@ export function Player({
       ) : null}
       <p className="muted small player-hint">
         Клавиши плеера: K — пауза, стрелки — перемотка и громкость, F — полный
-        экран, I — картинка в картинке, &lt; и &gt; — скорость.
+        экран, I — картинка в картинке, &lt; и &gt; — скорость. На телефоне:
+        касание — контролы, двойное касание по краям — перемотка, удержание
+        пальца — скорость 2x.
         {(() => {
           const hint = pipHint({ ...pipSupport, enhanced });
           return hint ? ` ${hint}` : '';

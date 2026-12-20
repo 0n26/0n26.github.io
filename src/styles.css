@@ -1927,4 +1927,29 @@ button.character-card:hover { border-color: var(--accent); transform: translateY
   /* Тосты не прячутся под панель. */
   .card-drop-toast { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
   .recommendations-notice { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
+/* Мобильный плеер (docs/mobile-pwa.md): цели касания контролов и меню,
+   индикатор удержания 2x, safe-area в полном экране. */
+.player-frame { -webkit-touch-callout: none; }
+.player-hold-rate-badge {
+  position: absolute; top: 52px; left: 50%; transform: translateX(-50%);
+  z-index: 30; margin: 0; padding: 6px 14px; border-radius: 999px;
+  background: rgba(10, 10, 16, .72); color: #fff;
+  font-weight: 700; font-size: 15px; font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+@media (pointer: coarse) {
+  .player-skin .media-button { min-width: 44px; min-height: 44px; }
+  .player-skin .media-menu-radio-item,
+  .player-skin .media-menu-item { min-height: 48px; }
+  .player-episode-item { min-height: 48px; }
+  .player-menu-button { min-height: 44px; }
+}
+.player-skin:fullscreen .video-controls-content {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.player-skin:fullscreen .player-skip-button {
+  right: calc(16px + env(safe-area-inset-right, 0px));
+  bottom: calc(88px + env(safe-area-inset-bottom, 0px));
 }
