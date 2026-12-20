@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vitest';
+import {
+  CONTRIBUTORS,
+  commitSharePercent,
+  contributorTotals,
+  formatCount,
+} from '../src/app/contributors';
+
+describe('contributors', () => {
+  it('lists only real people, no bots or service accounts', () => {
+    for (const contributor of CONTRIBUTORS) {
+      expect(contributor.login).not.toMatch(/\[bot\]$/i);
+      expect(contributor.login.toLowerCase()).not.toContain('dependabot');
+      expect(contributor.login.toLowerCase()).not.toContain('github-actions');
+      expect(contributor.profileUrl).toBe(`https://github.com/${contributor.login}`);
+      expect(contributor.avatarUrl).toMatch(/^https:\/\/avatars\.githubusercontent\.com\//);
+    }
+  });
+
+  it('is sorted by commits and every contribution is positive', () => {
+    const commits = CONTRIBUTORS.map((contributor) => contributor.commits);
+    expect(commits).toEqual([...commits].sort((a, b) => b - a));
+    for (const contributor of CONTRIBUTORS) {
+      expect(contributor.commits).toBeGreaterThan(0);
+      expect(contributor.mergedPullRequests).toBeGreaterThan(0);
+      expect(contributor.linesAdded).toBeGreaterThan(0);
+      expect(contributor.linesDeleted).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it('totals and commit shares add up', () => {
+    const totals = contributorTotals();
+    expect(totals.commits).toBe(
+      CONTRIBUTORS.reduce((sum, contributor) => sum + contributor.commits, 0),
+    );
+    expect(totals.mergedPullRequests).toBe(
+      CONTRIBUTORS.reduce((sum, contributor) => sum + contributor.mergedPullRequests, 0),
+    );
+    const shareSum = CONTRIBUTORS.reduce(
+      (sum, contributor) => sum + commitSharePercent(contributor, totals),
+      0,
+    );
+    expect(Math.abs(shareSum - 100)).toBeLessThanOrEqual(0.1);
+  });
+
+  it('formats counts with Russian grouping', () => {
+    expect(formatCount(24528)).toMatch(/^24\s528$/);
+    expect(formatCount(6)).toBe('6');
+  });
+});
