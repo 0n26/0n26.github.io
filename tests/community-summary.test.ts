@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { saveSession } from '../src/app/api';
 import {
-  fetchCommunitySummary, normalizeCommunitySummary,
+  applyReviewSummaryUpdate, COMMUNITY_SUMMARY_EVENT, fetchCommunitySummary,
+  normalizeCommunitySummary, parseReviewSummaryUpdate, publishReviewSummary,
 } from '../src/app/community-summary';
 
 function memoryStorage(): Storage {
@@ -151,5 +152,56 @@ describe('fetchCommunitySummary', () => {
       500,
     ));
     await expect(fetchCommunitySummary(28977)).rejects.toThrow();
+  });
+});
+
+
+describe('обновление счётчиков отзывов без перезагрузки', () => {
+  it('публикует событие с авторитетной сводкой отзывов', () => {
+    const events: Event[] = [];
+    publishReviewSummary(
+      28977,
+      { total: 1, recommended: 1, notRecommended: 0 },
+      { dispatchEvent: (event: Event) => { events.push(event); return true; } },
+    );
+    expect(events).toHaveLength(1);
+    expect(events[0].type).toBe(COMMUNITY_SUMMARY_EVENT);
+    expect((events[0] as CustomEvent).detail).toEqual({
+      titleId: 28977,
+      reviews: { total: 1, recommended: 1, notRecommended: 0 },
+    });
+  });
+
+  it('применяет обновление только к своему тайтлу и не трогает комментарии', () => {
+    const current = {
+      titleId: 28977,
+      reviews: { total: 0, recommended: 0, notRecommended: 0 },
+      comments: { total: 4 },
+    };
+    expect(applyReviewSummaryUpdate(current, {
+      titleId: 28977,
+      reviews: { total: 1, recommended: 0, notRecommended: 1 },
+    })).toEqual({
+      titleId: 28977,
+      reviews: { total: 1, recommended: 0, notRecommended: 1 },
+      comments: { total: 4 },
+    });
+    expect(applyReviewSummaryUpdate(current, {
+      titleId: 52991,
+      reviews: { total: 9, recommended: 9, notRecommended: 0 },
+    })).toBe(current);
+  });
+
+  it('битый payload события отбрасывается', () => {
+    expect(parseReviewSummaryUpdate(null)).toBeNull();
+    expect(parseReviewSummaryUpdate({ titleId: 28977 })).toBeNull();
+    expect(parseReviewSummaryUpdate({
+      titleId: 28977,
+      reviews: { total: -1, recommended: 0, notRecommended: 0 },
+    })).toBeNull();
+    expect(parseReviewSummaryUpdate({
+      titleId: 28977,
+      reviews: { total: 1, recommended: 2, notRecommended: 1 },
+    })?.reviews.total).toBe(3);
   });
 });

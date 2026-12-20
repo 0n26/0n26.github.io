@@ -1,13 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { saveSession } from '../src/app/api';
 import {
-  canModerateCommunity, createComment, createReport, createReview,
-  deleteComment, deleteReview, fetchComments, fetchFeed, fetchReports,
-  fetchReviews, formatFeedEvent, formatRelativeTime, normalizeComments,
-  normalizeCommentsPage,
+  adjustReviewSummary, canModerateCommunity, createComment, createReport,
+  createReview, deleteComment, deleteReview, fetchComments, fetchFeed,
+  fetchReports, fetchReviews, formatFeedEvent, formatRelativeTime,
+  mergeReviewPage, normalizeComments, normalizeCommentsPage,
   normalizeFeedPage, normalizeReports, normalizeReviews, normalizeToggle,
-  resolveReport, reviewSummaryLabel, toggleFeedLike, toggleReviewHelpful,
-  updateComment, updateReview,
+  resolveReport, reviewEmptyState, reviewMatchesFilter, reviewSummaryLabel,
+  toggleFeedLike, toggleReviewHelpful, updateComment, updateReview,
+  type Review,
 } from '../src/app/community';
 
 function memoryStorage(): Storage {
@@ -201,27 +202,98 @@ describe('отзывы: нормализация и сводка', () => {
           id: 'r1', author: { id: 'u2', displayName: 'Аня', role: 'member' },
           recommended: true, body: 'Отлично', spoiler: false,
           createdAt: '2026-12-19T10:00:00Z',
-          helpful: { count: 4, markedByMe: true },
+          helpful: { count: 4, markedByMe: true }, repliesCount: 2,
         },
         {
           id: 'r2', author: { id: 'u3', displayName: 'Борис', role: 'member' },
           recommended: false, body: 'Скучно', spoiler: true,
-          helpfulCount: 1, helpfulByMe: false,
+          helpfulCount: 1, helpfulByMe: false, replies_count: 0,
         },
       ],
-      summary: { recommended: 7, notRecommended: 2 },
+      summary: { total: 9, recommended: 7, notRecommended: 2 },
       nextCursor: 'reviews-cursor-2',
       myReview: {
         id: 'r9', author: { id: 'u1', displayName: 'Никита', role: 'member' },
         recommended: true, body: 'Мой', spoiler: false,
       },
     });
-    expect(data.summary).toEqual({ recommended: 7, notRecommended: 2 });
+    expect(data.summary).toEqual({ total: 9, recommended: 7, notRecommended: 2 });
     expect(data.nextCursor).toBe('reviews-cursor-2');
     expect(data.myReview?.id).toBe('r9');
     expect(data.items[0].helpful).toEqual({ count: 4, markedByMe: true });
     expect(data.items[1].helpful).toEqual({ count: 1, markedByMe: false });
     expect(data.items[1].spoiler).toBe(true);
+    expect(data.items[0].repliesCount).toBe(2);
+    expect(data.items[1].repliesCount).toBe(0);
+    expect(data.myReview?.repliesCount).toBe(0);
+  });
+
+  it('пустой тайтл: честные нули сводки и пустой список', () => {
+    const data = normalizeReviews({
+      items: [],
+      summary: { total: 0, recommended: 0, notRecommended: 0 },
+      myReview: null,
+      nextCursor: null,
+    });
+    expect(data).toEqual({
+      items: [],
+      summary: { total: 0, recommended: 0, notRecommended: 0 },
+      myReview: null,
+      nextCursor: null,
+    });
+    expect(reviewEmptyState(data.summary, 'all', 0)).toBe('all');
+  });
+
+  it('фильтр не меняет сводку: total и части приходят по всем отзывам', () => {
+    const data = normalizeReviews({
+      items: [{
+        id: 'r2', recommended: false, body: 'Не зашло', repliesCount: 3,
+      }],
+      summary: { total: 3, recommended: 2, notRecommended: 1 },
+      myReview: { id: 'r9', recommended: true, body: 'Мой' },
+      nextCursor: null,
+    });
+    expect(data.summary).toEqual({ total: 3, recommended: 2, notRecommended: 1 });
+    expect(data.myReview?.id).toBe('r9');
+    expect(reviewMatchesFilter(data.items[0], 'not_recommended')).toBe(true);
+    expect(reviewMatchesFilter(data.items[0], 'recommended')).toBe(false);
+    expect(reviewMatchesFilter(data.items[0], 'all')).toBe(true);
+  });
+
+  it('пустой фильтр отличается от пустого списка', () => {
+    const summary = { total: 2, recommended: 2, notRecommended: 0 };
+    expect(reviewEmptyState(summary, 'not_recommended', 0)).toBe('filter');
+    expect(reviewEmptyState(summary, 'recommended', 2)).toBe('none');
+    expect(reviewEmptyState(summary, 'all', 0)).toBe('none');
+  });
+
+  it('страницы склеиваются без дублей и перестановки видимых карточек', () => {
+    const review = (id: string): Review => ({
+      id, titleId: 52991,
+      author: {
+        id: `u-${id}`, displayName: id, username: null, avatarUrl: null,
+        role: 'member',
+      },
+      recommended: true, body: id, spoiler: false,
+      createdAt: null, updatedAt: null,
+      helpful: { count: 0, markedByMe: false }, repliesCount: 0, mine: false,
+    });
+    const merged = mergeReviewPage(
+      [review('r1'), review('r2')],
+      [review('r2'), review('r3'), review('r3'), review('r4')],
+    );
+    expect(merged.map((item) => item.id)).toEqual(['r1', 'r2', 'r3', 'r4']);
+  });
+
+  it('дельта сводки: создание, смена вердикта и удаление', () => {
+    const empty = { total: 0, recommended: 0, notRecommended: 0 };
+    const created = adjustReviewSummary(empty, null, true);
+    expect(created).toEqual({ total: 1, recommended: 1, notRecommended: 0 });
+    const flipped = adjustReviewSummary(created, true, false);
+    expect(flipped).toEqual({ total: 1, recommended: 0, notRecommended: 1 });
+    expect(adjustReviewSummary(flipped, false, null)).toEqual(empty);
+    // Повторное удаление не уводит счётчики в минус.
+    expect(adjustReviewSummary(empty, false, null)).toEqual(empty);
   });
 
   it('без сводки считает по списку', () => {
@@ -234,7 +306,7 @@ describe('отзывы: нормализация и сводка', () => {
         ],
       },
     });
-    expect(data.summary).toEqual({ recommended: 2, notRecommended: 1 });
+    expect(data.summary).toEqual({ total: 3, recommended: 2, notRecommended: 1 });
     expect(data.myReview).toBeNull();
   });
 
@@ -328,14 +400,24 @@ describe('API-маршруты контракта', () => {
   });
 
   it('отзывы: список, создать, изменить, удалить, полезность', async () => {
-    fetchMock.mockResolvedValue(jsonResponse({ items: [], summary: { recommended: 0, notRecommended: 0 }, myReview: null }));
+    const emptyPage = {
+      items: [],
+      summary: { total: 0, recommended: 0, notRecommended: 0 },
+      myReview: null, nextCursor: null,
+    };
+    fetchMock.mockResolvedValue(jsonResponse(emptyPage));
     await fetchReviews(52991);
-    expect(lastCall().url).toContain('/api/social/titles/52991/reviews?sort=helpful');
-    fetchMock.mockResolvedValue(jsonResponse({ items: [], summary: { recommended: 0, notRecommended: 0 }, myReview: null }));
-    await fetchReviews(52991, 'new');
-    expect(lastCall().url).toContain('/api/social/titles/52991/reviews?sort=new');
-    fetchMock.mockResolvedValue(jsonResponse({ items: [], summary: { recommended: 0, notRecommended: 0 }, myReview: null, nextCursor: null }));
-    await fetchReviews(52991, 'helpful', 'cur:2');
+    expect(lastCall().url).toContain(
+      '/api/social/titles/52991/reviews?filter=all&sort=helpful&limit=10',
+    );
+    fetchMock.mockResolvedValue(jsonResponse(emptyPage));
+    await fetchReviews(52991, { sort: 'new', filter: 'recommended' });
+    expect(lastCall().url).toContain('filter=recommended&sort=new&limit=10');
+    fetchMock.mockResolvedValue(jsonResponse(emptyPage));
+    await fetchReviews(52991, {
+      sort: 'helpful', filter: 'not_recommended', cursor: 'cur:2', limit: 10,
+    });
+    expect(lastCall().url).toContain('filter=not_recommended');
     expect(lastCall().url).toContain('cursor=cur%3A2');
 
     fetchMock.mockResolvedValue(jsonResponse({

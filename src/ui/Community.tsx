@@ -260,15 +260,16 @@ export function CommunitySkeleton({ rows = 3, label }: { rows?: number; label: s
   );
 }
 
-export function CommunityError({ error, onRetry, children }: {
+export function CommunityError({ error, message, onRetry, children }: {
   error: unknown;
+  message?: string;
   onRetry: () => void;
   children?: ComponentChildren;
 }) {
   return (
     <div className="empty-state" role="alert" data-testid="community-error">
       <strong>Не удалось загрузить.</strong>
-      <span>{communityErrorMessage(error)}</span>
+      <span>{message ?? communityErrorMessage(error)}</span>
       {children}
       <button type="button" className="btn btn-primary btn-small" onClick={onRetry}>
         Повторить

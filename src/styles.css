@@ -1858,6 +1858,119 @@ a.community-actor:hover .community-actor-name { color: var(--accent); }
   .feed-more .btn { width: 100%; }
 }
 .review-sort { margin-bottom: 20px; }
+
+/* Отзывы тайтла: заголовок со счётчиком и действием, сводка полосой,
+   сортировка/фильтры чипами, компактные карточки и пустые состояния.
+   Токены поверхности/акцента обеих тем, радиус 16, цели не меньше 44px. */
+.review-section-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap; margin-bottom: 16px;
+}
+.review-section-title { margin: 0; font-variant-numeric: tabular-nums; }
+.review-section-title:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.review-header-action { flex: none; }
+.review-create-card { border-color: var(--accent); }
+.review-summary {
+  display: grid; grid-template-columns: minmax(190px, 260px) minmax(120px, 1fr) auto;
+  gap: 14px; align-items: center; max-width: none;
+  margin: 0 0 14px; padding: 14px 16px;
+  border: 1px solid var(--border); border-radius: 16px;
+  background: var(--surface-muted);
+}
+.review-summary-label { font-size: 18px; margin: 0; }
+.review-summary-bar { height: 8px; }
+.review-summary p { margin: 0; }
+.review-toolbar {
+  display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: stretch;
+  margin: 0 0 16px;
+}
+.review-chip-group { display: flex; flex-wrap: wrap; gap: 8px; }
+.review-chip {
+  border-radius: 12px; padding: 9px 13px;
+  font-variant-numeric: tabular-nums;
+}
+.review-toolbar-separator {
+  width: 1px; background: var(--border); margin-block: 6px;
+}
+.review-list { gap: 12px; }
+.review-card { padding: 16px; scroll-margin-top: calc(96px + env(safe-area-inset-top, 0px)); }
+.review-card:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.review-card.is-mine { border-color: var(--accent); }
+.review-card-head { gap: 8px 10px; }
+.review-card-head time { margin-left: 0; }
+.review-card-head .review-verdict { margin-left: auto; }
+.review-mine-badge {
+  display: inline-flex; align-items: center; min-height: 32px;
+  padding: 4px 10px; border-radius: 999px;
+  background: var(--surface-muted); color: var(--accent);
+  border: 1px solid var(--accent); font-size: 13px; font-weight: 750;
+}
+.review-body { margin-top: 10px; }
+.review-body.is-clamped {
+  display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.review-body:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.review-text-toggle {
+  display: inline-flex; align-items: center; min-height: 44px;
+  margin-top: 2px; padding: 8px 4px; border: 0; background: transparent;
+  color: var(--accent); font: inherit; font-weight: 650; cursor: pointer;
+}
+.review-text-toggle:hover { color: var(--accent-hover); text-decoration: underline; }
+.review-spoiler {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px;
+  margin-top: 12px; padding: 6px 12px;
+  border: 1px dashed var(--border-strong); border-radius: 12px;
+  color: var(--text-muted); background: var(--surface-muted);
+}
+.review-spoiler strong { color: var(--text); }
+.review-spoiler .review-text-toggle { margin-top: 0; }
+.review-card-actions { margin-top: 10px; }
+.review-replies-count {
+  display: inline-flex; align-items: center; min-height: 44px;
+  padding: 8px 14px; border-radius: 12px;
+  background: var(--surface-muted); color: var(--text-muted);
+  font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums;
+}
+.review-secondary-actions {
+  display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin-left: auto;
+}
+.review-secondary-actions .community-report-form { flex: 1 1 100%; }
+.review-empty {
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  padding: 20px; text-align: center; color: var(--text-muted);
+  border: 1px dashed var(--border); border-radius: 16px;
+  background: var(--surface);
+}
+.review-empty strong { color: var(--text); font-size: 17px; }
+.review-empty .btn { margin-top: 8px; }
+.review-inline-error {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px;
+  margin: 0 0 16px; padding: 12px 16px;
+  border: 1px solid var(--danger); border-radius: 16px;
+  background: var(--surface); color: var(--text);
+}
+@media (max-width: 720px) {
+  .review-summary { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}
+@media (max-width: 640px) {
+  .review-card { padding: 14px 16px; }
+  .review-body.is-clamped { -webkit-line-clamp: 5; }
+  .review-card-head .review-verdict { margin-left: 0; }
+  .review-toolbar-separator { display: none; }
+  .review-secondary-actions { margin-left: 0; }
+  .review-empty { padding: 18px 16px; }
+}
+@media (max-width: 400px) {
+  .review-section-head { align-items: flex-start; }
+  .review-header-action { padding-inline: 12px; }
+  .review-chip { padding-inline: 11px; }
+  .review-card { padding-inline: 14px; }
+  .review-card-actions .btn, .review-replies-count {
+    padding-inline: 10px; font-size: 13px;
+  }
+}
 .report-open-count { color: var(--danger); border-color: var(--danger); }
 
 /* Рекомендации (0N2-114) и сортировка каталога: те же токены, чистый
