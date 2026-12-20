@@ -179,4 +179,4 @@ jobs:
             exit 1
           fi
           gh pr merge "$PR_NUMBER" -R "$GITHUB_REPOSITORY" \
-            --squash --match-head-commit "$HEAD_SHA"
+            --squash --delete-branch --match-head-commit "$HEAD_SHA"
