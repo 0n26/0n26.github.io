@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'preact/hooks';
 import { createListCollection, Portal, Select as ChakraSelect } from '@chakra-ui/react';
-import { focusOnOpen, OPEN_LISTBOX, positionOverlay, scheduleOverlayPosition } from './focus';
+import { attachOverlayGuards, focusOnOpen, OPEN_LISTBOX, positionOverlay, scheduleOverlayPosition } from './focus';
 
 export interface SelectItemDef { value: string; label: string; disabled?: boolean }
 
@@ -22,31 +22,11 @@ export function AppSelect({ label, items, value, onValueChange, placeholder, tes
   const selectedLabel = items.find((item) => item.value === value)?.label ?? placeholder;
   const triggerRef = useRef<HTMLButtonElement>(null);
 
-  // Как и в AppMenu: под preact/compat Escape не закрывает оверлей сам,
-  // а state/controlled open ломают позиционирование Zag popper.
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      const triggerEl = triggerRef.current;
-      if (!triggerEl || triggerEl.getAttribute('aria-expanded') !== 'true') return;
-      event.preventDefault();
-      event.stopPropagation();
-      triggerEl.click();
-      requestAnimationFrame(() => triggerEl.focus());
-    };
-    document.addEventListener('keydown', onKeyDown, true);
-    const onResize = () => {
-      const triggerEl = triggerRef.current;
-      if (triggerEl?.getAttribute('aria-expanded') === 'true') {
-        positionOverlay(triggerEl, 'bottom-start', true);
-      }
-    };
-    window.addEventListener('resize', onResize);
-    return () => {
-      document.removeEventListener('keydown', onKeyDown, true);
-      window.removeEventListener('resize', onResize);
-    };
-  }, []);
+  // Как и в AppMenu: Escape/прокрутка/resize — attachOverlayGuards.
+  useEffect(() => attachOverlayGuards({
+    getTrigger: () => triggerRef.current,
+    onResize: (trigger) => positionOverlay(trigger, 'bottom-start', true),
+  }), []);
 
   return (
     <ChakraSelect.Root

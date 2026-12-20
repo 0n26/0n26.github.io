@@ -1,7 +1,7 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 import { Button, Menu as ChakraMenu, Portal } from '@chakra-ui/react';
-import { focusOnOpen, OPEN_MENU, positionOverlay, scheduleOverlayPosition } from './focus';
+import { attachOverlayGuards, focusOnOpen, OPEN_MENU, positionOverlay, scheduleOverlayPosition } from './focus';
 
 export interface MenuItemDef {
   value: string;
@@ -39,34 +39,13 @@ export function AppMenu({
 }: Props) {
   const triggerRef = useRef<HTMLButtonElement>(null);
 
-  // Под preact/compat dismissable-слой Zag не ловит Escape: закрываем сами
-  // кликом по триггеру и возвращаем на него фокус. Без state и controlled
-  // open: ре-рендер при открытии ломает позиционирование Zag popper.
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      const triggerEl = triggerRef.current;
-      if (!triggerEl || triggerEl.getAttribute('aria-expanded') !== 'true') return;
-      event.preventDefault();
-      event.stopPropagation();
-      triggerEl.click();
-      requestAnimationFrame(() => triggerEl.focus());
-    };
-    document.addEventListener('keydown', onKeyDown, true);
-    const onResize = () => {
-      const triggerEl = triggerRef.current;
-      if (triggerEl?.getAttribute('aria-expanded') === 'true') {
-        positionOverlay(triggerEl, placement);
-      }
-    };
-    window.addEventListener('resize', onResize);
-    return () => {
-      document.removeEventListener('keydown', onKeyDown, true);
-      window.removeEventListener('resize', onResize);
-    };
-    // placement фиксируется на время жизни меню.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // Escape/прокрутка/resize: см. attachOverlayGuards в focus.ts. Меню в
+  // координатах документа при прокрутке уезжает от sticky-шапки, поэтому
+  // прокрутка закрывает его с возвратом фокуса на триггер.
+  useEffect(() => attachOverlayGuards({
+    getTrigger: () => triggerRef.current,
+    onResize: (trigger) => positionOverlay(trigger, placement),
+  }), []);
   const content = (
     <ChakraMenu.Positioner>
       <ChakraMenu.Content className={`overlay-surface${contentClassName ? ` ${contentClassName}` : ''}`}>
