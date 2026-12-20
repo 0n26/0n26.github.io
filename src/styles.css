@@ -1456,6 +1456,8 @@ a:hover { color: var(--accent-hover); }
   justify-content: space-between; gap: 12px; flex-wrap: wrap;
 }
 .economy-card-actions { margin-top: auto; padding-top: 8px; display: flex; gap: 8px; flex-wrap: wrap; }
+.economy-buy { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.economy-missing { color: var(--danger); font-size: 13px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
 .economy-owned { color: var(--success); font-weight: 700; font-size: 14px; min-height: 44px; display: inline-flex; align-items: center; }
 .economy-equipped { color: var(--success); font-weight: 600; font-size: 14px; margin: 0; }
 .economy-kind-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

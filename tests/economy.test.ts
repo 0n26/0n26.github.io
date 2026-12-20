@@ -3,7 +3,8 @@ import {
   buyFromMarket, buyShopItem, cancelListing, cardDisplayName, craftBadge, economyErrorMessage,
   equipItem, fetchEconomyMe, fetchInventory, fetchLedger, fetchMarket,
   fetchProfileEconomy, fetchShop, formatPoints, formatPointsWithWord,
-  framePaint, groupListings, itemImageUrl, ledgerReasonLabel, listOnMarket,
+  buyButtonLabel, framePaint, groupListings, itemImageUrl, ledgerReasonLabel, listOnMarket,
+  missingPoints,
   marketFee, maybeDropCheck, normalizeProfileEconomy, pointsWord, rarityLabel,
   safeCssPaint, safeImageUrl, sellerReceives, unequipKind,
   type MarketListing,
@@ -49,6 +50,21 @@ describe('economy formatting', () => {
     expect(ledgerReasonLabel('craft:set:52991')).toBe('Крафт значка набора');
     expect(ledgerReasonLabel('social:review-helpful')).toBe('Отзыв отметили полезным');
     expect(ledgerReasonLabel('refund:showcase_slot')).toBe('Возврат очков');
+  });
+
+  it('недостающие очки и доступное имя кнопки покупки', () => {
+    expect(missingPoints(100, 500)).toBe(400);
+    expect(missingPoints(500, 500)).toBe(0);
+    expect(missingPoints(900, 500)).toBe(0);
+    expect(missingPoints(Number.NaN, 500)).toBe(0);
+    // Доступное имя называет товар и нехватку до нажатия, с группировкой
+    // тысяч и склонением; доступный товар — без предупреждения.
+    expect(buyButtonLabel('Фон: Фрирен', 400))
+      .toBe('Купить: Фон: Фрирен. Не хватает 400 очков');
+    expect(buyButtonLabel('Набор карточек', 1))
+      .toBe('Купить: Набор карточек. Не хватает 1 очко');
+    expect(buyButtonLabel('Слот витрины', 1234)).toMatch(/Не хватает 1.234 очка$/);
+    expect(buyButtonLabel('Рамка: неон', 0)).toBe('Купить: Рамка: неон');
   });
 
   it('market fee is 10% from the seller', () => {
