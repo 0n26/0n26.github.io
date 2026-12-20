@@ -137,6 +137,29 @@ a:hover { color: var(--accent-hover); }
 .prose p, .prose li { color: var(--text-muted); }
 .prose strong { color: var(--text); }
 
+/* About: карточки Contributors, те же токены и радиусы, что у остальных карточек. */
+.contributor-grid {
+  list-style: none; margin: 24px 0 0; padding: 0; max-width: 760px;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px;
+}
+.contributor-card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+  padding: 20px; display: flex; flex-direction: column; gap: 16px;
+}
+.contributor-head {
+  display: flex; align-items: center; gap: 14px; min-height: 56px;
+  color: var(--text); text-decoration: none; font-weight: 700; font-size: 18px;
+}
+.contributor-head:hover .contributor-name { color: var(--accent); }
+.contributor-avatar { border-radius: 50%; border: 1px solid var(--border); display: block; }
+.contributor-share {
+  height: 8px; border-radius: 999px; background: var(--surface-muted); overflow: hidden;
+}
+.contributor-share span { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
+.contributor-stats { margin: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.contributor-stats dt { font-size: 13px; color: var(--text-muted); }
+.contributor-stats dd { margin: 2px 0 0; font-weight: 700; font-size: 16px; }
+
 .footer { border-top: 1px solid var(--border); padding: 24px 0; }
 .footer-inner { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; font-size: 14px; }
 .footer a { color: var(--text-muted); text-decoration: none; min-height: 44px; display: inline-flex; align-items: center; }
