@@ -544,12 +544,20 @@ try {
   await manualInput.focus();
   await manualInput.fill('abc');
   await page.keyboard.press('Enter');
+  // В CI рендер медленнее: ждём состояние, а не читаем сразу после Enter.
+  await page.waitForFunction(() =>
+    document.querySelector('[data-testid="match-manual-error"]') !== null
+    && document.querySelector('[data-testid="match-manual-input"]')?.getAttribute('aria-invalid') === 'true',
+  null, { timeout: 10000 }).catch(() => {});
   check('manual id garbage shows inline error',
     await page.getByTestId('match-manual-error').first().isVisible().catch(() => false));
   check('manual id input marked invalid',
     await manualInput.getAttribute('aria-invalid') === 'true');
   // Несуществующий ID — серверная 422 у поля, запись осталась.
   await manualInput.fill('999999');
+  await page.waitForFunction(() =>
+    document.querySelector('[data-testid="match-manual-resolve"]')?.disabled === false,
+  null, { timeout: 10000 }).catch(() => {});
   await page.getByTestId('match-manual-resolve').first().click();
   await page.waitForFunction(() =>
     document.querySelector('[data-testid="match-manual-error"]')?.textContent?.includes('не найден'));
