@@ -32,7 +32,7 @@ import {
   type Invite, type Role, type ShikimoriAccount,
 } from './api';
 import type {
-  AdminAnalytics, AnalyticsProviderRow, CatalogAnalytics,
+  AdminAnalytics, AnalyticsProviderRow, CatalogAnalytics, CatalogCompleteness,
 } from './analytics';
 
 export type { Role };
@@ -290,6 +290,55 @@ function asStringArray(value: unknown): string[] {
   return asArray<unknown>(value).filter((v): v is string => typeof v === 'string');
 }
 
+/**
+ * Блок проверки полноты: старый backend его не отдаёт — тогда null,
+ * админка честно показывает отсутствие блока, а не выдуманный вердикт.
+ * Битый вердикт тоже null: цифры без вердикта не интерпретируем.
+ */
+export function normalizeCompleteness(raw: unknown): CatalogCompleteness | null {
+  const r = asRecord(raw);
+  const verdict = r.verdict;
+  if (verdict !== 'complete' && verdict !== 'enumerating'
+    && verdict !== 'degraded' && verdict !== 'no-snapshot') {
+    return null;
+  }
+  return {
+    verdict,
+    sourcesActive: asNumber(r.sourcesActive),
+    sourcesFullCycleDone: asNumber(r.sourcesFullCycleDone),
+    enumerating: asStringArray(r.enumerating),
+    degraded: asStringArray(r.degraded),
+    disabled: asStringArray(r.disabled),
+    cards: asNumber(r.cards),
+    releases: asNumber(r.releases),
+    uniqueTitles: asNullableNumber(r.uniqueTitles),
+    metadataGap: asNullableNumber(r.metadataGap),
+    missingMeta: asNullableNumber(r.missingMeta),
+    matched: asNullableNumber(r.matched),
+    unmatched: asNullableNumber(r.unmatched),
+    backlog: asNumber(r.backlog),
+    queuePending: asNumber(r.queuePending),
+    titlesWithoutReleases: asNumber(r.titlesWithoutReleases),
+    perSource: asArray<Raw>(r.perSource)
+      .filter((row) => typeof row.source === 'string')
+      .map((row) => ({
+        source: row.source as string,
+        releases: asNumber(row.releases),
+        titles: asNumber(row.titles),
+        seen: asNullableNumber(row.seen),
+        total: asNullableNumber(row.total),
+        coveragePercent: asNullableNumber(row.coveragePercent),
+        cycle: asNullableNumber(row.cycle),
+        exhausted: row.exhausted === true,
+        fullCycleDone: row.fullCycleDone === true,
+        degraded: row.degraded === true,
+        disabled: row.disabled === true,
+        queuePending: asNumber(row.queuePending),
+        links: asNumber(row.links),
+      })),
+  };
+}
+
 /** Каталог может прийти как { catalog: {...} }, напрямую или плоскими блоками. */
 export function normalizeCatalog(raw: unknown): AdminCatalogData | null {
   const root = asRecord(raw);
@@ -321,6 +370,9 @@ export function normalizeCatalog(raw: unknown): AdminCatalogData | null {
           seen: asNumber(r.rebuild.seen),
           total: asNullableNumber(r.rebuild.total),
           updatedAt: asString(r.rebuild.updatedAt) ?? '',
+          cycleCompletedAt: asString(r.rebuild.cycleCompletedAt),
+          fullCycleDueAt: asString(r.rebuild.fullCycleDueAt),
+          deltaCheckedAt: asString(r.rebuild.deltaCheckedAt),
         }
         : null,
       lastError: r.lastError && typeof r.lastError.message === 'string'
@@ -368,6 +420,7 @@ export function normalizeCatalog(raw: unknown): AdminCatalogData | null {
           queued: asNumber(asRecord(snapshot.stats).queued),
           unmatched: asNumber(asRecord(snapshot.stats).unmatched),
           uniqueTitles: asNullableNumber(asRecord(snapshot.stats).uniqueTitles) ?? undefined,
+          missingMeta: asNullableNumber(asRecord(snapshot.stats).missingMeta) ?? undefined,
           backlog: asNullableNumber(asRecord(snapshot.stats).backlog) ?? undefined,
           backlogSource: asString(asRecord(snapshot.stats).backlogSource),
         }
@@ -378,6 +431,7 @@ export function normalizeCatalog(raw: unknown): AdminCatalogData | null {
         .filter((r) => r && typeof r.key === 'string'),
     },
     sources: sourceRows,
+    completeness: normalizeCompleteness(source.completeness),
     voices: {
       distinct: asNumber(voices.distinct),
       releasesWithVoice: asNumber(voices.releasesWithVoice),
@@ -784,6 +838,20 @@ export function overviewHealth(data: AdminOverview): AdminHealth {
     reasons.push(`Деградировавших источников: ${catalog.snapshot.degraded.length}.`);
   }
   if (catalog.errors.length > 0) reasons.push(`Ошибок источников: ${catalog.errors.length}.`);
+  if (catalog.completeness?.verdict === 'enumerating') {
+    const parts = [
+      catalog.completeness.enumerating.length > 0
+        ? `полный цикл не завершён у источников: ${catalog.completeness.enumerating.length}`
+        : null,
+      (catalog.completeness.metadataGap ?? 0) > 0
+        ? `метаданные отстают на ${catalog.completeness.metadataGap} карточек`
+        : null,
+      catalog.completeness.backlog > 0
+        ? `backlog матчинга: ${catalog.completeness.backlog}`
+        : null,
+    ].filter(Boolean);
+    reasons.push(`Каталог ещё догружается (${parts.join(', ') || 'идёт перечисление'}).`);
+  }
   if (catalog.matching.queue.pending > 0) {
     reasons.push(`В очереди матчинга ожидают: ${catalog.matching.queue.pending}.`);
   }
@@ -794,6 +862,9 @@ export function overviewHealth(data: AdminOverview): AdminHealth {
   if (catalog.snapshot.degraded.length > 0 || catalog.errors.length > 0
     || data.unavailableBlocks.length > 0) {
     return { level: 'warn', label: 'Есть проблемы', reasons };
+  }
+  if (catalog.completeness?.verdict === 'enumerating') {
+    return { level: 'warn', label: 'Каталог догружается', reasons };
   }
   if (catalog.matching.queue.pending > 0) {
     return { level: 'warn', label: 'Нужна проверка очереди', reasons };
