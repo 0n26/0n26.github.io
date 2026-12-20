@@ -70,7 +70,7 @@ export function MarketPage() {
     try {
       const result = await buyFromMarket(confirming.itemKey);
       if (result.balance !== null) setBalance(result.balance);
-      setNotice(`«${confirming.name}» куплено за ${formatPointsWithWord(confirming.minPrice)} и уже в инвентаре.`);
+      setNotice(`«${confirming.name}» куплено за ${formatPointsWithWord(result.price ?? confirming.minPrice)} и уже в инвентаре.`);
       setConfirming(null);
       await load();
     } catch (e) {

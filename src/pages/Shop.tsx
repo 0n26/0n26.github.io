@@ -81,15 +81,21 @@ export function ShopPage() {
     try {
       const result = await buyShopItem(confirming.id);
       setBalance(result.balance);
+      // Owned помечаются только уникальные предметы: слот витрины и набор
+      // карточек покупаются многократно, «уже у вас» им не положено.
       setItems((prev) => prev?.map((item) => (
-        item.id === confirming.id && item.kind !== 'card_pack'
+        item.id === confirming.id
+          && (item.kind === 'background' || item.kind === 'frame' || item.kind === 'badge')
           ? { ...item, owned: true }
           : item
       )) ?? prev);
       setNotice(`Куплено за ${formatPointsWithWord(confirming.price)}. ${grantedText(result.granted)}`);
       setConfirming(null);
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409) {
+      if (e instanceof ApiError && e.status === 409 && e.code === 'slot_limit') {
+        setConfirming(null);
+        setNotice('Купленных слотов витрин уже максимум: больше купить нельзя.');
+      } else if (e instanceof ApiError && e.status === 409) {
         setItems((prev) => prev?.map((item) => (
           item.id === confirming.id ? { ...item, owned: true } : item
         )) ?? prev);
