@@ -90,6 +90,7 @@ try {
       }],
     }),
   }));
+  let mockMyReview = null;
   await page.route('https://anhub-gateway.0n26.workers.dev/**', async (route) => {
     const url = route.request().url();
     const json = (body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
@@ -320,22 +321,41 @@ try {
           likes: { count: 0, likedByMe: false } },
       ], nextCursor: 'c2' });
     }
+    if (url.includes('/api/social/titles/52991/community-summary')) {
+      return json({
+        titleId: 52991,
+        reviews: mockMyReview
+          ? { total: 5, recommended: 4, notRecommended: 1 }
+          : { total: 4, recommended: 3, notRecommended: 1 },
+        comments: { total: 1 },
+      });
+    }
     if (url.includes('/api/social/titles/52991/reviews')) {
       if (route.request().method() === 'POST') {
         const body = JSON.parse(route.request().postData() ?? '{}');
-        return json({ review: {
+        mockMyReview = {
           id: 'r-mine', author: { id: 'u1', displayName: 'admin', avatarUrl: null, role: 'admin' },
           recommended: body.recommended, body: body.body, spoiler: body.spoiler,
           createdAt: '2026-12-19T12:00:00Z', helpful: { count: 0, markedByMe: false },
-        } });
+          repliesCount: 0, mine: true,
+        };
+        return json({ review: mockMyReview });
       }
+      const filter = new URL(url).searchParams.get('filter') ?? 'all';
+      const friendReview = {
+        id: 'r1', author: { id: 'u2', displayName: 'Друг', username: 'friend', avatarUrl: null, role: 'member' },
+        recommended: true, body: 'Секретный спойлер отзыва', spoiler: true,
+        createdAt: '2026-12-19T10:00:00Z', helpfulCount: 2, helpfulByMe: false,
+        repliesCount: 2, mine: false,
+      };
+      const items = filter === 'not_recommended' ? [] : [friendReview];
       return json({
-        items: [{
-          id: 'r1', author: { id: 'u2', displayName: 'Друг', username: 'friend', avatarUrl: null, role: 'member' },
-          recommended: true, body: 'Секретный спойлер отзыва', spoiler: true,
-          createdAt: '2026-12-19T10:00:00Z', helpfulCount: 2, helpfulByMe: false, mine: false,
-        }],
-        summary: { recommended: 3, notRecommended: 1 }, myReview: null,
+        items,
+        summary: mockMyReview
+          ? { total: 5, recommended: 4, notRecommended: 1 }
+          : { total: 4, recommended: 3, notRecommended: 1 },
+        myReview: mockMyReview,
+        nextCursor: null,
       });
     }
     if (url.includes('/api/social/reviews/') && url.endsWith('/helpful')) {
@@ -990,11 +1010,24 @@ try {
   await page.getByTestId('title-reviews').scrollIntoViewIfNeeded();
   check('reviews summary steam style',
     await page.getByTestId('review-summary').filter({ hasText: '75% рекомендуют' }).isVisible().catch(() => false));
-  await page.getByLabel('Сначала новые').check();
+  check('review form hidden until write button',
+    await page.getByLabel('Ваш отзыв').count() === 0
+    && await page.getByRole('button', { name: 'Написать отзыв' }).isVisible().catch(() => false));
+  check('review replies counter visible',
+    await page.getByTestId('review-replies-count').filter({ hasText: 'Ответы к отзыву · 2' })
+      .isVisible().catch(() => false));
+  await page.getByRole('button', { name: 'Сначала новые' }).click();
   await page.waitForTimeout(400);
   check('reviews sort switch reloads list',
     await page.getByTestId('review-card').first().isVisible().catch(() => false));
-  await page.getByLabel('Сначала полезные').check();
+  await page.getByRole('button', { name: 'Сначала полезные' }).click();
+  await page.waitForTimeout(400);
+  await page.getByRole('button', { name: /Не рекомендуют · 1/ }).click();
+  await page.waitForTimeout(400);
+  check('reviews empty filter has reset',
+    await page.getByTestId('reviews-empty-filter').isVisible().catch(() => false)
+    && await page.getByRole('button', { name: 'Сбросить фильтр' }).isVisible().catch(() => false));
+  await page.getByRole('button', { name: 'Сбросить фильтр' }).click();
   await page.waitForTimeout(400);
   check('review spoiler hidden until click',
     await page.locator('text=Секретный спойлер отзыва').count() === 0
@@ -1010,12 +1043,17 @@ try {
       && el.textContent.includes('3')));
   check('comment spoiler hidden until click',
     await page.locator('text=Секретный спойлер комментария').count() === 0);
+  await page.getByRole('button', { name: 'Написать отзыв' }).click();
+  check('review form focus moves inside',
+    await page.evaluate(() => document.activeElement?.getAttribute('type') === 'radio'));
   await page.getByLabel('Рекомендую', { exact: true }).check();
   await page.getByLabel('Ваш отзыв').fill('Тёплая история, рекомендую.');
   await page.getByRole('button', { name: 'Опубликовать отзыв' }).click();
   await page.waitForTimeout(600);
   check('my review form hides after publish',
-    await page.getByRole('button', { name: 'Опубликовать отзыв' }).count() === 0);
+    await page.getByRole('button', { name: 'Опубликовать отзыв' }).count() === 0
+    && await page.getByRole('button', { name: 'Мой отзыв' }).isVisible().catch(() => false)
+    && await page.locator('text=Ваш отзыв').first().isVisible().catch(() => false));
   await page.getByLabel('Ваш комментарий').fill('Согласен с отзывом выше.');
   await page.getByRole('button', { name: 'Отправить комментарий' }).click();
   await page.waitForTimeout(400);

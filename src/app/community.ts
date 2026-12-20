@@ -5,8 +5,11 @@
 //                         payload, createdAt, likes: { count, likedByMe } }],
 //               nextCursor }
 //   POST   /api/social/feed/:eventId/like            toggle
-//   GET    /api/social/titles/:id/reviews?sort=helpful|new
-//          -> { items, summary: { recommended, notRecommended }, myReview }
+//   GET    /api/social/titles/:id/reviews?filter=all|recommended|not_recommended
+//          &sort=helpful|new&cursor=&limit=
+//          -> { items, summary: { total, recommended, notRecommended },
+//               myReview, nextCursor }; summary/myReview не зависят от
+//               фильтра, у каждого отзыва есть repliesCount
 //   POST   /api/social/titles/:id/reviews { recommended, body, spoiler }
 //   PATCH/DELETE /api/social/reviews/:id
 //   POST   /api/social/reviews/:id/helpful           toggle
@@ -60,13 +63,21 @@ export interface Review {
   createdAt: string | null;
   updatedAt: string | null;
   helpful: { count: number; markedByMe: boolean };
+  /** Ответы именно к этому отзыву; ветка ответов — отдельный экран. */
+  repliesCount: number;
   /** true, если backend явно пометил запись как свою (isMine/mine). */
   mine: boolean;
 }
 
+export interface ReviewSummary {
+  total: number;
+  recommended: number;
+  notRecommended: number;
+}
+
 export interface ReviewsData {
   items: Review[];
-  summary: { recommended: number; notRecommended: number };
+  summary: ReviewSummary;
   myReview: Review | null;
   nextCursor: string | null;
 }
@@ -235,6 +246,7 @@ export function normalizeReview(raw: unknown): Review | null {
   const id = str(record.id, record.reviewId, record.review_id);
   if (!id) return null;
   const helpful = asRecord(record.helpful);
+  const replies = asRecord(record.replies);
   return {
     id,
     titleId: titleIdOf(record),
@@ -254,6 +266,10 @@ export function normalizeReview(raw: unknown): Review | null {
         record.helpfulByMe, record.helpful_by_me, record.markedHelpfulByMe,
       ),
     },
+    repliesCount: Math.max(0, Math.floor(num(
+      record.repliesCount, record.replies_count,
+      record.replyCount, record.reply_count, replies.count,
+    ) ?? 0)),
     mine: bool(record.mine, record.isMine, record.is_mine, record.isOwn),
   };
 }
@@ -272,16 +288,24 @@ export function normalizeReviews(raw: unknown): ReviewsData {
     summaryRaw.notRecommendedCount, summaryRaw.negative,
   );
   const myReview = normalizeReview(data.myReview ?? data.my_review ?? data.mine);
+  // Без сводки от backend считаем по присланному списку, а не выдумываем.
+  // При фильтре backend присылает summary по всем отзывам, поэтому total
+  // нельзя восстанавливать из отфильтрованной страницы, когда он есть.
+  const recommendedCount = recommended !== null
+    ? Math.max(0, Math.floor(recommended))
+    : items.filter((r) => r.recommended).length;
+  const notRecommendedCount = notRecommended !== null
+    ? Math.max(0, Math.floor(notRecommended))
+    : items.filter((r) => !r.recommended).length;
+  const totalRaw = num(summaryRaw.total, summaryRaw.count);
   return {
     items,
     summary: {
-      // Без сводки от backend считаем по присланному списку, а не выдумываем.
-      recommended: recommended !== null
-        ? Math.max(0, Math.floor(recommended))
-        : items.filter((r) => r.recommended).length,
-      notRecommended: notRecommended !== null
-        ? Math.max(0, Math.floor(notRecommended))
-        : items.filter((r) => !r.recommended).length,
+      total: totalRaw !== null
+        ? Math.max(Math.floor(totalRaw), recommendedCount + notRecommendedCount)
+        : recommendedCount + notRecommendedCount,
+      recommended: recommendedCount,
+      notRecommended: notRecommendedCount,
     },
     myReview,
     nextCursor: str(data.nextCursor, data.next_cursor, data.cursor),
@@ -553,6 +577,71 @@ export function reviewSummaryLabel(recommended: number, notRecommended: number):
   return `${word} · ${percent}% рекомендуют`;
 }
 
+export type ReviewFilter = 'all' | 'recommended' | 'not_recommended';
+
+/** Попадает ли отзыв в выбранный фильтр по вердикту. */
+export function reviewMatchesFilter(
+  review: Pick<Review, 'recommended'>,
+  filter: ReviewFilter,
+): boolean {
+  return filter === 'all'
+    || (filter === 'recommended') === review.recommended;
+}
+
+/**
+ * Следующая страница отзывов без дублей и без перестановки уже видимых
+ * карточек: порядок первой загрузки сохраняется, новые id добавляются
+ * в конец в порядке backend.
+ */
+export function mergeReviewPage(existing: Review[], incoming: Review[]): Review[] {
+  const seen = new Set(existing.map((review) => review.id));
+  const merged = [...existing];
+  for (const review of incoming) {
+    if (seen.has(review.id)) continue;
+    seen.add(review.id);
+    merged.push(review);
+  }
+  return merged;
+}
+
+/**
+ * Дельта сводки после создания (was=null), правки вердикта или удаления
+ * (now=null). total никогда не уходит ниже суммы частей.
+ */
+export function adjustReviewSummary(
+  summary: ReviewSummary,
+  was: boolean | null,
+  now: boolean | null,
+): ReviewSummary {
+  const recommended = Math.max(0, summary.recommended
+    + (now === true ? 1 : 0) - (was === true ? 1 : 0));
+  const notRecommended = Math.max(0, summary.notRecommended
+    + (now === false ? 1 : 0) - (was === false ? 1 : 0));
+  const total = Math.max(
+    recommended + notRecommended,
+    summary.total + (now !== null && was === null ? 1 : 0)
+      - (now === null && was !== null ? 1 : 0),
+  );
+  return { total, recommended, notRecommended };
+}
+
+export type ReviewEmptyState = 'none' | 'all' | 'filter';
+
+/**
+ * Какое пустое состояние показывать: отзывов нет вовсе — одно сообщение
+ * без сводки и фильтров; отзывы есть, но фильтр пуст — отдельное
+ * сообщение со сбросом фильтра.
+ */
+export function reviewEmptyState(
+  summary: ReviewSummary,
+  filter: ReviewFilter,
+  visibleCount: number,
+): ReviewEmptyState {
+  if (visibleCount > 0) return 'none';
+  if (summary.total === 0) return 'all';
+  return filter === 'all' ? 'none' : 'filter';
+}
+
 export function canModerateCommunity(role: unknown): boolean {
   const normalized = normalizeRole(role);
   return normalized === 'moderator' || normalized === 'admin' || normalized === 'developer';
@@ -580,13 +669,23 @@ export async function toggleFeedLike(
 
 export type ReviewSort = 'helpful' | 'new';
 
+export interface FetchReviewsOptions {
+  sort?: ReviewSort;
+  filter?: ReviewFilter;
+  cursor?: string | null;
+  limit?: number;
+}
+
 export async function fetchReviews(
   titleId: number,
-  sort: ReviewSort = 'helpful',
-  cursor?: string | null,
+  options: FetchReviewsOptions = {},
 ): Promise<ReviewsData> {
-  const params = new URLSearchParams({ sort });
-  if (cursor) params.set('cursor', cursor);
+  const params = new URLSearchParams({
+    filter: options.filter ?? 'all',
+    sort: options.sort ?? 'helpful',
+    limit: String(options.limit ?? 10),
+  });
+  if (options.cursor) params.set('cursor', options.cursor);
   return normalizeReviews(
     await apiRequest<unknown>(
       `/api/social/titles/${titleId}/reviews?${params.toString()}`,

@@ -94,3 +94,58 @@ export async function fetchCommunitySummary(
   if (!summary) throw new Error('Счётчики сообщества пришли в неожиданном формате.');
   return summary;
 }
+
+/**
+ * Локальное обновление счётчиков отзывов после создания/правки/удаления:
+ * секция отзывов публикует авторитетную сводку, быстрые переходы под
+ * шапкой применяют её сразу, а не показывают устаревшее число до
+ * перезагрузки страницы. Счётчик комментариев событие не трогает.
+ */
+export const COMMUNITY_SUMMARY_EVENT = 'anhub:community-summary';
+
+export interface ReviewSummaryUpdate {
+  titleId: number;
+  reviews: TitleCommunitySummary['reviews'];
+}
+
+export function publishReviewSummary(
+  titleId: number,
+  reviews: TitleCommunitySummary['reviews'],
+  target: Pick<EventTarget, 'dispatchEvent'> | undefined =
+    typeof window !== 'undefined' ? window : undefined,
+): void {
+  target?.dispatchEvent(new CustomEvent<ReviewSummaryUpdate>(
+    COMMUNITY_SUMMARY_EVENT,
+    { detail: { titleId, reviews } },
+  ));
+}
+
+/** Применить обновление к уже загруженной сводке того же тайтла. */
+export function applyReviewSummaryUpdate(
+  current: TitleCommunitySummary,
+  update: ReviewSummaryUpdate,
+): TitleCommunitySummary {
+  if (current.titleId !== update.titleId) return current;
+  return { ...current, reviews: update.reviews };
+}
+
+/** Проверка detail события: чужой/битый payload счётчики не меняет. */
+export function parseReviewSummaryUpdate(value: unknown): ReviewSummaryUpdate | null {
+  const record = asRecord(value);
+  const titleId = count(record.titleId);
+  const reviewsRaw = asRecord(record.reviews);
+  const total = count(reviewsRaw.total);
+  const recommended = count(reviewsRaw.recommended);
+  const notRecommended = count(reviewsRaw.notRecommended);
+  if (!titleId || total === null || recommended === null || notRecommended === null) {
+    return null;
+  }
+  return {
+    titleId,
+    reviews: {
+      total: Math.max(total, recommended + notRecommended),
+      recommended,
+      notRecommended,
+    },
+  };
+}
