@@ -11,6 +11,7 @@ import {
 } from '../app/catalog';
 import { ErrorState, LoginRequired, isUnauthorized } from '../ui/States';
 import { Poster } from '../ui/TitleCard';
+import { TitleDescriptionCard, TitleQuickLinks } from '../ui/TitleIntro';
 import { ListControl } from '../ui/ListControl';
 import {
   currentConnection, shouldPreloadPlayerChunk,
@@ -92,6 +93,31 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
       .catch(() => { if (!cancelled) setCharactersError(true); });
     return () => { cancelled = true; };
   }, [title, Characters]);
+
+  // Прямая ссылка /anime/<id>#reviews|#comments: разделы сообщества —
+  // ленивый чанк, браузерный переход по якорю при загрузке мог не найти
+  // цель. После монтирования чанка доводим прокрутку до раздела сами и
+  // повторяем несколько раз: блоки выше (персонажи, плеер) догружаются и
+  // сдвигают раздел. Любое вмешательство пользователя отменяет повторы.
+  useEffect(() => {
+    if (!Community) return;
+    const hash = window.location.hash;
+    if (hash !== '#reviews' && hash !== '#comments') return;
+    const scroll = () => {
+      if (window.location.hash === hash) {
+        document.getElementById(hash.slice(1))?.scrollIntoView();
+      }
+    };
+    scroll();
+    const timers = [300, 800, 1500].map((ms) => window.setTimeout(scroll, ms));
+    const cancel = () => timers.forEach((timer) => window.clearTimeout(timer));
+    const events = ['wheel', 'touchmove', 'keydown', 'pointerdown'] as const;
+    events.forEach((event) => window.addEventListener(event, cancel, { passive: true }));
+    return () => {
+      cancel();
+      events.forEach((event) => window.removeEventListener(event, cancel));
+    };
+  }, [Community, shikimoriId]);
 
   if (!hasSession || isUnauthorized(error)) {
     return (
@@ -178,19 +204,27 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
               ))}
             </p>
           ) : null}
-          {description.length ? (
-            <div data-testid="title-description">
-              {description.map((paragraph, i) => (
-                <p key={i} className="title-description">{paragraph}</p>
-              ))}
-            </div>
+          {/* Ссылка на Shikimori живёт в заголовке карточки описания;
+              без описания карточки нет, и ссылка остаётся в шапке. */}
+          {!description.length ? (
+            <p className="small">
+              <a className="back-link" href={`https://shikimori.one/animes/${shikimoriId}`} target="_blank" rel="noreferrer">
+                Открыть на Shikimori ↗
+              </a>
+            </p>
           ) : null}
-          <p className="small">
-            <a className="back-link" href={`https://shikimori.one/animes/${shikimoriId}`} target="_blank" rel="noreferrer">
-              Открыть на Shikimori ↗
-            </a>
-          </p>
         </div>
+      </div>
+
+      <div className={`title-intro${description.length ? '' : ' title-intro-no-description'}`}>
+        {description.length ? (
+          <TitleDescriptionCard
+            key={shikimoriId}
+            shikimoriId={shikimoriId}
+            paragraphs={description}
+          />
+        ) : null}
+        <TitleQuickLinks key={`quick-${shikimoriId}`} shikimoriId={shikimoriId} />
       </div>
 
       <ListControl shikimoriId={shikimoriId} episodesTotal={title.episodes} />
@@ -250,18 +284,30 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
       {Community ? (
         <Community shikimoriId={shikimoriId} />
       ) : communityError ? (
-        <section aria-labelledby="reviews-title" className="title-section">
-          <h2 id="reviews-title" className="section-title">Отзывы участников</h2>
-          <div className="empty-state" role="alert">
-            <strong>Отзывы и комментарии не загрузились.</strong>
-            <span>Обновите страницу и попробуйте ещё раз.</span>
-          </div>
-        </section>
+        <>
+          <section id="reviews" aria-labelledby="reviews-title" className="title-section title-anchor">
+            <h2 id="reviews-title" className="section-title">Отзывы участников</h2>
+            <div className="empty-state" role="alert">
+              <strong>Отзывы и комментарии не загрузились.</strong>
+              <span>Обновите страницу и попробуйте ещё раз.</span>
+            </div>
+          </section>
+          <section id="comments" aria-labelledby="comments-title" className="title-section title-anchor">
+            <h2 id="comments-title" className="section-title">Комментарии</h2>
+            <p className="muted">Комментарии не загрузились. Обновите страницу и попробуйте ещё раз.</p>
+          </section>
+        </>
       ) : (
-        <section aria-labelledby="reviews-title" className="title-section" aria-busy="true">
-          <h2 id="reviews-title" className="section-title">Отзывы участников</h2>
-          <p className="muted" role="status">Загружаем отзывы и комментарии…</p>
-        </section>
+        <>
+          <section id="reviews" aria-labelledby="reviews-title" className="title-section title-anchor" aria-busy="true">
+            <h2 id="reviews-title" className="section-title">Отзывы участников</h2>
+            <p className="muted" role="status">Загружаем отзывы и комментарии…</p>
+          </section>
+          <section id="comments" aria-labelledby="comments-title" className="title-section title-anchor" aria-busy="true">
+            <h2 id="comments-title" className="section-title">Комментарии</h2>
+            <p className="muted" role="status">Загружаем комментарии…</p>
+          </section>
+        </>
       )}
     </main>
   );

@@ -333,7 +333,7 @@ export function TitleReviews({ shikimoriId }: { shikimoriId: number }) {
   const percent = total > 0 ? Math.round((summary.recommended / total) * 100) : 0;
 
   return (
-    <section aria-labelledby="reviews-title" className="title-section" data-testid="title-reviews">
+    <section id="reviews" aria-labelledby="reviews-title" className="title-section title-anchor" data-testid="title-reviews">
       <h2 id="reviews-title" className="section-title">Отзывы участников</h2>
       {error && !items ? (
         <CommunityError error={error} onRetry={() => void load()} />
@@ -619,7 +619,7 @@ export function TitleComments({ shikimoriId }: { shikimoriId: number }) {
   }, [shikimoriId]);
 
   return (
-    <section aria-labelledby="comments-title" className="title-section" data-testid="title-comments">
+    <section id="comments" aria-labelledby="comments-title" className="title-section title-anchor" data-testid="title-comments">
       <h2 id="comments-title" className="section-title">
         Комментарии{items ? ` · ${items.length}${nextCursor ? '+' : ''}` : ''}
       </h2>
