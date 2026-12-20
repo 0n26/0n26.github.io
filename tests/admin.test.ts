@@ -4,7 +4,7 @@ import {
   adminErrorMessage, adminHomePath, canAccessAdminSection, canChangeRoles,
   canManageInvites, canRebuildCatalog, fetchAdminCatalog, fetchAdminOverview,
   fetchAdminPeople, fetchAdminSystem, inviteRolesFor, inviteStatus,
-  normalizeCatalog, normalizeInvite, normalizeOverview, normalizePeople,
+  normalizeCatalog, normalizeCompleteness, normalizeInvite, normalizeOverview, normalizePeople,
   normalizeRole, normalizeSystem, overviewHealth, rebuildCatalog, roleLabel,
   updatePersonRole, visibleAdminSections,
 } from '../src/app/admin';
@@ -374,8 +374,76 @@ describe('нормализация ответов с optional-блоками', (
     expect(catalog?.voices.distinct).toBe(0);
     expect(catalog?.matching.queue.pending).toBe(0);
     expect(catalog?.providers.items).toEqual([]);
+    // Старый backend без блока полноты: честный null, не выдуманный вердикт.
+    expect(catalog?.completeness).toBeNull();
     expect(normalizeCatalog(null)).toBeNull();
     expect(normalizeCatalog({})).toBeNull();
+  });
+
+  it('проверка полноты: вердикт, цифры и строки источников нормализуются', () => {
+    const completeness = normalizeCompleteness({
+      verdict: 'enumerating',
+      sourcesActive: 4,
+      sourcesFullCycleDone: 3,
+      enumerating: ['animelib'],
+      degraded: [],
+      disabled: ['animego'],
+      cards: 24528,
+      releases: 39444,
+      uniqueTitles: 24744,
+      metadataGap: 0,
+      missingMeta: 216,
+      matched: 39443,
+      unmatched: 1,
+      backlog: 0,
+      queuePending: 221,
+      titlesWithoutReleases: 0,
+      perSource: [
+        {
+          source: 'animelib', releases: 17000, titles: 16000, seen: 16994,
+          total: null, coveragePercent: null, cycle: 2, exhausted: false,
+          fullCycleDone: true, degraded: false, disabled: false,
+          queuePending: 100, links: 17000,
+        },
+        { source: 'animego', disabled: true },
+        { releases: 5 },
+      ],
+    });
+    expect(completeness).toMatchObject({
+      verdict: 'enumerating', sourcesActive: 4, sourcesFullCycleDone: 3,
+      cards: 24528, metadataGap: 0, missingMeta: 216, queuePending: 221,
+    });
+    expect(completeness?.perSource).toHaveLength(2);
+    expect(completeness?.perSource[0]).toMatchObject({
+      source: 'animelib', seen: 16994, coveragePercent: null, fullCycleDone: true,
+    });
+    expect(completeness?.perSource[1]).toMatchObject({
+      source: 'animego', disabled: true, seen: null, links: 0,
+    });
+    // Битый или отсутствующий вердикт не интерпретируем.
+    expect(normalizeCompleteness(null)).toBeNull();
+    expect(normalizeCompleteness({ verdict: 'ok' })).toBeNull();
+    expect(normalizeCompleteness({ cards: 10 })).toBeNull();
+
+    // Блок проходит через normalizeCatalog и влияет на здоровье обзора.
+    const withCompleteness = normalizeOverview({
+      catalog: {
+        ...catalogBlock,
+        matching: {
+          ...catalogBlock.matching,
+          queue: { ...catalogBlock.matching.queue, pending: 0 },
+        },
+        completeness: {
+          verdict: 'enumerating', sourcesActive: 4, sourcesFullCycleDone: 3,
+          enumerating: ['animelib'], metadataGap: 12, backlog: 0,
+        },
+      },
+    });
+    expect(withCompleteness.catalog?.completeness?.verdict).toBe('enumerating');
+    const health = overviewHealth(withCompleteness);
+    expect(health.level).toBe('warn');
+    expect(health.label).toBe('Каталог догружается');
+    expect(health.reasons.join(' ')).toContain('метаданные отстают на 12');
   });
 
   it('system: провайдеры массивом и ошибки верхним уровнем', () => {

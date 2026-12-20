@@ -10,7 +10,56 @@ export interface SourceRebuildProgress {
   seen: number;
   total: number | null;
   updatedAt: string;
+  cycleCompletedAt?: string | null;
+  fullCycleDueAt?: string | null;
+  deltaCheckedAt?: string | null;
 }
+
+/**
+ * Проверка полноты каталога из админ-аналитики backend: вердикт и
+ * сверка цифр карточек/релизов по источникам. Полный цикл источника
+ * завершён при исчерпанном перечислении или цикле втором и выше.
+ */
+export interface CatalogCompleteness {
+  verdict: 'complete' | 'enumerating' | 'degraded' | 'no-snapshot';
+  sourcesActive: number;
+  sourcesFullCycleDone: number;
+  enumerating: string[];
+  degraded: string[];
+  disabled: string[];
+  cards: number;
+  releases: number;
+  uniqueTitles: number | null;
+  metadataGap: number | null;
+  missingMeta: number | null;
+  matched: number | null;
+  unmatched: number | null;
+  backlog: number;
+  queuePending: number;
+  titlesWithoutReleases: number;
+  perSource: {
+    source: string;
+    releases: number;
+    titles: number;
+    seen: number | null;
+    total: number | null;
+    coveragePercent: number | null;
+    cycle: number | null;
+    exhausted: boolean;
+    fullCycleDone: boolean;
+    degraded: boolean;
+    disabled: boolean;
+    queuePending: number;
+    links: number;
+  }[];
+}
+
+export const COMPLETENESS_LABELS: Record<CatalogCompleteness['verdict'], string> = {
+  complete: 'Каталог полный',
+  enumerating: 'Идёт перечисление',
+  degraded: 'Есть деградация',
+  'no-snapshot': 'Снимка нет',
+};
 
 export interface AnalyticsSourceRow {
   source: string;
@@ -74,12 +123,15 @@ export interface CatalogAnalytics {
     degraded: string[];
     stats: {
       releases: number; matched: number; queued: number; unmatched: number;
-      uniqueTitles?: number; backlog?: number; backlogSource?: string | null;
+      uniqueTitles?: number; missingMeta?: number;
+      backlog?: number; backlogSource?: string | null;
     } | null;
     byStatus: { key: string; count: number }[];
     byType: { key: string; count: number }[];
   };
   sources: AnalyticsSourceRow[];
+  /** null — backend ещё не отдаёт блок полноты (старая версия). */
+  completeness: CatalogCompleteness | null;
   voices: { distinct: number; releasesWithVoice: number; top: AnalyticsVoiceRow[] };
   matching: {
     queue: {

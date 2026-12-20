@@ -13,6 +13,7 @@ import {
   type AdminStorage, type AdminSystem,
 } from '../app/admin';
 import {
+  COMPLETENESS_LABELS,
   formatAge, formatBytes, formatCount, formatDateTime, formatPercent, percentOfLimit,
   providerLabel, successRate,
   type CatalogAnalytics,
@@ -150,6 +151,106 @@ function SnapshotStats({ catalog }: { catalog: CatalogAnalytics }) {
   );
 }
 
+/**
+ * Проверка полноты: вердикт backend и сверка цифр, из которых он
+ * складывается, — карточки/релизы по источникам, покрытие цикла
+ * перечисления, разрыв метаданных. Старый backend блок не отдаёт:
+ * тогда честная подпись вместо выдуманного вердикта.
+ */
+function CompletenessBlock({ catalog }: { catalog: CatalogAnalytics }) {
+  const completeness = catalog.completeness;
+  if (!completeness) {
+    return (
+      <p className="muted" role="status">
+        Проверка полноты недоступна: backend ещё не отдаёт этот блок.
+      </p>
+    );
+  }
+  const verdictClass = completeness.verdict === 'complete'
+    ? 'analytics-ok'
+    : completeness.verdict === 'degraded' || completeness.verdict === 'no-snapshot'
+      ? 'analytics-bad'
+      : '';
+  return (
+    <>
+      <p>
+        <strong className={verdictClass}>{COMPLETENESS_LABELS[completeness.verdict]}</strong>
+        {' · '}полный цикл завершён у {formatCount(completeness.sourcesFullCycleDone)}
+        {' из '}{formatCount(completeness.sourcesActive)} активных источников
+        {completeness.enumerating.length > 0
+          ? ` · ещё перечисляются: ${completeness.enumerating.map(sourceLabel).join(', ')}`
+          : ''}
+        {completeness.degraded.length > 0
+          ? ` · деградация: ${completeness.degraded.map(sourceLabel).join(', ')}`
+          : ''}
+        {completeness.disabled.length > 0
+          ? ` · отключено: ${completeness.disabled.map(sourceLabel).join(', ')}`
+          : ''}
+        .
+      </p>
+      <div className="analytics-stats">
+        <Stat label="Карточек" value={formatCount(completeness.cards)} />
+        <Stat label="Релизов в снимке" value={formatCount(completeness.releases)} />
+        <Stat label="Уникальных связанных тайтлов"
+          value={completeness.uniqueTitles === null ? '—' : formatCount(completeness.uniqueTitles)} />
+        <Stat label="Разрыв метаданных"
+          value={completeness.metadataGap === null ? '—' : formatCount(completeness.metadataGap)}
+          hint={completeness.missingMeta === null
+            ? undefined
+            : `известных отсутствующих: ${formatCount(completeness.missingMeta)}`} />
+        <Stat label="Связано релизов"
+          value={completeness.matched === null ? '—' : formatCount(completeness.matched)}
+          hint={completeness.unmatched === null
+            ? undefined
+            : `не связано: ${formatCount(completeness.unmatched)}`} />
+        <Stat label="Backlog матчинга" value={formatCount(completeness.backlog)} />
+        <Stat label="Ожидают в очереди" value={formatCount(completeness.queuePending)} />
+        <Stat label="Карточек без релизов" value={formatCount(completeness.titlesWithoutReleases)} />
+      </div>
+      {completeness.perSource.length > 0 ? (
+        <div className="analytics-table-wrap">
+          <table className="analytics-table">
+            <thead>
+              <tr>
+                <th scope="col">Источник</th><th scope="col">Релизов в снимке</th>
+                <th scope="col">Карточек</th><th scope="col">Видено в цикле</th>
+                <th scope="col">Всего у источника</th><th scope="col">Покрытие</th>
+                <th scope="col">Полный цикл</th><th scope="col">Связок</th>
+                <th scope="col">Ожидают</th>
+              </tr>
+            </thead>
+            <tbody>
+              {completeness.perSource.map((row) => (
+                <tr key={row.source}>
+                  <td>{sourceLabel(row.source)}</td>
+                  <td>{formatCount(row.releases)}</td>
+                  <td>{formatCount(row.titles)}</td>
+                  <td>{row.seen === null ? '—' : formatCount(row.seen)}</td>
+                  <td>{row.total === null ? '—' : formatCount(row.total)}</td>
+                  <td>{row.coveragePercent === null ? '—' : `${row.coveragePercent}%`}</td>
+                  <td>
+                    {row.disabled
+                      ? <span className="muted">отключён</span>
+                      : row.degraded
+                        ? <span className="analytics-bad">деградация</span>
+                        : row.fullCycleDone
+                          ? <span className="analytics-ok">
+                            завершён{row.cycle !== null ? ` · цикл ${row.cycle}` : ''}
+                          </span>
+                          : `идёт${row.cycle !== null ? ` · цикл ${row.cycle}` : ''}`}
+                  </td>
+                  <td>{formatCount(row.links)}</td>
+                  <td>{formatCount(row.queuePending)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 function MatchingSummary({ catalog }: { catalog: CatalogAnalytics }) {
   const { queue, links, quality } = catalog.matching;
   return (
@@ -247,6 +348,11 @@ function OverviewBody({ data }: { data: AdminOverview }) {
             hint={snapshot?.present ? `снимок v${snapshot.version ?? '—'} · ${formatAge(snapshot.ageSeconds)}` : 'снимка нет'} />
           <Stat label="Релизов"
             value={snapshot?.present ? formatCount(snapshot.releases) : '—'} />
+          {catalog?.completeness ? (
+            <Stat label="Полнота каталога"
+              value={COMPLETENESS_LABELS[catalog.completeness.verdict]}
+              hint={`полный цикл: ${formatCount(catalog.completeness.sourcesFullCycleDone)} из ${formatCount(catalog.completeness.sourcesActive)} источников`} />
+          ) : null}
           <Stat label="Ожидают в очереди"
             value={catalog ? formatCount(catalog.matching.queue.pending) : '—'} />
           <Stat label="Озвучек"
@@ -461,6 +567,10 @@ function CatalogContent({ user }: { user: User }) {
             {!mayRebuild ? (
               <p className="hint">Пересборку снимка запускает только разработчик.</p>
             ) : null}
+          </Block>
+
+          <Block title="Проверка полноты" testId="admin-catalog-completeness">
+            <CompletenessBlock catalog={catalog} />
           </Block>
 
           <Block title="Источники и релизы" testId="admin-catalog-sources">
