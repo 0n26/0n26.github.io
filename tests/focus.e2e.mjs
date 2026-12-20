@@ -425,6 +425,35 @@ try {
     () => document.activeElement?.getAttribute('data-testid') === 'theme-menu-trigger',
   ));
 
+  // Menu темы при прокрутке: sticky-шапка остаётся, меню в координатах
+  // документа уезжало за экран с фокусом внутри — прокрутка закрывает его
+  // с возвратом фокуса на триггер; Esc — так же.
+  await page.evaluate(() => {
+    const spacer = document.createElement('div');
+    spacer.id = 'scroll-spacer';
+    spacer.style.height = '2400px';
+    document.body.append(spacer);
+  });
+  await page.getByTestId('theme-menu-trigger').click();
+  await page.waitForTimeout(500);
+  check('menu reopens before scroll', await page.locator('[role="menu"][data-state="open"]').isVisible().catch(() => false));
+  await page.evaluate(() => window.scrollTo(0, 900));
+  await page.waitForTimeout(500);
+  check('scroll closes menu and focus returns to trigger', await page.evaluate(
+    () => !document.querySelector('[role="menu"][data-state="open"]')
+      && document.activeElement?.getAttribute('data-testid') === 'theme-menu-trigger',
+  ));
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.getByTestId('theme-menu-trigger').click();
+  await page.waitForTimeout(500);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
+  check('menu Esc closes and focus returns', await page.evaluate(
+    () => !document.querySelector('[role="menu"][data-state="open"]')
+      && document.activeElement?.getAttribute('data-testid') === 'theme-menu-trigger',
+  ));
+  await page.evaluate(() => document.getElementById('scroll-spacer')?.remove());
+
   // Select типа (фильтра «Источник» в каталоге нет): клавиатура
   await page.getByTestId('type-select').click();
   await page.waitForTimeout(500);

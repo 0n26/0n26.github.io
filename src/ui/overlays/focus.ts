@@ -81,6 +81,87 @@ export function positionOverlay(
   return true;
 }
 
+/** Видна ли кнопка-открыватель во вьюпорте (хотя бы частично). */
+export function isTriggerInViewport(
+  rect: { top: number; bottom: number; left: number; right: number },
+  viewport: { width: number; height: number },
+): boolean {
+  return rect.bottom > 0 && rect.top < viewport.height
+    && rect.right > 0 && rect.left < viewport.width;
+}
+
+interface OverlayGuardOptions {
+  getTrigger: () => HTMLElement | null;
+  /** Перепозиционировать открытый оверлей при resize. */
+  onResize: (trigger: HTMLElement) => void;
+  doc?: Document;
+  win?: Window;
+  raf?: (callback: () => void) => void;
+}
+
+/**
+ * Стражи открытого Menu/Select. Под preact/compat dismissable-слой Zag не
+ * ловит Escape, а позиционер в координатах документа при прокрутке уезжает
+ * от триггера в sticky-шапке: меню остаётся открытым вне экрана с фокусом
+ * внутри. Поэтому Escape и прокрутка вне самого меню закрывают оверлей
+ * кликом по триггеру (без state/controlled open — ре-рендер при открытии
+ * ломает popper), фокус возвращается на триггер, если он был внутри меню
+ * и триггер виден; resize перепозиционирует оверлей у триггера.
+ * Возвращает функцию снятия слушателей.
+ */
+export function attachOverlayGuards({
+  getTrigger, onResize,
+  doc = document, win = window,
+  raf = (callback) => { requestAnimationFrame(callback); },
+}: OverlayGuardOptions): () => void {
+  const openTrigger = () => {
+    const trigger = getTrigger();
+    return trigger?.getAttribute('aria-expanded') === 'true' ? trigger : null;
+  };
+  const close = (trigger: HTMLElement, returnFocus: boolean) => {
+    trigger.click();
+    // preventScroll: возврат фокуса не должен дёргать прокрутку страницы.
+    if (returnFocus) raf(() => trigger.focus({ preventScroll: true }));
+  };
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape') return;
+    const trigger = openTrigger();
+    if (!trigger) return;
+    event.preventDefault();
+    event.stopPropagation();
+    close(trigger, true);
+  };
+  const onScroll = (event: Event) => {
+    const trigger = openTrigger();
+    if (!trigger) return;
+    const contentId = trigger.getAttribute('aria-controls');
+    const content = contentId ? doc.getElementById(contentId) : null;
+    // Прокрутка внутри самого меню (длинный список) его не закрывает.
+    if (content && event.target && content.contains(event.target as Node)) return;
+    const focusInside = !!content && content.contains(doc.activeElement);
+    const triggerVisible = isTriggerInViewport(trigger.getBoundingClientRect(), {
+      width: win.innerWidth, height: win.innerHeight,
+    });
+    // Фокус не должен остаться в закрытом меню и не должен утащить
+    // страницу обратно к уехавшему за экран триггеру.
+    close(trigger, focusInside && triggerVisible);
+  };
+  const onWindowResize = () => {
+    const trigger = openTrigger();
+    if (trigger) onResize(trigger);
+  };
+  doc.addEventListener('keydown', onKeyDown, true);
+  // Capture: прокрутка любого предка (страница, диалог) закрывает оверлей,
+  // а не только прокрутка документа.
+  doc.addEventListener('scroll', onScroll, true);
+  win.addEventListener('resize', onWindowResize);
+  return () => {
+    doc.removeEventListener('keydown', onKeyDown, true);
+    doc.removeEventListener('scroll', onScroll, true);
+    win.removeEventListener('resize', onWindowResize);
+  };
+}
+
 /** Позиционирование после открытия: двойной rAF и повторные попытки. */
 export function scheduleOverlayPosition(
   trigger: HTMLElement | null,
