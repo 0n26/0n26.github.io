@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearEpisodeSeconds, episodeSecondsFor, formatTime, latestForTitle,
-  listContinue, positionKey, readWatchPosition, saveWatchPosition,
+  continuePlacement, listContinue, positionKey, readWatchPosition,
+  saveWatchPosition,
 } from '../src/app/positions';
 
 function memoryStorage(): Storage {
@@ -143,5 +144,14 @@ describe('watch positions (player rebuild)', () => {
     expect(formatTime(0)).toBe('0:00');
     expect(formatTime(754)).toBe('12:34');
     expect(formatTime(3725)).toBe('1:02:05');
+  });
+});
+
+
+describe('continuePlacement', () => {
+  it('незавершённый просмотр — выше витрин, пусто — в обзоре', () => {
+    expect(continuePlacement(1)).toBe('above-showcases');
+    expect(continuePlacement(12)).toBe('above-showcases');
+    expect(continuePlacement(0)).toBe('overview-empty');
   });
 });

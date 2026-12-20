@@ -859,6 +859,7 @@ a:hover { color: var(--accent-hover); }
 .settings-select { max-width: 220px; }
 .settings-hint { margin: 0; }
 .settings-version { margin: 20px 0 0; }
+.profile-continue-above { margin-bottom: 20px; }
 .profile-continue-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .profile-continue-row {
   display: flex; align-items: center; gap: 12px;
