@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError } from '../app/api';
 import {
   fetchMatchQueue, matchQueuePagination, parseShikimoriIdInput, rejectMatch,
-  resolveMatch, sourceLabel, titleName, typeLabel,
+  resolveMatch, seasonGlueLabel, sourceLabel, titleName, typeLabel,
   type MatchQueueItem,
 } from '../app/catalog';
 import { AppSelect } from '../ui/overlays/Select';
@@ -216,6 +216,11 @@ function MatchingContent() {
                         {item.release?.type ? ` · ${typeLabel(item.release.type)}` : ''}
                         {item.release?.episodesTotal ? ` · ${item.release.episodesTotal} сер.` : ''}
                       </span>
+                      {seasonGlueLabel(item) ? (
+                        <span className="badge badge-warn" data-testid="match-season-glue">
+                          {seasonGlueLabel(item)}
+                        </span>
+                      ) : null}
                     </div>
                     {status === 'pending' ? (
                       <button type="button" className="btn btn-ghost btn-danger" disabled={busy}
@@ -241,6 +246,7 @@ function MatchingContent() {
                               Shikimori {candidate.shikimoriId}
                               {candidate.year ? ` · ${candidate.year}` : ''}
                               {candidate.type ? ` · ${typeLabel(candidate.type)}` : ''}
+                              {candidate.episodes ? ` · ${candidate.episodes} сер.` : ''}
                               {` · уверенность ${Math.round(candidate.score * 100)}%`}
                             </span>
                           </span>
