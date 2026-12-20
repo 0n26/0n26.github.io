@@ -42,7 +42,8 @@ import { loadPlayerSettings } from '../../app/settings';
 import { maybeDropCheck } from '../../app/economy';
 import { episodeForVoice, nextFallback, playableStreams } from './streams';
 import {
-  HLS_BUFFER_CONFIG, initialStream, shouldPrefetchNextEpisode, streamCacheKey,
+  currentConnection, HLS_BUFFER_CONFIG, initialQualityCap, initialStream,
+  shouldPrefetchNextEpisode, streamCacheKey,
 } from './buffering';
 import {
   shuffledSplashOrder, splashIndexAt, SPLASH_FADE_MS, SPLASH_ROTATE_MS,
@@ -281,6 +282,7 @@ export function Player({
     nextEpisode: number,
     seconds: number,
     playing: boolean,
+    prefetched?: Promise<Stream[]>,
   ) => {
     const seq = ++requestSeq.current;
     setPhase('loading');
@@ -288,14 +290,17 @@ export function Player({
     try {
       const cacheKey = streamCacheKey(nextVoiceId, nextEpisode);
       const cached = streamCache.current.get(cacheKey);
-      const list = cached ?? await fetchStream(shikimoriId, nextVoiceId, nextEpisode);
+      const list = cached
+        ?? await (prefetched ?? fetchStream(shikimoriId, nextVoiceId, nextEpisode));
       if (seq !== requestSeq.current) return;
       const playable = playableStreams(list);
       if (playable.length === 0) throw new Error('empty_streams');
       streamCache.current.set(cacheKey, playable);
-      // Быстрый старт: не выше 720p, качество поднимется ABR внутри HLS
-      // или ручным выбором; ручной выбор меню этим не ограничен.
-      const start = initialStream(playable) ?? playable[0];
+      // Быстрый старт: не выше 720p, на слабом канале — 480p; качество
+      // поднимется ручным выбором, меню этим потолком не ограничено.
+      const start = initialStream(
+        playable, initialQualityCap(currentConnection()),
+      ) ?? playable[0];
       triedUrls.current = new Set([start.url]);
       setStreams(playable);
       setStream(start);
@@ -316,6 +321,12 @@ export function Player({
     if (!initialVoice) return;
     let cancelled = false;
     void (async () => {
+      // Список серий и резолв потока — параллельно: раньше поток ждал
+      // список, хотя серия почти всегда та же, и старт терял один RTT
+      // до gateway. Если сохранённой серии у озвучки нет, предзагруженный
+      // поток просто не используем и открываем целевую серию обычным путём.
+      const prefetched = fetchStream(shikimoriId, initialVoice.id, initialEpisode);
+      prefetched.catch(() => undefined);
       const list = await loadEpisodes(initialVoice.id);
       if (cancelled) return;
       const target = list
@@ -332,6 +343,7 @@ export function Player({
       }
       await openSelection(
         initialVoice.id, target, pendingSeek.current.seconds, false,
+        target === initialEpisode ? prefetched : undefined,
       );
     })();
     return () => { cancelled = true; };
@@ -465,6 +477,15 @@ export function Player({
     setNotice(null);
     const seq = ++requestSeq.current;
     setPhase('loading');
+    // Как и при первом открытии: поток той же серии резолвится
+    // параллельно со списком серий новой озвучки.
+    const episodeAtSwitch = episodeRef.current;
+    const prefetched = streamCache.current.has(
+      streamCacheKey(nextVoiceId, episodeAtSwitch),
+    )
+      ? undefined
+      : fetchStream(shikimoriId, nextVoiceId, episodeAtSwitch);
+    prefetched?.catch(() => undefined);
     const list = await loadEpisodes(nextVoiceId);
     if (seq !== requestSeq.current) return;
     const target = list
@@ -478,7 +499,10 @@ export function Player({
       episodeRef.current = target;
       setNotice(`У этой озвучки нет серии ${episode}; открыли серию ${target}.`);
     }
-    await openSelection(nextVoiceId, target, targetSeconds, playing);
+    await openSelection(
+      nextVoiceId, target, targetSeconds, playing,
+      target === episodeAtSwitch ? prefetched : undefined,
+    );
   };
 
   const switchEpisode = (nextEpisode: number, playing = true) => {
@@ -521,7 +545,9 @@ export function Player({
         );
         if (playable.length === 0) return;
         streamCache.current.set(cacheKey, playable);
-        const start = initialStream(playable);
+        const start = initialStream(
+          playable, initialQualityCap(currentConnection()),
+        );
         if (start?.kind === 'hls') {
           await fetch(start.url, { credentials: 'omit' }).catch(() => undefined);
         }

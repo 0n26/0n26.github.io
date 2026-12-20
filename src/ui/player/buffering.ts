@@ -34,6 +34,55 @@ export const HLS_BUFFER_CONFIG = {
 
 /** Потолок качества быстрого старта: выше — после прогрева канала. */
 export const FAST_START_MAX_QUALITY = 720;
+/** Потолок старта на слабом канале: 720p там едва держит буфер вперёд. */
+export const SLOW_START_MAX_QUALITY = 480;
+
+export interface ConnectionHints {
+  saveData?: boolean;
+  effectiveType?: string;
+  /** Оценка канала браузером, Мбит/с (Network Information API). */
+  downlink?: number;
+}
+
+/** Подсказки канала из браузера; нет API — пустой объект, старт обычный. */
+export function currentConnection(): ConnectionHints {
+  if (typeof navigator === 'undefined') return {};
+  const connection = (navigator as Navigator & {
+    connection?: ConnectionHints;
+  }).connection;
+  return connection ?? {};
+}
+
+/**
+ * Слабый канал по подсказкам браузера: экономия трафика, не-4G тип сети
+ * или оценка не выше 1 Мбит/с. Замер 2026-12-20 (локальный HLS 720p
+ * ~2,3 Мбит/с): на канале 2,5 Мбит/с буфер вперёд после 12 секунд игры
+ * был 4,5 секунды против 16 секунд на 5 Мбит/с — старт с 720p на слабом
+ * канале впритык, любой провал сети даёт остановку. Потоки у нас —
+ * отдельные URL по качеству, ABR внутри одного плейлиста канал не спасёт.
+ * Порог downlink низкий намеренно: оценка Chrome шумная (headless на
+ * быстром канале сообщал 1,3 Мбит/с), занижать старт всем подряд нельзя.
+ */
+export function isSlowConnection(connection: ConnectionHints): boolean {
+  if (connection.saveData) return true;
+  if (connection.effectiveType && connection.effectiveType !== '4g') return true;
+  return connection.downlink !== undefined && connection.downlink <= 1;
+}
+
+export function initialQualityCap(connection: ConnectionHints): number {
+  return isSlowConnection(connection)
+    ? SLOW_START_MAX_QUALITY
+    : FAST_START_MAX_QUALITY;
+}
+
+/**
+ * Чанк плеера (~286 КБ gzip) стоит качать параллельно с запросом тайтла,
+ * а не после него, но на слабом канале он спорил бы за сеть с самим
+ * тайтлом и мог оказаться лишним, если у тайтла нет озвучек.
+ */
+export function shouldPreloadPlayerChunk(connection: ConnectionHints): boolean {
+  return !isSlowConnection(connection);
+}
 
 /**
  * Стартовый поток: самое высокое качество не выше потолка быстрого старта
@@ -41,7 +90,10 @@ export const FAST_START_MAX_QUALITY = 720;
  * Все потоки выше потолка — берём самый лёгкий из них. Ручной выбор
  * качества в меню этот выбор не ограничивает.
  */
-export function initialStream(streams: Stream[]): Stream | null {
+export function initialStream(
+  streams: Stream[],
+  maxQuality: number = FAST_START_MAX_QUALITY,
+): Stream | null {
   if (streams.length === 0) return null;
   const byQuality = [...streams].sort((a, b) => {
     const quality = (b.quality ?? 0) - (a.quality ?? 0);
@@ -49,7 +101,7 @@ export function initialStream(streams: Stream[]): Stream | null {
     return (a.kind === 'hls' ? 0 : 1) - (b.kind === 'hls' ? 0 : 1);
   });
   const underCap = byQuality.filter(
-    (s) => s.quality !== null && s.quality <= FAST_START_MAX_QUALITY,
+    (s) => s.quality !== null && s.quality <= maxQuality,
   );
   if (underCap.length > 0) return underCap[0];
   const unknown = byQuality.filter((s) => s.quality === null);
