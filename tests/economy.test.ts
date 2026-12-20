@@ -38,6 +38,17 @@ describe('economy formatting', () => {
     expect(rarityLabel('weird')).toBe('weird');
     expect(ledgerReasonLabel('market_sell')).toContain('Продажа');
     expect(ledgerReasonLabel('unknown_reason')).toBe('unknown reason');
+    // Реальные причины backend не показываются участнику как есть.
+    expect(ledgerReasonLabel('activity:list:52991')).toBe('Тайтл добавлен в список');
+    expect(ledgerReasonLabel('activity:episodes:52991')).toBe('Просмотр серий');
+    expect(ledgerReasonLabel('activity:completed:52991')).toBe('Тайтл просмотрен');
+    expect(ledgerReasonLabel('activity:achievement:first_title')).toBe('Достижение');
+    expect(ledgerReasonLabel('shop:bg-frieren')).toBe('Покупка в магазине');
+    expect(ledgerReasonLabel('market:buy:card:52991:5')).toBe('Покупка на площадке');
+    expect(ledgerReasonLabel('market:sale:frame-neon')).toBe('Продажа на площадке');
+    expect(ledgerReasonLabel('craft:set:52991')).toBe('Крафт значка набора');
+    expect(ledgerReasonLabel('social:review-helpful')).toBe('Отзыв отметили полезным');
+    expect(ledgerReasonLabel('refund:showcase_slot')).toBe('Возврат очков');
   });
 
   it('market fee is 10% from the seller', () => {
@@ -46,6 +57,12 @@ describe('economy formatting', () => {
     expect(sellerReceives(99)).toBe(89);
     expect(marketFee(99)).toBe(10);
     expect(sellerReceives(0)).toBe(0);
+    // Паритет с backend: комиссия max(1, round(10% цены)) сжигается.
+    for (let price = 1; price <= 1000; price++) {
+      const commission = Math.max(1, Math.round(price * 0.1));
+      expect(sellerReceives(price)).toBe(price - commission);
+      expect(marketFee(price)).toBe(commission);
+    }
   });
 });
 
@@ -232,7 +249,10 @@ describe('economy API contract', () => {
     await expect(buyShopItem('bg-1')).resolves.toMatchObject({ balance: 700 });
     expect(lastCall().path).toBe('/api/economy/shop/buy');
     expect(lastCall().init.method).toBe('POST');
-    expect(JSON.parse(String(lastCall().init.body))).toEqual({ itemId: 'bg-1' });
+    const shopBody = JSON.parse(String(lastCall().init.body));
+    expect(shopBody.itemId).toBe('bg-1');
+    expect(typeof shopBody.idempotencyKey).toBe('string');
+    expect(shopBody.idempotencyKey.length).toBeGreaterThan(0);
 
     fetchMock.mockImplementation(async () => jsonResponse({}));
     await equipItem('i1');
@@ -249,10 +269,17 @@ describe('economy API contract', () => {
     expect(lastCall().path).toBe('/api/economy/market/list');
     expect(JSON.parse(String(lastCall().init.body))).toEqual({ instanceId: 'i1', price: 700 });
 
-    fetchMock.mockImplementation(async () => jsonResponse({ balance: 0 }));
-    await expect(buyFromMarket('bg-1')).resolves.toEqual({ balance: 0 });
+    fetchMock.mockImplementation(async () => jsonResponse({
+      balance: 0, price: 700, commission: 70,
+    }));
+    await expect(buyFromMarket('bg-1')).resolves.toEqual({
+      balance: 0, price: 700, commission: 70,
+    });
     expect(lastCall().path).toBe('/api/economy/market/buy');
-    expect(JSON.parse(String(lastCall().init.body))).toEqual({ itemKey: 'bg-1' });
+    const marketBody = JSON.parse(String(lastCall().init.body));
+    expect(marketBody.itemKey).toBe('bg-1');
+    expect(typeof marketBody.idempotencyKey).toBe('string');
+    expect(marketBody.idempotencyKey.length).toBeGreaterThan(0);
 
     fetchMock.mockImplementation(async () => jsonResponse({}));
     await cancelListing('l1');

@@ -161,12 +161,16 @@ export function rarityClass(rarity: Rarity): string {
 /** Комиссия площадки 10%: сколько получит продавец с цены лота. */
 export const MARKET_FEE_RATE = 0.1;
 
-export function sellerReceives(price: number): number {
-  return Math.max(0, Math.floor(price * (1 - MARKET_FEE_RATE)));
+export function marketFee(price: number): number {
+  // Та же формула, что на backend: 10% цены, минимум 1 очко, округление
+  // до ближайшего целого; комиссия сжигается.
+  const whole = Math.trunc(price);
+  if (whole <= 0) return 0;
+  return Math.max(1, Math.round(whole * MARKET_FEE_RATE));
 }
 
-export function marketFee(price: number): number {
-  return Math.max(0, Math.trunc(price) - sellerReceives(price));
+export function sellerReceives(price: number): number {
+  return Math.max(0, Math.trunc(price) - marketFee(price));
 }
 
 const REASON_LABELS: Record<string, string> = {
@@ -198,8 +202,30 @@ export function formatEconomyDate(value: string | null | undefined): string {
   }).format(date);
 }
 
+const REASON_PREFIX_LABELS: [string, string][] = [
+  ['activity:episodes:', 'Просмотр серий'],
+  ['activity:completed:', 'Тайтл просмотрен'],
+  ['activity:list:', 'Тайтл добавлен в список'],
+  ['activity:score:', 'Оценка тайтла'],
+  ['activity:friend:', 'Новый друг'],
+  ['activity:achievement:', 'Достижение'],
+  ['market:buy:', 'Покупка на площадке'],
+  ['market:sale:', 'Продажа на площадке'],
+  ['craft:set:', 'Крафт значка набора'],
+  ['social:review-helpful', 'Отзыв отметили полезным'],
+  ['refund:', 'Возврат очков'],
+  ['shop:', 'Покупка в магазине'],
+];
+
+/** Человеческая подпись операции журнала по реальной причине backend. */
 export function ledgerReasonLabel(reason: string): string {
-  return REASON_LABELS[reason] ?? reason.replace(/_/g, ' ');
+  const exact = REASON_LABELS[reason];
+  if (exact) return exact;
+  for (const [prefix, label] of REASON_PREFIX_LABELS) {
+    if (reason.startsWith(prefix)) return label;
+  }
+  // Неизвестная причина: без служебных id после двоеточия.
+  return reason.split(':')[0].replace(/_/g, ' ');
 }
 
 // --- группировка лотов площадки ---
@@ -430,9 +456,18 @@ export async function fetchShop(): Promise<{ balance: number; items: ShopItem[] 
 
 export interface BuyResult { balance: number; granted: unknown }
 
+function newIdempotencyKey(): string {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  }
+}
+
 export async function buyShopItem(itemId: string): Promise<BuyResult> {
   const data = asRecord(await apiRequest('/api/economy/shop/buy', {
-    method: 'POST', auth: true, body: { itemId },
+    method: 'POST', auth: true,
+    body: { itemId, idempotencyKey: newIdempotencyKey() },
   }));
   emitEconomyChange();
   return { balance: asNumber(data.balance), granted: data.granted ?? null };
@@ -499,12 +534,20 @@ export async function listOnMarket(body: {
   emitEconomyChange();
 }
 
-export async function buyFromMarket(itemKey: string): Promise<{ balance: number | null }> {
+export async function buyFromMarket(itemKey: string): Promise<{
+  balance: number | null; price: number | null; commission: number | null;
+}> {
   const data = asRecord(await apiRequest('/api/economy/market/buy', {
-    method: 'POST', auth: true, body: { itemKey },
+    method: 'POST', auth: true,
+    body: { itemKey, idempotencyKey: newIdempotencyKey() },
   }));
   emitEconomyChange();
-  return { balance: typeof data.balance === 'number' ? data.balance : null };
+  return {
+    balance: typeof data.balance === 'number' ? data.balance : null,
+    // Фактическая цена лота: самый дешёвый мог уйти, пока диалог был открыт.
+    price: typeof data.price === 'number' ? data.price : null,
+    commission: typeof data.commission === 'number' ? data.commission : null,
+  };
 }
 
 export async function cancelListing(listingId: string): Promise<void> {
