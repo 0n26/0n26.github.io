@@ -27,6 +27,7 @@ import {
 import { displayNameOf } from './social';
 import { OfflineBanner } from '../ui/OfflineBanner';
 import { MobileNav } from '../ui/MobileNav';
+import { InstallPrompt } from '../ui/InstallPrompt';
 
 const nav = [
   { path: '/', label: 'Каталог' },
@@ -341,6 +342,12 @@ export function App() {
       <a className="skip-link" href="#content">К содержимому</a>
       <Header path={path} theme={theme} onTheme={changeTheme} user={user} />
       <OfflineBanner />
+      {user && path !== '/login' && path !== '/register'
+        && path !== '/auth/callback' && path !== '/auth/shikimori/callback' ? (
+          <div className="container">
+            <InstallPrompt />
+          </div>
+        ) : null}
       <div id="content" tabIndex={-1}>
         {path === '/' && <CatalogPage />}
         {path === '/recommendations' && <RecommendationsPage />}

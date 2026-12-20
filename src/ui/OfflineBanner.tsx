@@ -44,13 +44,13 @@ export function OfflineBanner() {
         background: 'var(--surface-muted, #F1F1EC)',
         color: 'var(--text, #17171C)',
         borderBottom: '1px solid var(--border, #E3E3DC)',
-        padding: '10px 16px',
+        padding: '10px max(16px, env(safe-area-inset-right, 0px)) 10px max(16px, env(safe-area-inset-left, 0px))',
         textAlign: 'center',
         fontSize: '14px',
         fontWeight: 600,
       }}
     >
-      Нет сети, показываем сохранённый каталог. Видео офлайн недоступно.
+      Нет сети, показываем сохранённый каталог — он обновится сам, когда сеть вернётся. Видео офлайн недоступно.
     </div>
   );
 }

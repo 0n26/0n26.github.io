@@ -2,6 +2,7 @@ import { render } from 'preact';
 import '@fontsource-variable/inter';
 import '@fontsource/unbounded/600.css';
 import { App } from './app/App';
+import { SW_UPDATE_TIMER_MS, shouldCheckSwUpdate } from './app/sw-update';
 import './styles.css';
 
 // beforeinstallprompt стреляет один раз за загрузку страницы, а кнопка
@@ -42,6 +43,24 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
     window.location.reload();
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => { /* приложение работает и без SW */ });
+    navigator.serviceWorker.register('/sw.js').then((registration) => {
+      // Долгоживущая вкладка не залипает на старой оболочке: проверка
+      // обновления при возврате в фокус/сеть и раз в час, с порогом
+      // частоты из sw-update.ts. Новая оболочка активируется сама
+      // (skipWaiting в sw.js), reload — обработчик controllerchange выше.
+      let lastCheckedAt = Date.now();
+      const check = () => {
+        const now = Date.now();
+        if (!shouldCheckSwUpdate(
+          lastCheckedAt, now, document.visibilityState === 'visible', navigator.onLine,
+        )) return;
+        lastCheckedAt = now;
+        registration.update().catch(() => { /* офлайн: проверим позже */ });
+      };
+      document.addEventListener('visibilitychange', check);
+      window.addEventListener('focus', check);
+      window.addEventListener('online', check);
+      window.setInterval(check, SW_UPDATE_TIMER_MS);
+    }).catch(() => { /* приложение работает и без SW */ });
   });
 }
