@@ -1952,4 +1952,10 @@ button.character-card:hover { border-color: var(--accent); transform: translateY
 .player-skin:fullscreen .player-skip-button {
   right: calc(16px + env(safe-area-inset-right, 0px));
   bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+/* PWA safe-area (docs/mobile-pwa.md): viewport-fit=cover, оболочка не
+   уезжает под чёлку и боковые вырезы в альбомной ориентации. */
+.header { padding-top: env(safe-area-inset-top, 0px); }
+.container {
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
 }

@@ -6,6 +6,10 @@
   "description": "Закрытый каталог аниме по приглашениям",
   "dir": "ltr",
   "display": "standalone",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
   "icons": [
     {
       "purpose": "any",
@@ -34,7 +38,11 @@
   ],
   "id": "/",
   "lang": "ru",
+  "launch_handler": {
+    "client_mode": "focus-existing"
+  },
   "name": "AnHub",
+  "prefer_related_applications": false,
   "scope": "/",
   "short_name": "AnHub",
   "shortcuts": [
