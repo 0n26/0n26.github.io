@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import { ApiError, getSession } from '../app/api';
 import { animePath } from '../app/router';
 import {
-  craftBadge, economyErrorMessage, equipItem, fetchInventory, fetchLedger,
+  cardDisplayName, craftBadge, economyErrorMessage, equipItem, fetchInventory, fetchLedger,
   formatPointsWithWord, kindLabel, listOnMarket, marketFee, sellerReceives,
   unequipKind,
   type InventoryCard, type InventoryData, type InventoryItem, type LedgerEntry,
@@ -24,7 +24,7 @@ type ListingTarget =
 function targetName(target: ListingTarget): string {
   return target.type === 'item'
     ? target.item.name
-    : `${target.card.name} · ${target.titleName}`;
+    : cardDisplayName(target.card, target.titleName);
 }
 
 export function InventoryPage() {
@@ -249,19 +249,25 @@ export function InventoryPage() {
                     <ul className="economy-card-row">
                       {[...cards].sort((a, b) => a.cardNo - b.cardNo).map((card) => (
                         <li key={`${card.animeId}-${card.cardNo}`} className="economy-mini-card">
-                          <ItemPreview kind="card" name={card.name} rarity={card.rarity} data={{}} />
-                          <span className="economy-mini-name">{card.name}</span>
+                          <ItemPreview kind="card"
+                            name={cardDisplayName(card, titleName)}
+                            rarity={card.rarity} data={{}} />
+                          <span className="economy-mini-name">
+                            {cardDisplayName(card, titleName)}
+                          </span>
                           <span className="muted small points-value">
                             №{card.cardNo}{card.count > 1 ? ` · ×${card.count}` : ''}
+                            {card.listedCount > 0
+                              ? ` · на площадке ×${card.listedCount}` : ''}
                           </span>
                           <RarityTag rarity={card.rarity} />
                           <button type="button" className="btn btn-ghost btn-small"
-                            disabled={busyKey !== ''}
+                            disabled={busyKey !== '' || card.ownedCount <= 0}
                             onClick={() => {
                               setPrice('');
                               setListing({ type: 'card', card, titleName });
                             }}>
-                            На площадку
+                            {card.ownedCount <= 0 ? 'Уже на площадке' : 'На площадку'}
                           </button>
                         </li>
                       ))}
@@ -308,7 +314,7 @@ export function InventoryPage() {
             <p><strong>{targetName(listing)}</strong></p>
             {listing.type === 'card' && listing.card.count <= 1 ? (
               <p className="muted">
-                Это единственная копия: после продажи набор этого тайтла
+                Это единственная копия в инвентаре: после продажи набор этого тайтла
                 перестанет быть полным.
               </p>
             ) : null}
