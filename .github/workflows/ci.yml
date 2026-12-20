@@ -1,20 +1,28 @@
 name: Pull request CI
 
-# Фронтенд-конвейер AnHub (решение Никиты 2026-12-20, Linear 0N2-166):
-# задача Linear -> ветка от свежего main -> verify (только функционал:
-# типы, unit/интеграционные тесты, сборка) -> preview деплой PR на
-# anhub-stage1 -> авто-merge squash
-# только при зелёных проверках, актуальной ветке и не draft. После merge
-# pages.yml деплоит оба зеркала и гоняет smoke production.
+# Фронтенд-конвейер AnHub: ветка от свежего main -> verify -> preview
+# деплой PR на anhub-stage1 -> авто-merge squash только при зелёных
+# проверках, актуальной ветке и не draft. После merge pages.yml деплоит
+# оба зеркала и гоняет smoke production.
 # Красный тест или отставание ветки от main останавливают merge.
 # Метка no-auto-merge на PR отключает авто-merge (merge вручную).
 # Защита авто-merge — автор PR: только аккаунт владельца 0n26, ветка из
 # этого репозитория (не форк), зелёные verify и preview, актуальная ветка,
 # не draft и нет метки no-auto-merge. Подтверждение вручную не требуется;
 # автор и head SHA перепроверяются непосредственно перед merge.
+#
+# Пути (job changes): preview публикуется только когда PR меняет сайт
+# (src, public, index.html, зависимости и конфигурация сборки,
+# changelog.md — он импортируется в сборку). Полный verify (типы, тесты,
+# сборка; UI-тесты в CI не запускаются) запускается только когда PR меняет код или тесты;
+# docs/README/workflow PR проходят лёгкую проверку заголовка (для
+# workflow — ещё валидацию YAML) без preview, и skipped preview
+# авто-merge не блокирует. Changelog сам по себе: preview есть, verify
+# лёгкий.
+#
 # UI-тесты в GitHub Actions не запускаем и браузер для них не ставим:
-# фокус-тесты остаются локальным инструментом (npm run test:focus).
-# Правило сторожит tests/ci-workflow.test.ts.
+# фокус-тесты остаются локальным инструментом. Правило сторожит
+# tests/ci-workflow.test.ts.
 
 on:
   pull_request:
@@ -24,8 +32,76 @@ on:
 permissions:
   contents: read
 
+# Устаревший run того же PR отменяется при новом push или правке:
+# проверять и деплоить имеет смысл только последний коммит.
+concurrency:
+  group: ci-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
+  # Классификация изменённых файлов PR без checkout: список файлов даёт
+  # API, дальше только bash. Если список получить не удалось, честно
+  # включаем полные проверки и preview, а не пропускаем их молча.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      site: ${{ steps.classify.outputs.site }}
+      code: ${{ steps.classify.outputs.code }}
+      workflows: ${{ steps.classify.outputs.workflows }}
+    steps:
+      - name: Classify changed files
+        id: classify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          site=false
+          code=false
+          workflows=false
+          # previous_filename: переименование из src/ в docs/ тоже меняет сайт.
+          if ! files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
+              --paginate --jq '.[] | .filename, (.previous_filename // empty)') || [[ -z "$files" ]]; then
+            echo '::warning::Не удалось получить список файлов PR — запускаем полные проверки и preview.'
+            site=true
+            code=true
+            workflows=true
+            files=''
+          fi
+          while IFS= read -r file; do
+            [[ -n "$file" ]] || continue
+            echo "changed: $file"
+            case "$file" in
+              src/*|public/*|index.html|package.json|package-lock.json|\
+              vite.config.ts|tsconfig*.json|.nvmrc)
+                site=true
+                code=true
+                ;;
+              changelog.md)
+                # Импортируется в сайт и задаёт подпись версии, но сам
+                # по себе кода не меняет: preview нужен, verify лёгкий.
+                site=true
+                ;;
+              tests/*|scripts/*)
+                code=true
+                ;;
+              .github/workflows/*.yml|.github/workflows/*.yaml)
+                workflows=true
+                ;;
+            esac
+          done <<< "$files"
+          echo "site=$site code=$code workflows=$workflows"
+          {
+            echo "site=$site"
+            echo "code=$code"
+            echo "workflows=$workflows"
+          } >> "$GITHUB_OUTPUT"
+
   verify:
+    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -38,24 +114,44 @@ jobs:
             echo '::error::Use a Conventional Commit title, e.g. feat(catalog): add search'
             exit 1
           fi
+      # Checkout нужен полному verify и валидации workflow YAML; для
+      # docs/changelog PR job заканчивается проверкой заголовка выше.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: needs.changes.outputs.code == 'true' || needs.changes.outputs.workflows == 'true'
         with:
           persist-credentials: false
           submodules: false
+      - name: Validate workflow YAML
+        if: needs.changes.outputs.workflows == 'true'
+        run: |
+          if command -v ruby >/dev/null; then
+            ruby -ryaml -e 'ARGV.each { |f| YAML.load_file(f); puts "ok: #{f}" }' .github/workflows/*.yml
+          elif python3 -c 'import yaml' 2>/dev/null; then
+            python3 -c 'import glob, yaml; [print("ok:", f) or yaml.safe_load(open(f)) for f in sorted(glob.glob(".github/workflows/*.yml"))]'
+          else
+            echo '::warning::Нет ruby/PyYAML для валидации workflow YAML — шаг пропущен.'
+          fi
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        if: needs.changes.outputs.code == 'true'
         with:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - name: Functional checks (types, unit/integration tests, build)
+        if: needs.changes.outputs.code == 'true'
+      - name: Run all checks (types, tests, production build)
+        if: needs.changes.outputs.code == 'true'
         run: npm run check
 
   preview:
-    needs: verify
+    needs: [changes, verify]
+    # Preview — только когда PR меняет сайт: docs, тесты и workflow
+    # интерфейс не меняют, деплоить им нечего.
     if: >-
+      needs.changes.outputs.site == 'true' &&
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       pull-requests: write
@@ -127,14 +223,22 @@ jobs:
           fi
 
   auto-merge:
-    needs: [verify, preview]
+    needs: [changes, verify, preview]
+    # always(): preview законно skipped для PR без изменений сайта, и это
+    # не должно блокировать merge. Красный verify, красный preview,
+    # draft, форк, automation-ветка и метка no-auto-merge по-прежнему
+    # останавливают авто-merge.
     if: >-
+      always() &&
+      needs.verify.result == 'success' &&
+      (needs.preview.result == 'success' || needs.preview.result == 'skipped') &&
       github.event.pull_request.draft == false &&
       github.event.pull_request.user.login == '0n26' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       !startsWith(github.event.pull_request.head.ref, 'automation/') &&
       !contains(github.event.pull_request.labels.*.name, 'no-auto-merge')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
       pull-requests: write

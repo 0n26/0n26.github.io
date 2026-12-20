@@ -2,6 +2,20 @@ name: Publish to GitHub Pages
 on:
   push:
     branches: [main]
+    # Деплой зеркал не нужен, когда push меняет только документацию,
+    # workflow или тесты: сайт от этого не меняется. paths-ignore
+    # пропускает run, только если ВСЕ изменённые файлы подпадают под
+    # список; changelog.md в списке нет — он импортируется в сборку и
+    # задаёт подпись версии, его push деплоит как обычно. Ручной
+    # workflow_dispatch путями не ограничивается.
+    paths-ignore:
+      - 'README.md'
+      - 'AGENTS.md'
+      - 'CONTRIBUTING.md'
+      - 'desing.md'
+      - 'docs/**'
+      - '.github/**'
+      - 'tests/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,6 +26,7 @@ jobs:
   release:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
     outputs:
@@ -38,6 +53,7 @@ jobs:
   sync-changelog:
     needs: release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment: release-bump
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -97,6 +113,7 @@ jobs:
   build:
     needs: release
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -123,6 +140,7 @@ jobs:
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       pages: write
       id-token: write
@@ -137,6 +155,7 @@ jobs:
     needs: release
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     environment:
       name: cloudflare-production
       url: https://0n26.pages.dev
@@ -180,6 +199,7 @@ jobs:
     needs: [release, deploy, deploy-cloudflare]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
