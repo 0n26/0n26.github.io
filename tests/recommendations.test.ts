@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { saveSession } from '../src/app/api';
 import type { CanonicalTitle } from '../src/app/catalog';
 import {
-  parseCatalogSort, sortCatalogItems,
+  catalogSortHint, parseCatalogSort, sortCatalogItems,
 } from '../src/app/catalog-sort';
 import {
   buildRecommendations, deleteRecommendationFeedback, entryTasteWeight,
@@ -515,6 +515,14 @@ describe('catalog-sort', () => {
     expect(parseCatalogSort('bogus')).toBe('default');
     expect(parseCatalogSort(null)).toBe('default');
     expect(parseCatalogSort(undefined)).toBe('default');
+  });
+
+  it('подсказка объясняет только порядок по умолчанию', () => {
+    expect(catalogSortHint('default')).toContain('самым высоким рейтингом');
+    expect(catalogSortHint('default')).toContain('без рейтинга');
+    for (const sort of ['rating', 'year-desc', 'year-asc', 'title'] as const) {
+      expect(catalogSortHint(sort)).toBeNull();
+    }
   });
 
   it('рейтинг по убыванию, null в конце, тай-брейк по году', () => {

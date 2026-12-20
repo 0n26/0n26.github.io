@@ -22,7 +22,7 @@ import {
   type CatalogCacheStatus, type CatalogSnapshotData, type LocalCatalogFilters,
 } from '../app/catalog-cache';
 import {
-  CATALOG_SORT_ITEMS, parseCatalogSort, sortCatalogItems, type CatalogSort,
+  CATALOG_SORT_ITEMS, catalogSortHint, parseCatalogSort, sortCatalogItems, type CatalogSort,
 } from '../app/catalog-sort';
 import { formatTime, listContinue, type WatchPosition } from '../app/positions';
 import { animePath } from '../app/router';
@@ -462,6 +462,13 @@ export function CatalogPage() {
           }))}
           testId="catalog-sort-select" />
       </div>
+
+      {catalogSortHint(filters.sort) ? (
+        <p className="muted small catalog-sort-note"
+          data-testid="catalog-sort-default-hint">
+          {catalogSortHint(filters.sort)}
+        </p>
+      ) : null}
 
       {phase === 'fallback' && filters.sort !== 'default' ? (
         <p className="muted small catalog-sort-note" role="status"

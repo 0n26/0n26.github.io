@@ -15,6 +15,18 @@ export const CATALOG_SORT_ITEMS: { value: CatalogSort; label: string }[] = [
   { value: 'title', label: 'По названию' },
 ];
 
+/**
+ * Объяснение порядка «По умолчанию» для интерфейса. Фактическая логика:
+ * фронтенд порядок не меняет, а снимок каталога backend собирает
+ * сортировкой по рейтингу по убыванию (тайтлы без рейтинга — в конце).
+ * Для остальных сортировок объяснения нет: их названия говорят сами.
+ */
+export function catalogSortHint(sort: CatalogSort): string | null {
+  return sort === 'default'
+    ? 'По умолчанию сначала идут тайтлы с самым высоким рейтингом, без рейтинга — в конце списка.'
+    : null;
+}
+
 export function parseCatalogSort(value: string | null | undefined): CatalogSort {
   return CATALOG_SORT_ITEMS.some((item) => item.value === value)
     ? (value as CatalogSort)
