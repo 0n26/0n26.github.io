@@ -35,6 +35,25 @@ const SECTION_HEADING = /^###\s+(.+?)\s*$/;
 const CHANGE_LINE = /^\*\s+(.+?)\s*$/;
 const TRAILING_LINK = /\s*\(\[([^\]]+)\]\(([^)]+)\)\)\s*$/;
 
+const SERVICE_TEXT = /\bLinear\b|\b0N2-\d+\b|Никит(?:а|ы|е|у|ой|ою)?(?![\p{L}])/iu;
+const SERVICE_BLOCK = /^(?:[-*]\s*)?(?:тесты|проверка|preview|merge|авто-merge)\s*:|^(?:[-*]\s*)?(?:Linear\b|0N2-\d+\b|служебн|merge\s*[—-]\s*за\b)/iu;
+
+function cleanPublicText(text: string): string {
+  return text
+    .replace(/\s*\([^)]*(?:\bLinear\b|\b0N2-\d+\b|Никит[\p{L}]*)[^)]*\)/giu, '')
+    .replace(/по\s+(?:решению|просьбе|указанию|слову)\s+Никит[\p{L}]*/giu, '')
+    .replace(/(?:^|[\s,;:—-])(?:Linear\s+)?0N2-\d+\b[.:]?\s*/giu, ' ')
+    .replace(/\bLinear\b\s*/giu, '')
+    .replace(/\s+([,.;:!?])/g, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^[\s,;:—]+|[\s,;:—]+$/g, '')
+    .trim();
+}
+
+function isServiceText(text: string): boolean {
+  return SERVICE_TEXT.test(text) || SERVICE_BLOCK.test(text);
+}
+
 function plainText(markdown: string): string {
   return markdown
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
@@ -48,11 +67,15 @@ export function parseChangelog(markdown: string): ChangelogEntry[] {
   const entries: ChangelogEntry[] = [];
   let entry: ChangelogEntry | null = null;
   let section: ChangelogSection | null = null;
+  let ignoredSection = false;
   let change: ChangelogChange | null = null;
   let block: string[] = [];
 
   const flushBlock = () => {
-    if (change && block.length) change.body.push(plainText(block.join(' ')));
+    if (change && block.length) {
+      const text = cleanPublicText(plainText(block.join(' ')));
+      if (text && !isServiceText(text)) change.body.push(text);
+    }
     block = [];
   };
   const flushEntry = () => {
@@ -75,6 +98,7 @@ export function parseChangelog(markdown: string): ChangelogEntry[] {
         items: [],
       };
       section = null;
+      ignoredSection = false;
       change = null;
       continue;
     }
@@ -83,13 +107,20 @@ export function parseChangelog(markdown: string): ChangelogEntry[] {
     const sectionMatch = SECTION_HEADING.exec(rawLine);
     if (sectionMatch) {
       flushBlock();
-      section = { title: plainText(sectionMatch[1]), changes: [] };
-      entry.sections.push(section);
+      const title = plainText(sectionMatch[1]);
+      ignoredSection = title === 'Внутренние изменения' || title === 'Документация';
+      section = ignoredSection ? null : { title, changes: [] };
+      if (section) entry.sections.push(section);
       change = null;
       continue;
     }
 
     const changeMatch = CHANGE_LINE.exec(rawLine);
+    if (changeMatch && ignoredSection) {
+      flushBlock();
+      change = null;
+      continue;
+    }
     if (changeMatch) {
       flushBlock();
       if (!section) {
@@ -98,7 +129,8 @@ export function parseChangelog(markdown: string): ChangelogEntry[] {
       }
       const link = TRAILING_LINK.exec(changeMatch[1]);
       change = {
-        title: plainText(link ? changeMatch[1].slice(0, link.index) : changeMatch[1]),
+        title: cleanPublicText(plainText(link ? changeMatch[1].slice(0, link.index) : changeMatch[1]))
+          || 'обновление сайта',
         link: link ? { label: link[1], url: link[2] } : null,
         body: [],
       };

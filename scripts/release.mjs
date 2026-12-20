@@ -21,11 +21,46 @@ export function nextVersion(base, title, body) {
   return sections.has(change[1]) ? `${major}.${minor}.${patch + 1}` : base;
 }
 
+const serviceText = /\bLinear\b|\b0N2-\d+\b|Никит(?:а|ы|е|у|ой|ою)?(?![\p{L}])/iu;
+const serviceBlock = /^(?:[-*]\s*)?(?:тесты|проверка|preview|merge|авто-merge)\s*:|^(?:[-*]\s*)?(?:Linear\b|0N2-\d+\b|служебн|merge\s*[—-]\s*за\b)/iu;
+
+function cleanInline(text) {
+  return text
+    .replace(/\s*\([^)]*(?:\bLinear\b|\b0N2-\d+\b|Никит[\p{L}]*)[^)]*\)/giu, '')
+    .replace(/по\s+(?:решению|просьбе|указанию|слову)\s+Никит[\p{L}]*/giu, '')
+    .replace(/(?:^|[\s,;:—-])(?:Linear\s+)?0N2-\d+\b[.:]?\s*/giu, ' ')
+    .replace(/\bLinear\b\s*/giu, '')
+    .replace(/\s+([,.;:!?])/g, '$1')
+    .replace(/([—-])\s*([—-])/g, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^[\s,;:—]+|[\s,;:—]+$/g, '')
+    .trim();
+}
+
+/** Публичный текст релиза: только обновление для пользователей. */
+export function publicChangelogText(text) {
+  const blocks = [];
+  let block = [];
+  const flush = () => {
+    if (!block.length) return;
+    const cleaned = cleanInline(block.join('\n'));
+    if (cleaned && !serviceText.test(cleaned) && !serviceBlock.test(cleaned)) blocks.push(cleaned);
+    block = [];
+  };
+  for (const line of text.replaceAll('\r\n', '\n').split('\n')) {
+    if (!line.trim()) { flush(); continue; }
+    if (/^[-*]\s+/.test(line.trim()) && block.length) flush();
+    block.push(line);
+  }
+  flush();
+  return blocks.join('\n\n');
+}
+
 function releaseNote(repository, { title, body, number, sha }) {
   const url = `https://github.com/${repository}`;
   const type = title.match(/^[a-z]+/)[0];
-  const subject = title.slice(title.indexOf(':') + 2);
-  const migration = breakingChange.exec(body)?.[1];
+  const subject = publicChangelogText(title.slice(title.indexOf(':') + 2)) || 'обновление сайта';
+  const migration = publicChangelogText(breakingChange.exec(body)?.[1] ?? '');
   const describe = [describeBody(body), migration && `**Несовместимость:** ${migration}`].filter(Boolean).join('\n\n');
   const link = number ? `[#${number}](${url}/pull/${number})` : `[\`${sha.slice(0, 7)}\`](${url}/commit/${sha})`;
   const entry = `* ${subject} (${link})`;
@@ -37,6 +72,9 @@ function releaseNote(repository, { title, body, number, sha }) {
 function releaseEntry(repository, base, version, date, changes) {
   const groups = new Map();
   for (const change of changes) {
+    // Внутренние типы не публикуем: на сайте только обновления для пользователей.
+    const type = change.title.match(/^[a-z]+/)[0];
+    if (!sections.has(type) && !breakingChange.test(change.body) && !/^[^:]+!:/.test(change.title)) continue;
     const [section, note] = releaseNote(repository, change);
     if (groups.has(section)) groups.get(section).push(note);
     else groups.set(section, [note]);
@@ -64,12 +102,11 @@ function metadata(read, version, changelog) {
 function describeBody(message) {
   const body = message.replaceAll('\r\n', '\n');
   const section = /^##[ \t]+Изменения[ \t]*$/m.exec(body);
-  const description = section
-    ? body.slice(section.index + section[0].length).split(/^##[ \t]+/m, 1)[0]
-    : body.split(/^##[ \t]+(?:Проверка|Риски)[ \t]*$/m, 1)[0];
-  return description
-    .split(/^(?:BREAKING[ -]CHANGE|Release-As|Co-authored-by|Signed-off-by|Reviewed-by|Refs|Fixes|Closes)(?::| #)/mi, 1)[0]
-    .trim();
+  // Без публичной секции описание не публикуем: остальное тело PR служебное.
+  if (!section) return '';
+  const description = body.slice(section.index + section[0].length).split(/^##[ \t]+/m, 1)[0];
+  return publicChangelogText(description
+    .split(/^(?:BREAKING[ -]CHANGE|Release-As|Co-authored-by|Signed-off-by|Reviewed-by|Refs|Fixes|Closes)(?::| #)/mi, 1)[0]);
 }
 
 function command(executable, args, options) {

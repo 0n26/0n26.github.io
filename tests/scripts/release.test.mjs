@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
-import { nextVersion } from '../../scripts/release.mjs';
+import { nextVersion, publicChangelogText } from '../../scripts/release.mjs';
 
 const repository = 'example/site';
 
@@ -17,6 +17,18 @@ it.each([
   ['docs: обновить правила', '', '0.6.0'],
 ])('calculates the version for %s', (title, body, version) => {
   expect(nextVersion('0.6.0', title, body)).toBe(version);
+});
+
+it('keeps only user-facing text in public changelog notes', () => {
+  expect(publicChangelogText(
+    'Linear 0N2-166. Фронтенд-конвейер по решению Никиты: проверки перед публикацией',
+  )).toBe('Фронтенд-конвейер: проверки перед публикацией');
+  expect(publicChangelogText([
+    '- Поиск прощает опечатки.',
+    '- Linear 0N2-166: служебный ответ.',
+    '- Merge — за Никитой.',
+    'Тесты: всё зелёное.',
+  ].join('\n'))).toBe('- Поиск прощает опечатки.');
 });
 
 it('includes intermediate commits once, preserves reviewed history, and keeps the latest metadata on a non-release deploy', () => {
@@ -73,7 +85,7 @@ esac
     const refactor = git('rev-parse', 'HEAD');
     put('feature.txt', 'fork contribution\n');
     git('add', 'feature.txt');
-    commit('feat(catalog): выдача из форка (#22)', '## Изменения\n\nПохожее в карточке.\n\n## Проверка\n\nОтчёт CI.');
+    commit('feat(catalog): выдача из форка (#22)', 'Linear 0N2-166. Служебный ответ по решению Никиты.\n\n## Изменения\n\nПохожее в карточке.\n\nLinear 0N2-166: служебный ответ.\n\nMerge — за Никитой.\n\n## Проверка\n\nОтчёт CI.');
     const merged = git('rev-parse', 'HEAD');
     commit('ci(catalog): сохранить снимок (#23)', 'Снимок публикуется по расписанию.', '--allow-empty');
     commit('fix(catalog): сопоставить названия (#24)', '', '--allow-empty');
@@ -89,12 +101,12 @@ esac
     const notes = readFileSync(join(temp, 'v0.8.0.md'), 'utf8');
     expect(notes).toContain('https://github.com/example/site/pull/22');
     expect(notes).toContain('Похожее в карточке.');
-    expect(notes).toContain('https://github.com/example/site/pull/20');
-    expect(notes).toContain(`/commit/${refactor}`);
-    expect(notes).toContain('Общий каталог не знает об API источников.');
-    expect(notes).not.toMatch(/Отчёт CI|Дополненная история|Без повышения версии|сохранить снимок/);
+    expect(notes).not.toContain('https://github.com/example/site/pull/20');
+    expect(notes).not.toContain(`/commit/${refactor}`);
+    expect(notes).not.toContain('Общий каталог не знает об API источников.');
+    expect(notes).not.toMatch(/Отчёт CI|Дополненная история|Без повышения версии|сохранить снимок|Linear|0N2-|Никит/);
     const patchNotes = readFileSync(join(temp, 'v0.8.1.md'), 'utf8');
-    expect(patchNotes).toContain('https://github.com/example/site/pull/23');
+    expect(patchNotes).not.toContain('https://github.com/example/site/pull/23');
     expect(patchNotes).toContain('https://github.com/example/site/pull/24');
     expect(patchNotes).not.toContain('разделить адаптеры');
 
