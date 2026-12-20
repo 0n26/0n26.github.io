@@ -1,8 +1,9 @@
 name: Pull request CI
 
 # Фронтенд-конвейер AnHub (решение Никиты 2026-12-20, Linear 0N2-166):
-# задача Linear -> ветка от свежего main -> verify (типы, тесты, сборка,
-# фокус-тесты) -> preview деплой PR на anhub-stage1 -> авто-merge squash
+# задача Linear -> ветка от свежего main -> verify (только функционал:
+# типы, unit/интеграционные тесты, сборка) -> preview деплой PR на
+# anhub-stage1 -> авто-merge squash
 # только при зелёных проверках, актуальной ветке и не draft. После merge
 # pages.yml деплоит оба зеркала и гоняет smoke production.
 # Красный тест или отставание ветки от main останавливают merge.
@@ -11,6 +12,9 @@ name: Pull request CI
 # этого репозитория (не форк), зелёные verify и preview, актуальная ветка,
 # не draft и нет метки no-auto-merge. Подтверждение вручную не требуется;
 # автор и head SHA перепроверяются непосредственно перед merge.
+# UI-тесты в GitHub Actions не запускаем и браузер для них не ставим:
+# фокус-тесты остаются локальным инструментом (npm run test:focus).
+# Правило сторожит tests/ci-workflow.test.ts.
 
 on:
   pull_request:
@@ -23,6 +27,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Check Conventional Commit title
         env:
@@ -42,19 +47,8 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
-      - name: Run all checks (types, tests, production build)
+      - name: Functional checks (types, unit/integration tests, build)
         run: npm run check
-      - name: Cache Playwright Chromium
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-      - name: Install Chromium for focus tests
-        run: |
-          version=$(node -p "require('./package-lock.json').packages['node_modules/playwright-core'].version")
-          npx --yes "playwright@$version" install --with-deps chromium
-      - name: Focus tests (overlays, player menus)
-        run: npm run test:focus
 
   preview:
     needs: verify

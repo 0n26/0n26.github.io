@@ -1,10 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  formatPoints, formatPointsWithWord, framePaint, groupListings,
-  itemImageUrl, ledgerReasonLabel, marketFee, normalizeProfileEconomy,
-  pointsWord, rarityLabel, safeCssPaint, safeImageUrl, sellerReceives,
+  buyFromMarket, buyShopItem, cancelListing, craftBadge, economyErrorMessage,
+  equipItem, fetchEconomyMe, fetchInventory, fetchLedger, fetchMarket,
+  fetchProfileEconomy, fetchShop, formatPoints, formatPointsWithWord,
+  framePaint, groupListings, itemImageUrl, ledgerReasonLabel, listOnMarket,
+  marketFee, maybeDropCheck, normalizeProfileEconomy, pointsWord, rarityLabel,
+  safeCssPaint, safeImageUrl, sellerReceives, unequipKind,
   type MarketListing,
 } from '../src/app/economy';
+import { ApiError, saveSession } from '../src/app/api';
 import { matchRoute, titleFor } from '../src/app/router';
 import { CHANGELOG } from '../src/app/changelog';
 
@@ -136,5 +140,145 @@ describe('economy routes and changelog', () => {
     const text = CHANGELOG.find((entry) => entry.version === '2.0.0')!.items.join('\n');
     expect(text).toContain('экономика и торговая площадка');
     expect(text).toContain('профили, друзья и списки');
+  });
+});
+
+describe('economy API contract', () => {
+  const fetchMock = vi.fn();
+
+  function jsonResponse(body: unknown, status = 200): Response {
+    return new Response(JSON.stringify(body), {
+      status, headers: { 'content-type': 'application/json' },
+    });
+  }
+
+  function lastCall(): { path: string; init: RequestInit } {
+    const call = fetchMock.mock.calls.at(-1) as [string, RequestInit];
+    return { path: new URL(call[0]).pathname + new URL(call[0]).search, init: call[1] };
+  }
+
+  beforeEach(() => {
+    const storage = (): Storage => {
+      const map = new Map<string, string>();
+      return {
+        get length() { return map.size; },
+        clear: () => map.clear(),
+        getItem: (k) => map.get(k) ?? null,
+        key: (i) => [...map.keys()][i] ?? null,
+        removeItem: (k) => { map.delete(k); },
+        setItem: (k, v) => { map.set(k, String(v)); },
+      };
+    };
+    vi.stubGlobal('localStorage', storage());
+    vi.stubGlobal('sessionStorage', storage());
+    vi.stubGlobal('fetch', fetchMock);
+    fetchMock.mockReset();
+    saveSession({
+      sessionToken: 'token-1',
+      user: { id: 'u1', username: 'member', avatarUrl: null, role: 'member' },
+    });
+  });
+
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('me, shop, inventory, market и ledger ходят в свои ручки с авторизацией', async () => {
+    fetchMock.mockImplementation(async () => jsonResponse({
+      balance: 1200, earnedTotal: 2000, spentTotal: 800,
+      inventoryCount: 3, cardsCount: 5, listingsCount: 1,
+    }));
+    await expect(fetchEconomyMe()).resolves.toMatchObject({ balance: 1200, cardsCount: 5 });
+    expect(lastCall().path).toBe('/api/economy/me');
+    expect(lastCall().init.headers).toMatchObject({ authorization: 'Bearer token-1' });
+
+    fetchMock.mockImplementation(async () => jsonResponse({
+      balance: 1200,
+      items: [{ id: 'bg-1', kind: 'background', name: 'Неон', price: 500, rarity: 'epic', owned: true }],
+    }));
+    const shop = await fetchShop();
+    expect(lastCall().path).toBe('/api/economy/shop');
+    expect(shop.items[0]).toMatchObject({ id: 'bg-1', price: 500, owned: true });
+
+    fetchMock.mockImplementation(async () => jsonResponse({
+      balance: 1200,
+      items: [{ instanceId: 'i1', itemId: 'bg-1', kind: 'background', name: 'Неон', equipped: true }],
+      cards: [{ animeId: 52991, cardNo: 2, name: 'Фрирен', count: 2 }],
+      sets: [{ animeId: 52991, owned: 3, total: 5, complete: false }],
+    }));
+    const inventory = await fetchInventory();
+    expect(lastCall().path).toBe('/api/economy/inventory');
+    expect(inventory.items[0].equipped).toBe(true);
+    expect(inventory.cards[0].count).toBe(2);
+    expect(inventory.sets[0]).toEqual({ animeId: 52991, owned: 3, total: 5, complete: false });
+
+    fetchMock.mockImplementation(async () => jsonResponse({
+      balance: 1200,
+      listings: [{ id: 'l1', itemKey: 'bg-1', kind: 'background', name: 'Неон', price: 700, mine: false }],
+    }));
+    const market = await fetchMarket();
+    expect(lastCall().path).toBe('/api/economy/market');
+    expect(market.listings[0].price).toBe(700);
+
+    fetchMock.mockImplementation(async () => jsonResponse({
+      entries: [{ id: 'e1', delta: -500, reason: 'shop_buy', balanceAfter: 700 }],
+    }));
+    const ledger = await fetchLedger(10_000);
+    // Лимит зажимается в контрактное окно, а не уходит как есть.
+    expect(lastCall().path).toBe('/api/economy/ledger?limit=200');
+    expect(ledger[0]).toMatchObject({ delta: -500, balanceAfter: 700 });
+  });
+
+  it('покупки и действия рынка: POST и тела по контракту', async () => {
+    fetchMock.mockImplementation(async () => jsonResponse({ balance: 700, granted: { id: 'bg-1' } }));
+    await expect(buyShopItem('bg-1')).resolves.toMatchObject({ balance: 700 });
+    expect(lastCall().path).toBe('/api/economy/shop/buy');
+    expect(lastCall().init.method).toBe('POST');
+    expect(JSON.parse(String(lastCall().init.body))).toEqual({ itemId: 'bg-1' });
+
+    fetchMock.mockImplementation(async () => jsonResponse({}));
+    await equipItem('i1');
+    expect(lastCall().path).toBe('/api/economy/inventory/equip');
+    expect(JSON.parse(String(lastCall().init.body))).toEqual({ instanceId: 'i1' });
+    await unequipKind('background');
+    expect(lastCall().path).toBe('/api/economy/inventory/unequip');
+    expect(JSON.parse(String(lastCall().init.body))).toEqual({ kind: 'background' });
+    await craftBadge(52991);
+    expect(lastCall().path).toBe('/api/economy/cards/craft');
+    expect(JSON.parse(String(lastCall().init.body))).toEqual({ animeId: 52991 });
+
+    await listOnMarket({ instanceId: 'i1', price: 700 });
+    expect(lastCall().path).toBe('/api/economy/market/list');
+    expect(JSON.parse(String(lastCall().init.body))).toEqual({ instanceId: 'i1', price: 700 });
+
+    fetchMock.mockImplementation(async () => jsonResponse({ balance: 0 }));
+    await expect(buyFromMarket('bg-1')).resolves.toEqual({ balance: 0 });
+    expect(lastCall().path).toBe('/api/economy/market/buy');
+    expect(JSON.parse(String(lastCall().init.body))).toEqual({ itemKey: 'bg-1' });
+
+    fetchMock.mockImplementation(async () => jsonResponse({}));
+    await cancelListing('l1');
+    expect(lastCall().path).toBe('/api/economy/market/cancel');
+    expect(JSON.parse(String(lastCall().init.body))).toEqual({ listingId: 'l1' });
+
+    fetchMock.mockImplementation(async () => jsonResponse({ background: null, frame: null, badges: [], items: [] }));
+    await fetchProfileEconomy('user/with slash');
+    expect(lastCall().path).toBe('/api/economy/profile/user%2Fwith%20slash');
+  });
+
+  it('drop-check: один запрос на пару тайтл+серия, мусор не ходит в сеть', async () => {
+    fetchMock.mockImplementation(async () => jsonResponse({ dropped: false }));
+    maybeDropCheck(987654, 3);
+    maybeDropCheck(987654, 3);
+    maybeDropCheck(0, 3);
+    maybeDropCheck(987654, 0);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(lastCall().path).toBe('/api/economy/cards/drop-check');
+    expect(JSON.parse(String(lastCall().init.body))).toEqual({ animeId: 987654, episode: 3 });
+  });
+
+  it('ошибки экономики человеческие по статусу контракта', () => {
+    expect(economyErrorMessage(new ApiError('x', 'raw', 402))).toContain('Не хватает очков');
+    expect(economyErrorMessage(new ApiError('x', 'raw', 409))).toContain('уже у вас есть');
+    expect(economyErrorMessage(new ApiError('x', 'raw', 422))).toContain('не собран');
+    expect(economyErrorMessage(new Error('boom'))).toContain('Что-то пошло не так');
   });
 });

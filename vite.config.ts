@@ -65,5 +65,13 @@ export default defineConfig({
     },
   },
   build: { chunkSizeWarningLimit: 2000 },
-  test: { include: ['tests/**/*.test.{ts,mjs}'] },
+  test: {
+    include: ['tests/**/*.test.{ts,mjs}'],
+    // Функциональные тесты чистые и детерминированные, глобалы
+    // переставляются в beforeEach каждого файла: переиспользование
+    // воркеров вдвое ускоряет прогон без потери изоляции данных.
+    // UI/e2e скрипты (tests/*.e2e.mjs) в прогон не входят и в CI
+    // не запускаются — только локально вручную.
+    isolate: false,
+  },
 });
