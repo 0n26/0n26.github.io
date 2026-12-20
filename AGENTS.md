@@ -5,7 +5,7 @@
 - Прочитать [правила участия](CONTRIBUTING.md). Они одинаковы для людей и агентов.
 - Node из `.nvmrc`, `npm ci`. Перед PR: `npm run check` (типы, тесты, production-сборка). Фронтенд подключён к Gateway (`src/app/api.ts`, `VITE_GATEWAY_URL`, по умолчанию `https://anhub-gateway.0n26.workers.dev`); сессия обязательна для каталога, расписания, тайтла и админки.
 - Работать в ветке от `main`, открыть PR с Conventional Commit в заголовке. Не пушить напрямую в `main`, не делать merge/approve, не менять защиту ветки и не выпускать релиз вручную. Merge выполняет сопровождающий.
-- Приватные Worker-репозитории закреплены в `services/gateway`, `services/identity` и `services/catalog`. Перед работой следовать [руководству по сервисам](docs/services.md) и прочитать `AGENTS.md` нужного сервиса. Не добавлять вложенные Git submodule в Gateway.
+- Backend AnHub — отдельный приватный репозиторий `0n26/anhub-backend` (микросервисы, наружу только gateway). Старые submodule `services/*` и репозитории прошлой версии удалены 2026-12-20 после переключения 2.0.0. См. [руководство по сервисам](docs/services.md).
 
 ## Границы модулей
 
@@ -14,7 +14,7 @@ AnHub, этап 3: каталог на Shikimori ID, поиск/фильтры, 
 плеера: один плеер встроен в страницу тайтла, всё просмотровое внутри него. Стек фронтенда —
 Vite + Preact + TypeScript, Chakra UI 3 и Video.js React через `preact/compat`
 (алиасы в `vite.config.ts`, `paths` в `tsconfig.json`), three.js и плеер
-ленивыми чанками, Anime4K — ленивым импортом по включению. `services/` не тронуты.
+ленивыми чанками, Anime4K — ленивым импортом по включению. Backend — в `0n26/anhub-backend`.
 
 - `src/app/` — оболочка, шапка/футер, клиент Gateway `api.ts` (сессия в
   `localStorage`, ключ `anhub.session`, переживает закрытие вкладки/браузера
