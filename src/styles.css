@@ -1751,7 +1751,8 @@ a:hover { color: var(--accent-hover); }
    Чистый минимализм на общих токенах: поверхность, 1px граница, радиус 16,
    типографика 14/16/20, цифры tabular-nums, цели не меньше 44px. */
 .feed-page { max-width: 860px; }
-.feed-lead { margin: 0 0 24px; }
+.feed-lead { margin: 0 0 16px; }
+.feed-filter { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 24px; }
 .feed-list, .community-list {
   list-style: none; margin: 0; padding: 0;
   display: flex; flex-direction: column; gap: 12px;
