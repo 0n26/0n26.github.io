@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.7.0](https://github.com/0n26/0n26.github.io/compare/v2.6.0...v2.7.0) (2026-12-20)
+
+### Возможности
+
+* rename preview address to beta.0n26.pages.dev ([#273](https://github.com/0n26/0n26.github.io/pull/273))
+
+  - Предварительная версия AnHub переехала на новый адрес
+  beta.0n26.pages.dev: обновления сначала проверяются там, ссылка на
+  странице «О проекте» обновлена.
+
 ## [2.6.0](https://github.com/0n26/0n26.github.io/compare/v2.5.3...v2.6.0) (2026-12-20)
 
 ### Возможности
