@@ -35,7 +35,7 @@ export function ChangelogPage() {
               </p>
               {BETA_ITEMS.length ? (
                 <ul className="changelog-items">
-                  {BETA_ITEMS.map((item) => <li key={item}>{item}</li>)}
+                  {BETA_ITEMS.map((item, index) => <li key={`${index}-${item}`}>{item}</li>)}
                 </ul>
               ) : null}
             </>
