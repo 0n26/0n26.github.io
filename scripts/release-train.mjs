@@ -10,7 +10,7 @@ import { decideAccumulation } from './release-accumulation.mjs';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { collectChanges, latestBase } from './release-shadow.mjs';
-import { releaseEntry } from './release.mjs';
+import { releaseEntry, snapshot } from './release.mjs';
 
 const shaPattern = /^[0-9a-f]{40}$/;
 
@@ -411,6 +411,120 @@ export function candidateFiles(ledger, repository, read, baseChangelog) {
 }
 
 
+// --- Тег и продвижение артефакта без пересборки (0N2-278) ---
+
+/**
+ * План публикации по наблюдаемому состоянию мира: тег и манифесты
+ * зеркал. Каждый шаг check-then-act, поэтому повторный запуск после
+ * частичного сбоя продолжает тот же релиз: готовое зеркало
+ * пропускается, существующий тег того же замороженного SHA
+ * принимается, а тег чужого SHA или зеркало новее кандидата —
+ * жёсткая остановка, а не перезапись номера.
+ */
+export function planPublish(ledger, observed) {
+  if (!['ready-for-release', 'tagging', 'tagged', 'deploying', 'smoke'].includes(ledger.state)) {
+    throw new Error(`Публикация из состояния ${ledger.state} запрещена: нужен зелёный gate.`);
+  }
+  if (compareVersions(ledger.candidate, ledger.baseVersion) <= 0) {
+    throw new Error(`Кандидат ${ledger.candidate} не новее базы ${ledger.baseVersion}.`);
+  }
+  // Production равный кандидату — частичный релиз того же номера,
+  // resume разрешён; production новее кандидата — стоп.
+  if (observed.productionVersion
+    && compareVersions(ledger.candidate, observed.productionVersion) < 0) {
+    throw new Error(`Production ${observed.productionVersion} новее кандидата ${ledger.candidate}.`);
+  }
+  const steps = [];
+  const tag = observed.tag ?? { exists: false };
+  if (tag.exists) {
+    if (tag.parentSha !== ledger.frozenSha || tag.changelogVersion !== ledger.candidate) {
+      throw new Error(
+        `Тег v${ledger.candidate} уже существует на другом содержимом ` +
+        `(parent ${tag.parentSha}, changelog ${tag.changelogVersion}): номер не переиспользуется.`,
+      );
+    }
+    steps.push({ step: 'tag', action: 'skip', reason: 'тег уже на замороженном SHA' });
+  } else {
+    steps.push({ step: 'tag', action: 'do', reason: 'snapshot-тег, parent — замороженный SHA' });
+  }
+  for (const mirror of ['cloudflare', 'github']) {
+    const seen = observed.mirrors?.[mirror] ?? null;
+    if (seen && compareVersions(seen.version, ledger.candidate) > 0) {
+      throw new Error(`Зеркало ${mirror} уже на ${seen.version}, новее кандидата ${ledger.candidate}.`);
+    }
+    if (seen?.version === ledger.candidate && seen?.buildId === ledger.frozenSha) {
+      steps.push({ step: `deploy-${mirror}`, action: 'skip', reason: 'зеркало уже на кандидате и buildId' });
+    } else {
+      steps.push({ step: `deploy-${mirror}`, action: 'do', reason: 'тот же артефакт gate, без пересборки' });
+    }
+  }
+  steps.push({ step: 'smoke', action: 'do', reason: 'манифесты зеркал равны, версия и buildId кандидата' });
+  steps.push({ step: 'changelog-sync', action: 'do', reason: 'одна запись из тега в main служебным PR' });
+  steps.push({ step: 'digest', action: 'do', reason: 'Telegram-дайджест после smoke' });
+  return steps;
+}
+
+/**
+ * Учебная симуляция публикации целиком на фикстурах: тег, оба зеркала
+ * одним артефактом, опциональный сбой второго зеркала с retry того же
+ * релиза, smoke и done. Ничего не деплоит и тегов не создаёт.
+ */
+export function simulatePublish(ledger, { at, failMirrorOnce = null } = {}) {
+  let current = ledger.state === 'frozen'
+    ? transition(ledger, 'gate-start', { at }) : ledger;
+  if (current.state === 'gating') {
+    current = evaluateGate(current, {
+      functional: 'pass', artifactSmoke: 'pass', betaSmoke: 'pass',
+      requireLocalE2e: false,
+    }, at);
+  }
+  current = transition(current, 'tag-start', { at });
+  current = transition(current, 'tag-done', { at, tag: `v${current.candidate}` });
+  current = transition(current, 'deploy-start', { at });
+  for (const mirror of ['cloudflare', 'github']) {
+    if (failMirrorOnce === mirror) {
+      current = transition(current, 'mirror-fail', { at, mirror });
+      current = transition(current, 'retry', { at, detail: `повтор ${mirror}` });
+    }
+    current = transition(current, 'mirror-done', { at, mirror });
+  }
+  current = transition(current, 'deploy-done', { at });
+  return transition(current, 'smoke-pass', { at, detail: 'зеркала на одном buildId' });
+}
+
+/**
+ * Snapshot-тег кандидата: дерево замороженного SHA плюс метаданные
+ * релиза (changelog одной записью, версии package), parent тега —
+ * ровно замороженный SHA, код релиза не меняется. Существующий тег
+ * проверяется и не перезаписывается. push — только явным флагом.
+ */
+export function createCandidateTag(ledger, { repository, push = false } = {}) {
+  const tag = `v${ledger.candidate}`;
+  const existing = (() => {
+    try { return git('rev-parse', `refs/tags/${tag}`); } catch { return null; }
+  })();
+  if (existing) {
+    const parentSha = tagSourceSha(tag);
+    const changelog = git('show', `refs/tags/${tag}:changelog.md`);
+    const version = /^## \[?(\d+\.\d+\.\d+)\b/m.exec(changelog)?.[1];
+    if (parentSha !== ledger.frozenSha || version !== ledger.candidate) {
+      throw new Error(`Тег ${tag} уже существует на другом содержимом, номер не переиспользуется.`);
+    }
+    return { tag, commit: existing, created: false };
+  }
+  const baseChangelog = git('show', `refs/tags/${ledger.baseTag}:changelog.md`) + '\n';
+  const { entry, files } = candidateFiles(
+    ledger, repository, (file) => git('show', `${ledger.frozenSha}:${file}`), baseChangelog,
+  );
+  const commit = snapshot(tag, ledger.frozenSha, ledger.frozenAt, files);
+  if (push) {
+    git('-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential',
+      'push', 'origin', `${commit}:refs/tags/${tag}`);
+  }
+  return { tag, commit, created: true, entry };
+}
+
+
 if (import.meta.main) {
   const [mode, ...args] = process.argv.slice(2);
   const option = (name, fallback = null) => {
@@ -461,6 +575,30 @@ if (import.meta.main) {
     }, at);
     console.log(JSON.stringify(result, null, 2));
     process.exit(result.state === 'ready-for-release' ? 0 : 2);
+  } else if (mode === 'publish-plan') {
+    const ledger = JSON.parse(readFileSync(option('--ledger'), 'utf8'));
+    const observed = JSON.parse(readFileSync(option('--observed'), 'utf8'));
+    console.log(JSON.stringify(planPublish(ledger, observed), null, 2));
+  } else if (mode === 'simulate') {
+    const ledger = JSON.parse(readFileSync(option('--ledger'), 'utf8'));
+    const done = simulatePublish(ledger, {
+      at: option('--at', new Date().toISOString()),
+      failMirrorOnce: option('--fail-mirror'),
+    });
+    console.log(args.includes('--render')
+      ? renderTrainLedger(done, option('--at', new Date().toISOString()))
+      : JSON.stringify(done, null, 2));
+  } else if (mode === 'tag') {
+    const ledger = JSON.parse(readFileSync(option('--ledger'), 'utf8'));
+    if (ledger.state !== 'ready-for-release' && ledger.state !== 'tagging') {
+      throw new Error(`Тег из состояния ${ledger.state} запрещён: нужен ready-for-release.`);
+    }
+    const result = createCandidateTag(ledger, {
+      repository: process.env.GITHUB_REPOSITORY ?? '0n26/0n26.github.io',
+      push: args.includes('--push'),
+    });
+    if (option('--notes-file') && result.entry) writeFileSync(option('--notes-file'), `${result.entry}\n`);
+    console.log(JSON.stringify({ tag: result.tag, commit: result.commit, created: result.created }));
   } else if (mode === 'render') {
     const { readFileSync } = await import('node:fs');
     const ledger = JSON.parse(readFileSync(option('--file'), 'utf8'));
