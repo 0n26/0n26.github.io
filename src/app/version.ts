@@ -17,10 +17,7 @@ export interface BetaInfo {
   label: string | null;
   /** Прежняя подпись, если рост impact пересчитал номер кандидата. */
   previousLabel: string | null;
-  betaNumber: number;
   userCount: number;
-  noneCount: number;
-  maxImpact: string;
   buildId: string | null;
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { betaInfo, isSitePath } from '../scripts/release-beta.mjs';
+import { betaInfo, isSitePath, publicBetaInfo } from '../scripts/release-beta.mjs';
 
 const at = (day) => `2026-12-${String(day).padStart(2, '0')}T00:00:00Z`;
 const change = (impact, day, siteBuild = true) => ({ impact, mergedAt: at(day), siteBuild });
@@ -79,3 +79,22 @@ describe('раздел «Готовится»: публичные пункты',
   });
 });
 
+describe('приватность beta-бандла', () => {
+  it('служебные поля накопления в публичную часть не попадают', () => {
+    const info = betaInfo({
+      baseVersion: '2.28.3',
+      changes: [change('minor', 9), change('none', 9, false)],
+      now: at(10),
+      buildId: 'abcdef1234567890',
+    });
+    expect(publicBetaInfo(info)).toEqual({
+      baseVersion: '2.28.3',
+      candidate: '2.29.0',
+      label: '2.29.0-beta.1',
+      previousLabel: null,
+      userCount: 1,
+      buildId: 'abcdef1234567890',
+    });
+    expect(publicBetaInfo(null)).toBeNull();
+  });
+});
