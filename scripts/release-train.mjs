@@ -7,7 +7,10 @@
 
 import { execFileSync } from 'node:child_process';
 import { decideAccumulation } from './release-accumulation.mjs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { collectChanges, latestBase } from './release-shadow.mjs';
+import { releaseEntry } from './release.mjs';
 
 const shaPattern = /^[0-9a-f]{40}$/;
 
@@ -304,6 +307,110 @@ export function renderTrainLedger(ledger, now) {
 }
 
 
+// --- Финальный gate кандидата (0N2-277) ---
+
+/**
+ * Оценка финального gate. Ledger обязан быть в gating. Все проверки
+ * явные: функциональные тесты замороженного SHA, smoke собранного
+ * артефакта кандидата, smoke beta/gateway и локальный браузерный e2e
+ * Мии как evidence (buildId и версия обязаны совпасть с заморозкой,
+ * сценарии названы). Красный gate -> held с причинами, тега нет,
+ * номер не сгорел. Зелёный -> ready-for-release, отдельное от Done
+ * состояние гейта эпика.
+ */
+export function evaluateGate(ledger, checks, at) {
+  if (ledger.state !== 'gating') {
+    throw new Error(`Gate оценивается из gating, а не из ${ledger.state}.`);
+  }
+  const failures = [];
+  if (checks.functional !== 'pass') failures.push('функциональные тесты замороженного SHA красные');
+  if (checks.artifactSmoke !== 'pass') failures.push('smoke артефакта кандидата красный');
+  if (checks.betaSmoke !== 'pass') failures.push('smoke beta/gateway красный');
+  if (checks.requireLocalE2e) {
+    const e2e = checks.localE2e;
+    if (!e2e || e2e.result !== 'pass') failures.push('нет зелёного локального браузерного e2e');
+    else if (e2e.buildId !== ledger.frozenSha) failures.push('локальный e2e не по замороженному SHA');
+    else if (e2e.version !== ledger.candidate) failures.push('локальный e2e не по версии кандидата');
+    else if (!e2e.scenarios?.length) failures.push('локальный e2e без названных сценариев');
+  }
+  if (failures.length) {
+    return transition(ledger, 'gate-fail', { at, detail: failures.join('; ') });
+  }
+  return transition(ledger, 'gate-pass', {
+    at,
+    detail: checks.requireLocalE2e
+      ? `functional+artifact+beta+e2e (${checks.localE2e.scenarios.join(', ')})`
+      : 'functional+artifact+beta (dry-run без локального e2e)',
+  });
+}
+
+/**
+ * Smoke собранного артефакта кандидата до тега и зеркал: манифест
+ * называет именно кандидата, замороженный buildId и stable-канал,
+ * оболочка несёт ту же версию, beta-подписи и каталога в артефакте
+ * нет. Буквальный beta-артефакт на зеркала не продвигается: у него
+ * channel=beta и подпись кандидата, production нужен stable-артефакт
+ * того же замороженного SHA, собранный один раз и продвигаемый как есть.
+ */
+export function smokeArtifact(dir, { version, buildId }) {
+  const failures = [];
+  const manifestPath = join(dir, 'release-manifest.json');
+  const indexPath = join(dir, 'index.html');
+  if (!existsSync(manifestPath)) failures.push('нет release-manifest.json');
+  if (!existsSync(indexPath)) failures.push('нет index.html');
+  if (existsSync(join(dir, 'catalog-index.json'))) failures.push('в артефакте catalog-index.json');
+  if (existsSync(manifestPath) && existsSync(indexPath)) {
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    if (manifest.version !== version) failures.push(`манифест версия ${manifest.version}, ожидалась ${version}`);
+    if (manifest.buildId !== buildId) failures.push(`манифест buildId ${manifest.buildId}, ожидался ${buildId}`);
+    if (manifest.channel !== 'stable') failures.push(`манифест канал ${manifest.channel}, ожидался stable`);
+    const index = readFileSync(indexPath, 'utf8');
+    if (!index.includes(`&quot;version&quot;:&quot;${version}&quot;`)) {
+      failures.push('index.html не несёт версию кандидата в identity');
+    }
+    if (index.includes('-beta.')) failures.push('index.html несёт beta-подпись');
+  }
+  return { ok: failures.length === 0, failures };
+}
+
+/**
+ * Файлы кандидата для сборки артефакта и snapshot тега: changelog с
+ * одной записью на замороженный набор поверх истории базового тега и
+ * версии package/lock. Запись собирает существующий releaseEntry:
+ * только секция «Изменения», none не публикуется, служебное вырезано.
+ */
+export function candidateFiles(ledger, repository, read, baseChangelog) {
+  const changes = ledger.changes.map((change) => {
+    const [subject, ...lines] = git('show', '-s', '--format=%s%n%b', change.sha).split('\n');
+    const pr = /^(.*) \(#([1-9]\d*)\)$/.exec(subject);
+    return {
+      title: pr?.[1] ?? subject,
+      body: lines.join('\n'),
+      number: pr?.[2] ?? change.number,
+      sha: change.sha,
+    };
+  });
+  const entry = releaseEntry(repository, ledger.baseVersion, ledger.candidate, ledger.frozenAt, changes);
+  const heading = /^## \[?\d+\.\d+\.\d+\b/m;
+  const start = baseChangelog.search(heading);
+  if (start < 0) throw new Error(`В changelog базы ${ledger.baseTag} нет истории релизов.`);
+  const changelog = `${baseChangelog.slice(0, start)}${entry}\n\n${baseChangelog.slice(start)}`;
+  const entries = changelog.match(new RegExp(`^## \\[${ledger.candidate.replaceAll('.', '\\.')}\\]`, 'gm')) ?? [];
+  if (entries.length !== 1) throw new Error(`Запись ${ledger.candidate} в changelog не одна: ${entries.length}`);
+  const pkg = JSON.parse(read('package.json'));
+  const lock = JSON.parse(read('package-lock.json'));
+  pkg.version = lock.version = lock.packages[''].version = ledger.candidate;
+  return {
+    entry,
+    files: {
+      'package.json': `${JSON.stringify(pkg, null, 2)}\n`,
+      'package-lock.json': `${JSON.stringify(lock, null, 2)}\n`,
+      'changelog.md': changelog,
+    },
+  };
+}
+
+
 if (import.meta.main) {
   const [mode, ...args] = process.argv.slice(2);
   const option = (name, fallback = null) => {
@@ -318,12 +425,47 @@ if (import.meta.main) {
       now: option('--now', new Date().toISOString()),
       stageReady: args.includes('--stage-ready'),
     });
-    console.log(JSON.stringify(frozen, null, 2));
+    console.log(JSON.stringify(args.includes('--ledger') ? createLedger(frozen) : frozen, null, 2));
+  } else if (mode === 'materialize') {
+    const ledger = JSON.parse(readFileSync(option('--ledger'), 'utf8'));
+    const baseChangelog = git('show', `refs/tags/${ledger.baseTag}:changelog.md`) + '\n';
+    const { entry, files } = candidateFiles(
+      ledger, process.env.GITHUB_REPOSITORY ?? '0n26/0n26.github.io',
+      (file) => readFileSync(file, 'utf8'), baseChangelog,
+    );
+    for (const [file, content] of Object.entries(files)) writeFileSync(file, content);
+    console.log(entry);
+  } else if (mode === 'smoke-artifact') {
+    const result = smokeArtifact(option('--dir', 'dist'), {
+      version: option('--version'), buildId: option('--build-id'),
+    });
+    console.log(result.ok ? 'artifact smoke ok' : `artifact smoke FAIL: ${result.failures.join('; ')}`);
+    process.exit(result.ok ? 0 : 1);
+  } else if (mode === 'gate') {
+    const ledger = JSON.parse(readFileSync(option('--ledger'), 'utf8'));
+    const at = option('--at', new Date().toISOString());
+    const gating = ledger.state === 'frozen'
+      ? transition(ledger, 'gate-start', { at }) : ledger;
+    const scenarios = (option('--e2e-scenarios', '') ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+    const result = evaluateGate(gating, {
+      functional: option('--functional'),
+      artifactSmoke: option('--artifact-smoke'),
+      betaSmoke: option('--beta-smoke'),
+      requireLocalE2e: args.includes('--require-e2e'),
+      localE2e: {
+        result: option('--e2e-result', 'pass'),
+        buildId: option('--e2e-build-id'),
+        version: ledger.candidate,
+        scenarios,
+      },
+    }, at);
+    console.log(JSON.stringify(result, null, 2));
+    process.exit(result.state === 'ready-for-release' ? 0 : 2);
   } else if (mode === 'render') {
     const { readFileSync } = await import('node:fs');
     const ledger = JSON.parse(readFileSync(option('--file'), 'utf8'));
     console.log(renderTrainLedger(ledger, option('--now', new Date().toISOString())));
   } else {
-    throw new Error('Укажите freeze [--sha SHA] [--base-tag vX.Y.Z] [--stage-ready] [--now ISO].');
+    throw new Error('Укажите freeze|materialize|smoke-artifact|gate|render (см. заголовок модуля).');
   }
 }
