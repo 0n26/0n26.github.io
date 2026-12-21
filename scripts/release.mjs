@@ -134,7 +134,7 @@ export function snapshot(tag, source, date, files) {
     // относительно main, а токен Actions без workflows-permission
     // такой push отклоняет и релиз встаёт. Состав релиза задают
     // исходный коммит и метаданные ниже, workflows в него не входят.
-    index('rm', '-r', '--cached', '--ignore-unmatch', '.github/workflows');
+    index('rm', '-r', '-f', '--cached', '--ignore-unmatch', '.github/workflows');
     try {
       index('read-tree', '--prefix=.github/workflows/', 'HEAD:.github/workflows');
     } catch { /* workflows в HEAD нет — snapshot без них */ }
