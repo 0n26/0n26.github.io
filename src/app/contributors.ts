@@ -1,5 +1,5 @@
 // Contributors AnHub: только реальные люди, без ботов и служебных аккаунтов.
-// Цифры — снимок на 20 декабря 2026 года по веткам main обоих репозиториев
+// Цифры — снимок на 21 декабря 2026 года по веткам main обоих репозиториев
 // проекта (сайт и backend): коммиты в main, слитые pull request и строки
 // добавлено/удалено по этим коммитам. Автоматические коммиты релизов и CI
 // в список не входят, поэтому сумма здесь меньше общей истории репозиториев.
@@ -16,17 +16,17 @@ export interface Contributor {
   linesDeleted: number;
 }
 
-export const CONTRIBUTORS_SNAPSHOT_DATE = '20 декабря 2026';
+export const CONTRIBUTORS_SNAPSHOT_DATE = '21 декабря 2026';
 
 export const CONTRIBUTORS: readonly Contributor[] = [
   {
     login: '0n26',
     profileUrl: 'https://github.com/0n26',
     avatarUrl: 'https://avatars.githubusercontent.com/u/24767863?v=4&s=128',
-    commits: 117,
-    mergedPullRequests: 89,
-    linesAdded: 87362,
-    linesDeleted: 21455,
+    commits: 159,
+    mergedPullRequests: 131,
+    linesAdded: 127015,
+    linesDeleted: 23842,
   },
   {
     login: 'AmenixF3SL',
@@ -71,7 +71,7 @@ export function commitSharePercent(
 
 const numberFormat = new Intl.NumberFormat('ru-RU');
 
-/** 87362 → «87 362» с неразрывными пробелами русской локали. */
+/** 127015 → «127 015» с неразрывными пробелами русской локали. */
 export function formatCount(value: number): string {
   return numberFormat.format(value);
 }
