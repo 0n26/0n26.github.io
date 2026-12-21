@@ -61,3 +61,13 @@ describe('логика накопления и триггеров', () => {
     expect(() => decide([], 'garbage')).toThrow();
   });
 });
+
+describe('основной триггер — самый ранний', () => {
+  it('счётчик раньше срока и этапа, срок раньше позднего счётчика', () => {
+    const five = [1, 2, 3, 4, 5].map((d) => change('patch', d));
+    expect(decide(five, at(20), { stageReady: true }).trigger).toBe('count');
+    const late = [change('patch', 1), change('patch', 10), change('patch', 11),
+      change('patch', 12), change('patch', 13)];
+    expect(decide(late, at(20)).trigger).toBe('age');
+  });
+});
