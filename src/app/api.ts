@@ -5,7 +5,9 @@
 // на backend), чистится при выходе и при 401. Кук нет, токен — Bearer.
 
 import { CLIENT_POLICY_EVENT, clientIdentityHeaders } from './client-identity';
-import { STORAGE_KEYS, unknownRecordFields } from './schemas';
+import {
+  STORAGE_KEYS, clearPersonalStorageKeys, unknownRecordFields,
+} from './schemas';
 
 export const SESSION_KEY = STORAGE_KEYS.session;
 export const SESSION_EVENT = 'anhub:session';
@@ -186,9 +188,16 @@ export function saveSession(session: Session): void {
   emitSessionChange();
 }
 
+/**
+ * Сессия закончилась (выход или 401): личные данные устройства чистятся
+ * синхронно здесь, в главном чанке, а не ленивым модулем — сбой загрузки
+ * чанка или истёкшая сессия не должны оставлять настройки и позиции
+ * следующему участнику общего устройства. Каталог, постеры и пакеты PWA
+ * сохраняются; их кэши при выходе чистит personal-data.
+ */
 export function clearSession(): void {
-  storage()?.removeItem(SESSION_KEY);
-  legacyStorage()?.removeItem(SESSION_KEY);
+  clearPersonalStorageKeys(storage());
+  clearPersonalStorageKeys(legacyStorage());
   emitSessionChange();
 }
 

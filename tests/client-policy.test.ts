@@ -260,12 +260,42 @@ describe('gateway 426 и logout', () => {
     expect(localStorage.getItem('anhub.pwa.lastCheckAt')).toBe('123');
     expect(localStorage.getItem('anhub.installDismissed')).toBe('123');
     expect(sessionStorage.getItem('anhub.admin-badges')).toBeNull();
-    expect(sessionStorage.getItem('anhub.pwa.dismissed')).toBe('build');
+    // Отложенный prompt обновления не переходит следующему участнику.
+    expect(sessionStorage.getItem('anhub.pwa.dismissed')).toBeNull();
     expect(deleted).toEqual(['anhub-private-old']);
     expect(isPersonalStorageKey('anhub.watch.42')).toBe(true);
     expect(isPersonalStorageKey('anhub.pwa.lock')).toBe(false);
     expect(isKeptCacheName('anhub-gen-anything')).toBe(true);
     expect(isKeptCacheName('anhub-private-old')).toBe(false);
+  });
+
+  it('401 авторизованного запроса чистит личные данные как выход', async () => {
+    vi.stubGlobal('localStorage', memoryStorage({
+      'anhub.session': JSON.stringify({
+        sessionToken: 'tok',
+        user: { id: 'u1', username: 'member', avatarUrl: null, role: 'member' },
+      }),
+      'anhub.settings': 'x',
+      'anhub-theme': 'dark',
+      'anhub.watch.1': 'x',
+      'anhub.installDismissed': '123',
+    }));
+    vi.stubGlobal('sessionStorage', memoryStorage({
+      'anhub.admin-badges': 'x',
+      'anhub.pwa.forceDismissed': 'build',
+    }));
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      '{"error":{"code":"unauthorized","message":"Сессия истекла"}}',
+      { status: 401, headers: { 'content-type': 'application/json' } },
+    )));
+    await expect(apiRequest('/api/me', { auth: true })).rejects.toBeInstanceOf(ApiError);
+    expect(localStorage.getItem('anhub.session')).toBeNull();
+    expect(localStorage.getItem('anhub.settings')).toBeNull();
+    expect(localStorage.getItem('anhub-theme')).toBeNull();
+    expect(localStorage.getItem('anhub.watch.1')).toBeNull();
+    expect(localStorage.getItem('anhub.installDismissed')).toBe('123');
+    expect(sessionStorage.getItem('anhub.admin-badges')).toBeNull();
+    expect(sessionStorage.getItem('anhub.pwa.forceDismissed')).toBeNull();
   });
 
   it('clearPersonalData не падает без Cache Storage', async () => {

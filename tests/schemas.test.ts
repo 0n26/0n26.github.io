@@ -21,6 +21,8 @@ function memoryStorage(): Storage {
 
 beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
+  // Личные записи требуют сессию участника.
+  localStorage.setItem('anhub.session', '{"sessionToken":"tok"}');
   vi.stubGlobal('sessionStorage', memoryStorage());
 });
 
