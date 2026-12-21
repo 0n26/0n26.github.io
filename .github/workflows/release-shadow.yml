@@ -11,6 +11,12 @@ on:
     types: [opened, synchronize, reopened, edited, ready_for_review]
   push:
     branches: [main]
+  # Merge делает GITHUB_TOKEN, его push workflow не запускает: ledger
+  # после merge считает завершение PR CI по свежему main.
+  workflow_run:
+    workflows: [Pull request CI]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
