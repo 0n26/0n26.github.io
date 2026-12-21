@@ -78,3 +78,20 @@ describe('раздел «Готовится»: публичные пункты',
     expect(items.join(' ')).not.toMatch(/0N2|Override|служебн/);
   });
 });
+
+describe('бюджет сборок и none без сайта', () => {
+  it('предупреждение у лимита, а не после него', async () => {
+    const { quotaStatus, countRecentPreviewDeployments } =
+      await import('../scripts/release-beta.mjs');
+    expect(quotaStatus(120).level).toBe('ok');
+    expect(quotaStatus(400).level).toBe('warn');
+    expect(quotaStatus(500).level).toBe('over');
+    expect(() => quotaStatus(-1)).toThrow();
+    const deployments = [
+      { environment: 'preview', created_on: '2026-12-20T00:00:00Z' },
+      { environment: 'production', created_on: '2026-12-20T00:00:00Z' },
+      { environment: 'preview', created_on: '2026-10-01T00:00:00Z' },
+    ];
+    expect(countRecentPreviewDeployments(deployments, at(22))).toBe(1);
+  });
+});
