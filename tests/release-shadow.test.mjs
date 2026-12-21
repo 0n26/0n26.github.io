@@ -45,3 +45,17 @@ describe('release ledger и shadow-лог', () => {
     expect(renderLedger(buildLedger(input))).toBe(renderLedger(buildLedger(input)));
   });
 });
+
+import { replayHistory } from '../scripts/release-shadow.mjs';
+
+describe('shadow на истории прошлых релизов', () => {
+  it('кандидат совпадает с фактическим номером, none не мешает', () => {
+    const rows = replayHistory([
+      { tag: 'v2.27.0', baseTag: 'v2.26.5', changes: [commit('docs: текст (#1)'), commit('feat: поиск (#2)')] },
+      { tag: 'v2.27.1', baseTag: 'v2.27.0', changes: [commit('fix: серия (#3)')] },
+      { tag: 'v3.0.0', baseTag: 'v2.27.1', changes: [commit('feat!: новый вход (#4)')] },
+    ]);
+    expect(rows.map((row) => row.matchesActual)).toEqual([true, true, true]);
+    expect(rows[0]).toMatchObject({ userCount: 1, noneCount: 1, candidate: '2.27.0', wouldRelease: false });
+  });
+});
