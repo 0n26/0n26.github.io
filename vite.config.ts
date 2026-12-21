@@ -37,8 +37,19 @@ const changelogMarkdown = readFileSync(new URL('./changelog.md', import.meta.url
 const appVersion = /^##\s+\[?(\d+\.\d+\.\d+)\b/m.exec(changelogMarkdown)?.[1];
 if (!appVersion) throw new Error('В changelog.md нет заголовка релиза для версии интерфейса');
 
+// Beta candidate этапа 2: данные считает preview-build CI
+// (scripts/release-beta.mjs) и передаёт окружением только beta-сборке.
+// Production окружения не получает, define остаётся null и подпись
+// интерфейса — версия релиза из changelog.
+const betaInfo = process.env.ANHUB_CHANNEL === 'beta' && process.env.ANHUB_BETA_INFO
+  ? JSON.parse(process.env.ANHUB_BETA_INFO)
+  : null;
+
 export default defineConfig({
-  define: { __ANHUB_VERSION__: JSON.stringify(appVersion) },
+  define: {
+    __ANHUB_VERSION__: JSON.stringify(appVersion),
+    __ANHUB_BETA_INFO__: JSON.stringify(betaInfo),
+  },
   plugins: [
     preact(),
     // Release manifest PWA (ADR 0024): пакеты/хэши/канал каждой сборки.
