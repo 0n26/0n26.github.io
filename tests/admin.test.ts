@@ -3,10 +3,11 @@ import { ApiError, createInvite, saveSession, type Role } from '../src/app/api';
 import {
   adminErrorMessage, adminHomePath, canAccessAdminSection, canChangeRoles,
   canManageInvites, canRebuildCatalog, fetchAdminCatalog, fetchAdminOverview,
-  fetchAdminPeople, fetchAdminSystem, inviteRolesFor, inviteStatus,
+  fetchAdminPeople, fetchAdminSystem, filterPeople, inviteRolesFor, inviteStatus,
   normalizeCatalog, normalizeCompleteness, normalizeInvite, normalizeOverview, normalizePeople,
-  normalizeRole, normalizeSystem, overviewHealth, overviewProblemBadges, rebuildCatalog,
-  roleLabel, systemProblemBadges, updatePersonRole, visibleAdminSections,
+  normalizeRole, normalizeSystem, overviewHealth, overviewProblemBadges, personDisplayName,
+  rebuildCatalog, roleChangeBlockReason, roleLabel, systemProblemBadges, updatePersonRole,
+  visibleAdminSections,
 } from '../src/app/admin';
 import {
   adminBadges, publishAdminBadges, ADMIN_BADGES_TTL_MS,
@@ -521,6 +522,79 @@ describe('нормализация ответов с optional-блоками', (
     // Кода в списке нет — он только в ответе создания.
     expect(people.invites?.[0].code).toBeNull();
     expect(people.invites?.[0].createdBy).toBe('u1');
+  });
+
+  it('people: displayName/statusLine сохраняются и участвуют в поиске', () => {
+    const people = normalizePeople({
+      viewerRole: 'developer',
+      users: [
+        {
+          id: 'u1', username: 'nikita', displayName: 'Никита', statusLine: 'смотрю Фрирен',
+          role: 'developer', shikimori: { id: 's1', username: 'shiki-nik' },
+        },
+        { id: 'u2', username: 'anya', displayName: null, statusLine: null, role: 'member' },
+      ],
+      invites: [],
+      invitesTotal: 0,
+      invitesTruncated: false,
+      unavailableBlocks: [],
+    });
+    expect(people.users[0].displayName).toBe('Никита');
+    expect(people.users[0].statusLine).toBe('смотрю Фрирен');
+    expect(personDisplayName(people.users[0])).toBe('Никита');
+    expect(personDisplayName(people.users[1])).toBe('anya');
+    // Настоящий ноль приглашений отличается от отсутствующих данных.
+    expect(people.invitesTotal).toBe(0);
+    expect(people.invitesTruncated).toBe(false);
+    expect(filterPeople(people.users, 'фрирен', 'all').map((u) => u.id)).toEqual(['u1']);
+    expect(filterPeople(people.users, 'НИКИТА', 'all').map((u) => u.id)).toEqual(['u1']);
+    expect(filterPeople(people.users, 'shiki-nik', 'developer')).toHaveLength(1);
+    expect(filterPeople(people.users, '', 'member').map((u) => u.id)).toEqual(['u2']);
+  });
+
+  it('people: invitesTotal/truncated и недоступный блок не молчат', () => {
+    const truncated = normalizePeople({
+      viewerRole: 'admin', users: [], invites: [{ id: 'i1', role: 'member' }],
+      invitesTotal: 140, invitesTruncated: true, unavailableBlocks: [],
+    });
+    expect(truncated.invitesTotal).toBe(140);
+    expect(truncated.invitesTruncated).toBe(true);
+
+    const unavailable = normalizePeople({
+      viewerRole: 'admin', users: [], invites: null,
+      invitesTotal: null, invitesTruncated: false, unavailableBlocks: ['invites'],
+    });
+    expect(unavailable.invites).toBeNull();
+    expect(unavailable.invitesTotal).toBeNull();
+    expect(unavailable.unavailableBlocks).toEqual(['invites']);
+
+    // Старый ответ без полей: полнота неизвестна, а не выдуманный ноль.
+    const legacy = normalizePeople({ users: [], invites: [] });
+    expect(legacy.invitesTotal).toBeNull();
+    expect(legacy.invitesTruncated).toBeNull();
+    expect(legacy.unavailableBlocks).toEqual([]);
+  });
+
+  it('роли: self и последний developer блокируются в UI, матрица приглашений', () => {
+    const people = normalizePeople({
+      users: [
+        { id: 'u1', username: 'dev', role: 'developer' },
+        { id: 'u2', username: 'mod', role: 'moderator' },
+      ],
+      invites: null,
+    });
+    const [dev, mod] = people.users;
+    expect(roleChangeBlockReason({ id: 'u1', role: 'developer' }, dev, 'member', people.users))
+      .toContain('собственную');
+    expect(roleChangeBlockReason({ id: 'u9', role: 'developer' }, dev, 'admin', people.users))
+      .toContain('последнего разработчика');
+    expect(roleChangeBlockReason({ id: 'u1', role: 'developer' }, mod, 'admin', people.users))
+      .toBeNull();
+    expect(roleChangeBlockReason({ id: 'u2', role: 'admin' }, mod, 'member', people.users))
+      .toContain('только разработчик');
+    expect(inviteRolesFor('admin')).toEqual(['member']);
+    expect(inviteRolesFor('moderator')).toEqual([]);
+    expect(inviteRolesFor('developer')).toEqual(['developer', 'admin', 'moderator', 'member']);
   });
 });
 

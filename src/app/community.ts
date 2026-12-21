@@ -24,7 +24,11 @@
 // сам ответ сохраняется. Ответы к отзыву — отдельный контекст: в
 // комментарии тайтла и их счётчик не входят.
 //   POST   /api/social/reports { targetType, targetId, reason }
-//   GET    /api/social/admin/reports?status=open
+//   GET    /api/social/admin/reports?status=open|resolved|dismissed|all
+//          &cursor=&limit= -> { items, nextCursor } (moderator+); цель:
+//          review|comment|review_reply, снимок target { titleId, author,
+//          body, spoiler, recommended? (review), reviewId? (review_reply),
+//          createdAt } | null; resolution/resolvedAt у закрытых
 //   POST   /api/social/admin/reports/:id/resolve { action }
 // titleName/posterUrl в ленте всегда null: название и постер экран берёт из
 // локального кэша каталога по titleId (fallback «Аниме #id»). ID событий
@@ -195,24 +199,88 @@ export interface ReviewRepliesPage {
 export type ReportTargetType = 'review' | 'comment' | 'review_reply';
 export type ReportAction = 'dismiss' | 'delete';
 
+export type ReportStatus = 'open' | 'resolved' | 'dismissed';
+
 export interface Report {
   id: string;
-  targetType: string;
+  targetType: ReportTargetType | string;
   targetId: string;
   reason: string;
-  status: string;
-  /** Сколько открытых жалоб на эту цель (агрегат backend). */
-  openCount: number;
+  status: ReportStatus | string;
+  /** Код исхода backend: dismissed/deleted_by_moderator/target_deleted. */
+  resolution: string | null;
+  resolvedAt: string | null;
+  /** Сколько открытых жалоб на эту цель; null — backend не отдал. */
+  openCount: number | null;
   createdAt: string | null;
   reporter: CommunityActor | null;
   /** Снапшот цели, если backend его прислал (текст/автор/тайтл). */
   targetBody: string | null;
   targetAuthor: CommunityActor | null;
+  /** Цель помечена спойлером; null — снимка цели нет. */
+  targetSpoiler: boolean | null;
+  /** Только отзыв: рекомендует ли автор; null — не отзыв или нет снимка. */
+  targetRecommended: boolean | null;
+  /** Только ответ к отзыву: отзыв, к которому он относится. */
+  targetReviewId: string | null;
+  targetCreatedAt: string | null;
   titleId: number | null;
   titleName: string | null;
 }
 
+export interface ReportsPage {
+  items: Report[];
+  nextCursor: string | null;
+}
+
+export const REPORT_TARGET_LABELS: Record<string, string> = {
+  review: 'Отзыв',
+  comment: 'Комментарий',
+  review_reply: 'Ответ к отзыву',
+};
+
+export function reportTargetLabel(targetType: string): string {
+  return REPORT_TARGET_LABELS[targetType] ?? 'Контент';
+}
+
+export const REPORT_STATUS_LABELS: Record<string, string> = {
+  open: 'Открыта',
+  resolved: 'Закрыта',
+  dismissed: 'Отклонена',
+};
+
+export function reportStatusLabel(status: string): string {
+  return REPORT_STATUS_LABELS[status] ?? status;
+}
+
+export const REPORT_RESOLUTION_LABELS: Record<string, string> = {
+  dismissed: 'Отклонена модератором',
+  deleted_by_moderator: 'Контент удалён модератором',
+  target_deleted: 'Контент уже удалён',
+};
+
+export function reportResolutionLabel(resolution: string | null): string | null {
+  if (!resolution) return null;
+  return REPORT_RESOLUTION_LABELS[resolution] ?? resolution;
+}
+
+/** Самомодерация запрещена backend (403 self_moderation): UI прячет действия. */
+export function reportIsOwn(report: Pick<Report, 'targetAuthor'>, viewerId: string): boolean {
+  return report.targetAuthor !== null && report.targetAuthor.id === viewerId;
+}
+
+const COMMUNITY_ERROR_MESSAGES: Record<string, string> = {
+  self_moderation: 'Жалобу на собственный контент закрывает другой модератор.',
+  already_resolved: 'Жалоба уже закрыта. Обновите список.',
+  already_decided: 'Запись уже решена. Обновите список.',
+  rate_limited: 'Слишком много запросов, подождите минуту.',
+};
+
 export function communityErrorMessage(error: unknown): string {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (typeof code === 'string' && COMMUNITY_ERROR_MESSAGES[code]) {
+    return COMMUNITY_ERROR_MESSAGES[code];
+  }
   return friendlyError(error);
 }
 
@@ -255,6 +323,15 @@ function bool(...values: unknown[]): boolean {
     if (value === 0 || value === 'false') return false;
   }
   return false;
+}
+
+function boolOrNull(...values: unknown[]): boolean | null {
+  for (const value of values) {
+    if (typeof value === 'boolean') return value;
+    if (value === 1 || value === 'true') return true;
+    if (value === 0 || value === 'false') return false;
+  }
+  return null;
 }
 
 function itemsOf(value: unknown, ...keys: string[]): unknown[] {
@@ -490,17 +567,27 @@ export function normalizeReport(raw: unknown): Report | null {
   const targetRaw = asRecord(record.target);
   // Цель может лежать вложенно: target: { review: {...} } / { comment: {...} }.
   const target = { ...asRecord(targetRaw.review ?? targetRaw.comment ?? targetRaw.reply ?? targetRaw.reviewReply), ...targetRaw };
+  const targetType = str(record.targetType, record.target_type, target.type) ?? 'review';
+  const openCountRaw = num(record.openCount, record.open_count);
   return {
     id,
-    targetType: str(record.targetType, record.target_type, target.type) ?? 'review',
+    targetType,
     targetId: str(record.targetId, record.target_id, target.id) ?? '',
     reason: str(record.reason, record.body, record.text) ?? '',
     status: str(record.status) ?? 'open',
-    openCount: Math.max(1, Math.floor(num(record.openCount, record.open_count) ?? 1)),
+    resolution: str(record.resolution),
+    resolvedAt: str(record.resolvedAt, record.resolved_at),
+    openCount: openCountRaw === null ? null : Math.max(0, Math.floor(openCountRaw)),
     createdAt: str(record.createdAt, record.created_at),
     reporter: normalizeActor(record.reporter ?? record.actor ?? record.user),
     targetBody: str(target.body, target.text, record.targetBody, record.target_body),
     targetAuthor: normalizeActor(target.author ?? target.actor ?? target.user),
+    targetSpoiler: boolOrNull(target.spoiler, record.targetSpoiler),
+    targetRecommended: targetType === 'review'
+      ? boolOrNull(target.recommended, record.targetRecommended) : null,
+    targetReviewId: targetType === 'review_reply'
+      ? str(target.reviewId, target.review_id, record.reviewId) : null,
+    targetCreatedAt: str(target.createdAt, target.created_at),
     titleId: titleIdOf(record) ?? titleIdOf(target),
     titleName: str(record.titleName, record.title_name, target.titleName, target.title_name),
   };
@@ -510,6 +597,20 @@ export function normalizeReports(raw: unknown): Report[] {
   return itemsOf(raw, 'reports')
     .map(normalizeReport)
     .filter((item): item is Report => item !== null);
+}
+
+export function normalizeReportsPage(raw: unknown): ReportsPage {
+  const record = asRecord(unwrap(raw));
+  return {
+    items: normalizeReports(raw),
+    nextCursor: str(record.nextCursor, record.next_cursor),
+  };
+}
+
+/** Дописывает следующую курсорную страницу без дублей по id. */
+export function mergeReportsPage(prev: readonly Report[], next: readonly Report[]): Report[] {
+  const seen = new Set(prev.map((item) => item.id));
+  return [...prev, ...next.filter((item) => !seen.has(item.id))];
 }
 
 /** Ответ toggle-ручек: { likes/helpful: {count, likedByMe} } в любых вариациях. */
@@ -1023,9 +1124,14 @@ export async function createReport(
   });
 }
 
-export async function fetchReports(status = 'open'): Promise<Report[]> {
-  const params = new URLSearchParams({ status });
-  return normalizeReports(
+export async function fetchReportsPage(
+  status = 'open',
+  cursor: string | null = null,
+  limit = 20,
+): Promise<ReportsPage> {
+  const params = new URLSearchParams({ status, limit: String(limit) });
+  if (cursor) params.set('cursor', cursor);
+  return normalizeReportsPage(
     await apiRequest<unknown>(
       `/api/social/admin/reports?${params.toString()}`,
       { auth: true },
@@ -1033,8 +1139,17 @@ export async function fetchReports(status = 'open'): Promise<Report[]> {
   );
 }
 
-export async function resolveReport(id: string, action: ReportAction): Promise<void> {
-  await apiRequest(`/api/social/admin/reports/${encodeURIComponent(id)}/resolve`, {
-    method: 'POST', auth: true, body: { action },
-  });
+export async function fetchReports(status = 'open'): Promise<Report[]> {
+  return (await fetchReportsPage(status)).items;
+}
+
+export async function resolveReport(
+  id: string, action: ReportAction,
+): Promise<Report | null> {
+  const data = await apiRequest<unknown>(
+    `/api/social/admin/reports/${encodeURIComponent(id)}/resolve`,
+    { method: 'POST', auth: true, body: { action } },
+  );
+  const record = asRecord(unwrap(data));
+  return normalizeReport(record.report ?? data);
 }

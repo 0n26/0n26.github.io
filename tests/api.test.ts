@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ApiError, SESSION_KEY, clearSession, createInvite, deleteInvite, friendlyError,
   gatewayUrl, getSession, handleDiscordCallback, handleShikimoriCallback, listInvites,
+  listInvitesPage,
   logout, me, saveSession, startDiscord, startShikimori, unlinkShikimori, validateReturnTo,
 } from '../src/app/api';
 
@@ -159,14 +160,20 @@ describe('gateway client', () => {
     const invite = { id: 'i1', code: 'ANHUB-XXXX', expiresAt: '2026-12-26T00:00:00Z' };
     fetchMock
       .mockResolvedValueOnce(jsonResponse({ invites: [invite] }))
+      .mockResolvedValueOnce(jsonResponse({
+        invites: [invite], total: 140, truncated: true,
+      }))
       .mockResolvedValueOnce(jsonResponse({ invite }))
       .mockResolvedValueOnce(jsonResponse({ ok: true }));
     await expect(listInvites()).resolves.toEqual([invite]);
+    await expect(listInvitesPage()).resolves.toEqual({
+      invites: [invite], total: 140, truncated: true,
+    });
     await expect(createInvite()).resolves.toEqual(invite);
-    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ role: 'member' });
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({ role: 'member' });
     await deleteInvite('i 1');
-    expect(fetchMock.mock.calls[2][0]).toContain('/api/invites/i%201');
-    expect(fetchMock.mock.calls[2][1].method).toBe('DELETE');
+    expect(fetchMock.mock.calls[3][0]).toContain('/api/invites/i%201');
+    expect(fetchMock.mock.calls[3][1].method).toBe('DELETE');
     for (const call of fetchMock.mock.calls) {
       expect(call[1].headers.authorization).toBe('Bearer tok-1');
     }

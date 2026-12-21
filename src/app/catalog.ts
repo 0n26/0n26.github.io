@@ -203,6 +203,23 @@ export interface MatchCandidate {
   score: number;
 }
 
+export type MatchQueueStatus = 'pending' | 'resolved' | 'rejected';
+
+export const MATCH_STATUS_LABELS: Record<MatchQueueStatus, string> = {
+  pending: 'Ожидает проверки',
+  resolved: 'Связан вручную',
+  rejected: 'Отклонён',
+};
+
+export function normalizeMatchStatus(value: unknown): MatchQueueStatus {
+  return value === 'resolved' || value === 'rejected' ? value : 'pending';
+}
+
+/** Решённая запись действий не принимает: backend отвечает 409 already_decided. */
+export function matchItemDecided(item: Pick<MatchQueueItem, 'status'>): boolean {
+  return item.status !== 'pending';
+}
+
 export interface MatchQueueItem {
   source: string;
   sourceId: string;
@@ -218,21 +235,160 @@ export interface MatchQueueItem {
   /** Склейка сезонов/коллекция: решение ручное, флаг считает backend. */
   seasonGlue?: boolean;
   glueKind?: 'seasons' | 'collection' | null;
-  status: string;
-  createdAt: string;
-  updatedAt: string;
+  status: MatchQueueStatus;
+  /** Когда запись попала в очередь; null — backend дату не отдал. */
+  createdAt: string | null;
+  /** Когда запись последний раз менялась (решение меняет updatedAt). */
+  updatedAt: string | null;
 }
 
 export interface MatchQueuePage {
-  total: number;
+  /** Всего записей статуса; null — backend не отдал, а не ноль. */
+  total: number | null;
   limit: number;
   offset: number;
-  /** Навигация от backend; optional — старый ответ без них тоже читается. */
-  page?: number;
-  totalPages?: number;
-  hasPrev?: boolean;
-  hasNext?: boolean;
+  /** Навигация от backend; null — старый ответ без поля. */
+  page: number | null;
+  totalPages: number | null;
+  hasPrev: boolean | null;
+  hasNext: boolean | null;
   items: MatchQueueItem[];
+}
+
+type MatchRaw = Record<string, unknown>;
+
+function matchRecord(value: unknown): MatchRaw {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as MatchRaw) : {};
+}
+function matchString(value: unknown): string | null {
+  return typeof value === 'string' && value ? value : null;
+}
+function matchNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+export function normalizeMatchQueueItem(raw: unknown): MatchQueueItem | null {
+  const r = matchRecord(raw);
+  const source = matchString(r.source);
+  const sourceId = matchString(r.sourceId)
+    ?? (typeof r.sourceId === 'number' ? String(r.sourceId) : null);
+  if (!source || !sourceId) return null;
+  const releaseRaw = r.release && typeof r.release === 'object' && !Array.isArray(r.release)
+    ? matchRecord(r.release) : null;
+  const titlesRaw = releaseRaw ? matchRecord(releaseRaw.titles) : {};
+  const candidates = (Array.isArray(r.candidates) ? r.candidates : [])
+    .map((candidate): MatchCandidate | null => {
+      const c = matchRecord(candidate);
+      const shikimoriId = matchNumber(c.shikimoriId);
+      if (shikimoriId === null || shikimoriId <= 0) return null;
+      return {
+        shikimoriId,
+        name: matchString(c.name),
+        russian: matchString(c.russian),
+        year: matchNumber(c.year),
+        type: matchString(c.type),
+        episodes: matchNumber(c.episodes),
+        score: matchNumber(c.score) ?? 0,
+      };
+    })
+    .filter((c): c is MatchCandidate => c !== null);
+  return {
+    source,
+    sourceId,
+    release: releaseRaw ? {
+      titles: {
+        ru: matchString(titlesRaw.ru),
+        en: matchString(titlesRaw.en),
+        original: matchString(titlesRaw.original),
+      },
+      year: matchNumber(releaseRaw.year),
+      type: matchString(releaseRaw.type),
+      episodesTotal: matchNumber(releaseRaw.episodesTotal),
+      posterUrl: matchString(releaseRaw.posterUrl),
+      dubLabel: matchString(releaseRaw.dubLabel),
+    } : null,
+    candidates,
+    seasonGlue: r.seasonGlue === true,
+    glueKind: r.glueKind === 'seasons' || r.glueKind === 'collection' ? r.glueKind : null,
+    status: normalizeMatchStatus(r.status),
+    createdAt: matchString(r.createdAt),
+    updatedAt: matchString(r.updatedAt),
+  };
+}
+
+export function normalizeMatchQueuePage(raw: unknown): MatchQueuePage {
+  const r = matchRecord(raw);
+  const items = (Array.isArray(r.items) ? r.items : [])
+    .map(normalizeMatchQueueItem)
+    .filter((item): item is MatchQueueItem => item !== null);
+  return {
+    total: matchNumber(r.total),
+    limit: matchNumber(r.limit) ?? items.length,
+    offset: matchNumber(r.offset) ?? 0,
+    page: matchNumber(r.page),
+    totalPages: matchNumber(r.totalPages),
+    hasPrev: typeof r.hasPrev === 'boolean' ? r.hasPrev : null,
+    hasNext: typeof r.hasNext === 'boolean' ? r.hasNext : null,
+    items,
+  };
+}
+
+export type MatchPageSort = 'updated-desc' | 'created-asc' | 'confidence-asc' | 'name';
+
+/**
+ * Поиск/фильтр источника/сортировка внутри уже загруженной страницы:
+ * backend очереди даёт только status + limit/offset и порядок updatedAt desc,
+ * поэтому экран обязан подписывать область «на этой странице».
+ */
+export function filterMatchPage(
+  items: readonly MatchQueueItem[],
+  query: string,
+  sourceFilter: string,
+  sort: MatchPageSort,
+): MatchQueueItem[] {
+  const q = query.trim().toLowerCase();
+  const filtered = items.filter((item) => {
+    if (sourceFilter !== 'all' && item.source !== sourceFilter) return false;
+    if (!q) return true;
+    const haystack = [
+      titleName(item.release?.titles),
+      item.release?.titles?.en ?? '',
+      item.release?.titles?.original ?? '',
+      item.source,
+      sourceLabel(item.source),
+      item.sourceId,
+      item.release?.dubLabel ?? '',
+      ...item.candidates.flatMap((c) => [
+        c.russian ?? '', c.name ?? '', String(c.shikimoriId),
+      ]),
+    ].join(' ').toLowerCase();
+    return haystack.includes(q);
+  });
+  const time = (value: string | null) => {
+    const parsed = value ? Date.parse(value) : NaN;
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+  const bestScore = (item: MatchQueueItem) => item.candidates.length > 0
+    ? Math.max(...item.candidates.map((c) => c.score)) : null;
+  return [...filtered].sort((a, b) => {
+    if (sort === 'name') {
+      return titleName(a.release?.titles).localeCompare(titleName(b.release?.titles), 'ru');
+    }
+    if (sort === 'confidence-asc') {
+      const va = bestScore(a); const vb = bestScore(b);
+      if (va === null && vb === null) return 0;
+      if (va === null) return 1;
+      if (vb === null) return -1;
+      return va - vb;
+    }
+    const va = time(sort === 'created-asc' ? a.createdAt : a.updatedAt);
+    const vb = time(sort === 'created-asc' ? b.createdAt : b.updatedAt);
+    if (va === null && vb === null) return 0;
+    if (va === null) return 1;
+    if (vb === null) return -1;
+    return sort === 'created-asc' ? va - vb : vb - va;
+  });
 }
 
 export interface MatchResolveResult {
@@ -545,9 +701,13 @@ export async function fetchStream(
   return normalizeStreams(data.streams);
 }
 
-export function fetchMatchQueue(status = 'pending', limit = 50, offset = 0): Promise<MatchQueuePage> {
+export async function fetchMatchQueue(
+  status = 'pending', limit = 50, offset = 0,
+): Promise<MatchQueuePage> {
   const params = new URLSearchParams({ status, limit: String(limit), offset: String(offset) });
-  return apiRequest<MatchQueuePage>(`/api/admin/match-queue?${params.toString()}`, { auth: true });
+  return normalizeMatchQueuePage(
+    await apiRequest<unknown>(`/api/admin/match-queue?${params.toString()}`, { auth: true }),
+  );
 }
 
 export function resolveMatch(source: string, sourceId: string, shikimoriId: number): Promise<MatchResolveResult> {

@@ -25,12 +25,20 @@ Vite + Preact + TypeScript, Chakra UI 3 и Video.js React через `preact/com
   админки `admin.ts` (матрица видимости разделов, нормализация ответов
   overview/catalog/system/storage/people с optional-блоками: агрегаты
   social/economy/progress в overview, sessions только developer, отсутствующее
-  поле — null «нет данных», а не фейковый 0; бейджи проблем навигации
-  публикует уже загрузившая данные страница через `admin-badges.ts`,
-  оболочка лишних admin-запросов не делает), смена роли и пересборка
-  только developer), клиент каталога
+  поле — null «нет данных», а не фейковый 0; people несёт
+  displayName/statusLine, invitesTotal/invitesTruncated и unavailableBlocks:
+  moderator получает invites null без блока, недоступный блок у
+  developer/admin — явное состояние с повтором, а не пустой список; роли и
+  приглашения по матрице: admin только member-приглашения, moderator без
+  приглашений, developer всё, self/last-developer блокируются в UI и
+  backend; бейджи проблем навигации публикует уже загрузившая данные
+  страница через `admin-badges.ts`, оболочка лишних admin-запросов не
+  делает), смена роли и пересборка только developer), клиент каталога
   `catalog.ts` (контракт этапа 3: канонические тайтлы, релизы, очередь
-  матчинга; контракт плеера: `voices` без дублей в тайтле, серии по озвучке
+  матчинга с нормализацией статуса/createdAt/updatedAt и честным total:
+  resolved/rejected без действий, backend 409 already_decided, поиск/
+  источник/сортировка только внутри загруженной страницы и подписаны так;
+  контракт плеера: `voices` без дублей в тайтле, серии по озвучке
   `/voice/<voiceId>/episodes`, потоки `/stream?voice=&episode=`), позиции
   просмотра `positions.ts` (localStorage, одна запись на shikimoriId:
   voiceId+episode+seconds и секунды по сериям; записи этапа 3 мигрируют) и собственный роутер чистых маршрутов
@@ -59,7 +67,11 @@ Vite + Preact + TypeScript, Chakra UI 3 и Video.js React через `preact/com
   только код причины `shop:<itemId>`/`market:buy:<itemKey>` — подпись
   товара восстанавливается при чтении по `SHOP_ITEM_LABELS` в
   `src/app/economy.ts`, внутренние коды участнику не показываются), страница
-  `/feed` и жалобы `/admin/reports` (moderator+) — ленивые чанки,
+  `/feed` и жалобы `/admin/reports` (moderator+, курсорная пагинация
+  nextCursor с «Показать ещё» и обновлением, цель review/comment/
+  review_reply «Ответ к отзыву», resolution/resolvedAt и
+  spoiler/recommended/reviewId снимка цели нормализуются и показываются,
+  самомодерация запрещена в UI и backend) — ленивые чанки,
   отзывы/комментарии на тайтле — ленивый `src/ui/TitleCommunity.tsx`
   (разделы-якоря `#reviews`/`#comments`; комментарии строками с ответами
   `replyToId`/`replyTo`, один визуальный уровень, удалённый родитель —

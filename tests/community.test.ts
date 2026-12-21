@@ -4,11 +4,13 @@ import {
   adjustReviewSummary, canModerateCommunity, createComment, createReport,
   createReview, createReviewReply, deleteComment, deleteReview,
   deleteReviewReply, feedEventMatchesFilter, feedFilterEmptyText,
-  fetchComments, fetchFeed, fetchReports, fetchReviewReplies,
+  communityErrorMessage, fetchComments, fetchFeed, fetchReports, fetchReportsPage,
+  fetchReviewReplies,
   fetchReviews, formatFeedEvent, formatRelativeTime, markReplyParentDeleted,
   parseFeedFilter,
-  mergeMessagePage, mergeReviewPage, normalizeComments, normalizeCommentsPage,
-  normalizeFeedPage, normalizeReports, normalizeReviewReply,
+  mergeMessagePage, mergeReportsPage, mergeReviewPage, normalizeComments,
+  normalizeCommentsPage, normalizeFeedPage, normalizeReports, normalizeReportsPage,
+  normalizeReviewReply, reportIsOwn, reportResolutionLabel, reportTargetLabel,
   normalizeReviewRepliesPage, normalizeReviews, normalizeToggle,
   resolveReport, reviewEmptyState, reviewMatchesFilter, reviewSummaryLabel,
   toggleFeedLike, toggleReviewHelpful, updateComment, updateReview,
@@ -463,6 +465,55 @@ describe('ответы: адресат, tombstone, страницы без ду�
     expect(items[0].targetType).toBe('review_reply');
     expect(items[0].targetBody).toBe('Текст ответа');
   });
+
+  it('жалобы: review_reply, resolution/resolvedAt, spoiler/recommended/reviewId', () => {
+    const page = normalizeReportsPage({
+      items: [
+        {
+          id: 'rep-reply', targetType: 'review_reply', targetId: 'rr1',
+          reason: 'Спойлер', status: 'resolved', resolution: 'deleted_by_moderator',
+          createdAt: '2026-12-20T10:00:00Z', resolvedAt: '2026-12-20T11:00:00Z',
+          openCount: 0,
+          reporter: { id: 'u2', displayName: 'Аня', role: 'member' },
+          target: {
+            titleId: 52991, body: 'Ответ со спойлером', spoiler: true,
+            reviewId: 'rev1', createdAt: '2026-12-20T09:00:00Z',
+            author: { id: 'u3', displayName: 'Борис', role: 'member' },
+          },
+        },
+        {
+          id: 'rep-review', targetType: 'review', targetId: 'rev2',
+          reason: 'Оскорбления', status: 'open',
+          target: {
+            titleId: 52991, body: 'Отзыв', spoiler: false, recommended: false,
+            author: { id: 'u1', displayName: 'Я', role: 'moderator' },
+          },
+        },
+      ],
+      nextCursor: 'cursor-2',
+    });
+    expect(page.nextCursor).toBe('cursor-2');
+    expect(reportTargetLabel('review_reply')).toBe('Ответ к отзыву');
+    expect(page.items[0]).toMatchObject({
+      resolution: 'deleted_by_moderator',
+      resolvedAt: '2026-12-20T11:00:00Z',
+      openCount: 0,
+      targetSpoiler: true,
+      targetRecommended: null,
+      targetReviewId: 'rev1',
+    });
+    expect(reportResolutionLabel('deleted_by_moderator')).toContain('удалён модератором');
+    expect(page.items[1].targetRecommended).toBe(false);
+    expect(page.items[1].targetSpoiler).toBe(false);
+    // Нет openCount в ответе — null «нет данных», а не выдуманная единица.
+    expect(page.items[1].openCount).toBeNull();
+    expect(reportIsOwn(page.items[1], 'u1')).toBe(true);
+    expect(reportIsOwn(page.items[1], 'u9')).toBe(false);
+    expect(communityErrorMessage({ code: 'self_moderation' })).toContain('другой модератор');
+    expect(mergeReportsPage(page.items, [page.items[0], { ...page.items[1], id: 'rep3' }])
+      .map((item) => item.id)).toEqual(['rep-reply', 'rep-review', 'rep3']);
+    expect(normalizeReportsPage(null)).toEqual({ items: [], nextCursor: null });
+  });
 });
 
 describe('API-маршруты контракта', () => {
@@ -626,12 +677,17 @@ describe('API-маршруты контракта', () => {
     expect(JSON.parse(lastCall().init.body as string))
       .toEqual({ targetType: 'review', targetId: 'r1', reason: 'Оскорбления' });
 
-    fetchMock.mockResolvedValue(jsonResponse({ items: [] }));
+    fetchMock.mockResolvedValue(jsonResponse({ items: [], nextCursor: 'c2' }));
+    await expect(fetchReportsPage('open', null, 20))
+      .resolves.toEqual({ items: [], nextCursor: 'c2' });
+    expect(lastCall().url).toContain('/api/social/admin/reports?status=open&limit=20');
+    fetchMock.mockResolvedValue(jsonResponse({ items: [], nextCursor: null }));
+    await fetchReportsPage('all', 'cur+/=', 20);
+    expect(lastCall().url).toContain('status=all');
+    expect(lastCall().url).toContain('cursor=cur%2B%2F%3D');
+    fetchMock.mockResolvedValue(jsonResponse({ items: [], nextCursor: null }));
     await fetchReports();
     expect(lastCall().url).toContain('/api/social/admin/reports?status=open');
-    fetchMock.mockResolvedValue(jsonResponse({ items: [] }));
-    await fetchReports('all');
-    expect(lastCall().url).toContain('/api/social/admin/reports?status=all');
 
     fetchMock.mockResolvedValue(jsonResponse({ ok: true }));
     await resolveReport('rep1', 'dismiss');
