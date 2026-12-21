@@ -2,6 +2,7 @@ import {
   APP_VERSION_LABEL, CHANGELOG, formatChangelogDate,
 } from '../app/changelog';
 import { BETA_INFO } from '../app/version';
+import { BETA_ITEMS } from '../app/beta-items';
 
 export function ChangelogPage() {
   return (
@@ -17,6 +18,34 @@ export function ChangelogPage() {
           {BETA_INFO.previousLabel} → {BETA_INFO.label}. Сборку для
           сообщений об ошибках определяет код после подписи.
         </p>
+      ) : null}
+      {BETA_INFO ? (
+        <section className="card beta-pending" aria-labelledby="beta-pending-title">
+          <div className="changelog-head">
+            <h2 id="beta-pending-title" className="card-title">Готовится</h2>
+            {BETA_INFO.label ? <span className="muted small">{BETA_INFO.label}</span> : null}
+          </div>
+          {BETA_INFO.candidate ? (
+            <>
+              <p className="muted">
+                Эти изменения уже собраны в предварительной версии и
+                готовятся к релизу {BETA_INFO.candidate}. В основной
+                версии сейчас {BETA_INFO.baseVersion}. Накоплено
+                пользовательских изменений: {BETA_INFO.userCount} из 5.
+              </p>
+              {BETA_ITEMS.length ? (
+                <ul className="changelog-items">
+                  {BETA_ITEMS.map((item) => <li key={item}>{item}</li>)}
+                </ul>
+              ) : null}
+            </>
+          ) : (
+            <p className="muted">
+              Новых пользовательских изменений пока нет: предварительная
+              версия не опережает основную {BETA_INFO.baseVersion}.
+            </p>
+          )}
+        </section>
       ) : null}
       <div className="changelog-list">
         {CHANGELOG.map((entry) => (

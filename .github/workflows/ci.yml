@@ -211,6 +211,7 @@ jobs:
           BETA_IMPACT: ${{ needs.verify.outputs.impact }}
           BETA_PR_NUMBER: ${{ github.event.pull_request.number }}
           BETA_PR_TITLE: ${{ github.event.pull_request.title }}
+          BETA_PR_BODY: ${{ github.event.pull_request.body }}
         run: node scripts/release-beta.mjs
       - name: Build the Cloudflare preview without 404.html
         env:

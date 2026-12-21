@@ -1050,6 +1050,8 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
 }
 .profile-continue-link:hover .continue-name { color: var(--accent); }
 .profile-continue-reset { min-height: 44px; padding: 8px 12px; flex: none; }
+.beta-pending { margin-top: 24px; max-width: 860px; border-color: var(--accent); }
+.beta-pending .changelog-items { margin: 0; overflow-wrap: anywhere; }
 .changelog-list { display: flex; flex-direction: column; gap: 20px; margin-top: 24px; max-width: 860px; }
 .changelog-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .changelog-head .card-title { margin: 0; }

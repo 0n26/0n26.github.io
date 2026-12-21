@@ -62,3 +62,19 @@ describe('пересчёт кандидата при росте impact', () => {
     expect(withCurrent([change('minor', 8)], change('none', 9)).previousLabel).toBeNull();
   });
 });
+
+describe('раздел «Готовится»: публичные пункты', () => {
+  it('берёт только секцию «Изменения» пользовательских PR', async () => {
+    const { publicItems } = await import('../scripts/release-beta.mjs');
+    const items = publicItems([
+      { impact: 'minor', title: 'feat: подпись', body: '## Изменения\n\n- Подпись кандидата на beta.\n\n## Задача\n\nFixes 0N2-263\n\n## Release impact\n\nImpact: minor\nOverride: служебная причина' },
+      { impact: 'none', title: 'ci: внутреннее', body: '## Изменения\n\n- Внутренняя техника.' },
+      { impact: 'patch', title: 'fix(player): кнопка пропуска не зависает', body: '' },
+    ]);
+    expect(items).toEqual([
+      'Подпись кандидата на beta.',
+      'кнопка пропуска не зависает',
+    ]);
+    expect(items.join(' ')).not.toMatch(/0N2|Override|служебн/);
+  });
+});
