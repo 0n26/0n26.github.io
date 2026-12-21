@@ -1,0 +1,42 @@
+name: Release shadow
+
+# Shadow-режим накопления релизов (ADR 0025, этап 1): считает ledger и
+# решение «выпустил бы / не выпустил бы» в summary, ничего не деплоит,
+# тегов не создаёт и номер не сжигает. Права только чтение, секретов нет.
+# Откат этапа — удалить этот workflow.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-shadow-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shadow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          submodules: false
+          fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: .nvmrc
+      - name: Shadow ledger (no deploy, no tag)
+        env:
+          SHADOW_PR_TITLE: ${{ github.event.pull_request.title }}
+          SHADOW_PR_BODY: ${{ github.event.pull_request.body }}
+          SHADOW_PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          node scripts/release-shadow.mjs | tee -a "$GITHUB_STEP_SUMMARY"
