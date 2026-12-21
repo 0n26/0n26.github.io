@@ -44,6 +44,29 @@
   "name": "AnHub",
   "prefer_related_applications": false,
   "scope": "/",
+  "screenshots": [
+    {
+      "form_factor": "wide",
+      "label": "AnHub на компьютере: вход в закрытый каталог",
+      "sizes": "1280x800",
+      "src": "screenshots/desktop-login.webp",
+      "type": "image/webp"
+    },
+    {
+      "form_factor": "narrow",
+      "label": "AnHub на телефоне: вход в закрытый каталог",
+      "sizes": "390x844",
+      "src": "screenshots/mobile-login.webp",
+      "type": "image/webp"
+    },
+    {
+      "form_factor": "narrow",
+      "label": "AnHub на телефоне: о проекте",
+      "sizes": "390x844",
+      "src": "screenshots/mobile-about.webp",
+      "type": "image/webp"
+    }
+  ],
   "short_name": "AnHub",
   "shortcuts": [
     {

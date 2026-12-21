@@ -28,7 +28,6 @@ import { displayNameOf } from './display-name';
 import { OfflineBanner } from '../ui/OfflineBanner';
 import type { ComponentType } from 'preact';
 import { MobileNav } from '../ui/MobileNav';
-import { InstallPrompt } from '../ui/InstallPrompt';
 
 const nav = [
   { path: '/', label: 'Каталог' },
@@ -317,6 +316,23 @@ function LazyPwaUpdatePrompt() {
   return Prompt ? <Prompt /> : null;
 }
 
+/**
+ * Онбординг установки PWA: ленивый чанк после рендера (главный чанк в
+ * бюджете 150 KiB). Событие beforeinstallprompt main.tsx перехватывает
+ * рано и прячет, компонент заберёт его при монтировании.
+ */
+function LazyInstallPrompt() {
+  const [Prompt, setPrompt] = useState<ComponentType | null>(null);
+  useEffect(() => {
+    let alive = true;
+    import('../ui/InstallPrompt')
+      .then((mod) => { if (alive) setPrompt(() => mod.InstallPrompt); })
+      .catch(() => { /* без онбординга приложение работает, установка — из профиля */ });
+    return () => { alive = false; };
+  }, []);
+  return Prompt ? <Prompt /> : null;
+}
+
 export function App() {
   const { path, animeId, memberId } = useRoute();
   const [theme, setTheme] = useState<ThemeChoice>(() => loadThemeChoice());
@@ -359,7 +375,7 @@ export function App() {
       {user && path !== '/login' && path !== '/register'
         && path !== '/auth/callback' && path !== '/auth/shikimori/callback' ? (
           <div className="container">
-            <InstallPrompt />
+            <LazyInstallPrompt />
           </div>
         ) : null}
       <div id="content" tabIndex={-1}>

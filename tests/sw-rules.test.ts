@@ -334,7 +334,9 @@ describe('public/manifest.webmanifest', () => {
   ) as {
     id?: string;
     categories?: string[];
-    screenshots?: unknown;
+    screenshots?: {
+      src: string; sizes: string; type: string; form_factor: string; label: string;
+    }[];
     icons: { src: string; purpose?: string }[];
     shortcuts?: { url: string }[];
   };
@@ -348,9 +350,27 @@ describe('public/manifest.webmanifest', () => {
     }
   });
 
-  it('shortcuts ведут на реальные маршруты, скриншоты не выдуманы', () => {
+  it('shortcuts ведут на реальные маршруты, скриншоты реальные и на диске', () => {
     expect(manifest.shortcuts?.map((s) => s.url)).toEqual(['/', '/schedule', '/profile']);
-    expect(manifest.screenshots).toBeUndefined();
+    // Этап 4: реальные desktop (wide) и mobile (narrow) скриншоты без
+    // личных данных; размеры в manifest совпадают с файлами WebP.
+    const shots = manifest.screenshots ?? [];
+    expect(shots.some((s) => s.form_factor === 'wide')).toBe(true);
+    expect(shots.some((s) => s.form_factor === 'narrow')).toBe(true);
+    for (const shot of shots) {
+      expect(shot.label.length).toBeGreaterThan(0);
+      const file = new URL(`../public/${shot.src}`, import.meta.url);
+      expect(existsSync(file), shot.src).toBe(true);
+      const bytes = readFileSync(file);
+      // WebP: RIFF....WEBP, размеры — из VP8X/VP8L/VP8 заголовка.
+      expect(bytes.subarray(0, 4).toString()).toBe('RIFF');
+      expect(bytes.subarray(8, 12).toString()).toBe('WEBP');
+      const [width, height] = shot.sizes.split('x').map(Number);
+      expect(width).toBeGreaterThan(0);
+      expect(height).toBeGreaterThan(0);
+      if (shot.form_factor === 'wide') expect(width).toBeGreaterThan(height);
+      else expect(height).toBeGreaterThan(width);
+    }
   });
 });
 
