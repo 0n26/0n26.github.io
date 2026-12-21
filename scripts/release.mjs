@@ -223,9 +223,22 @@ function publish(repository) {
   appendFileSync(process.env.GITHUB_OUTPUT, `tag=${tag}\n`);
 }
 
+/**
+ * История для сборки: проверенная правка в main с тем же номером, что
+ * тег, важнее копии в теге (чистка служебных записей без переписывания
+ * тега и GitHub Release). Номер не совпал — история строго из тега,
+ * поэтому beta-«Готовится» и чужие правки в production не попадают.
+ */
+export function materializedChangelog(version, mainChangelog, tagChangelog) {
+  return mainChangelog.match(releaseHeading)?.[1] === version
+    ? mainChangelog : tagChangelog;
+}
+
 function materialize(tag) {
   const version = tagVersion(tag);
-  const changelog = git('show', `refs/tags/${tag}:changelog.md`) + '\n';
+  const changelog = materializedChangelog(version,
+    readFileSync('changelog.md', 'utf8'),
+    git('show', `refs/tags/${tag}:changelog.md`) + '\n');
   for (const [file, content] of Object.entries(metadata((file) => readFileSync(file, 'utf8'), version, changelog))) {
     writeFileSync(file, content);
   }

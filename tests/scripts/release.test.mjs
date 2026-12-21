@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
-import { nextVersion, publicChangelogText, snapshot } from '../../scripts/release.mjs';
+import { materializedChangelog, nextVersion, publicChangelogText, releaseEntry, snapshot } from '../../scripts/release.mjs';
 
 const repository = 'example/site';
 
@@ -19,8 +19,32 @@ it.each([
   ['fix(release): внутренняя механика', 'Release-Impact: none', '0.6.0'],
   ['ci(release): пользовательская возможность', 'Release-Impact: minor', '0.7.0'],
   ['feat: полировка', 'Release-Impact: patch', '0.6.1'],
+  ['feat(release): внутренняя механика', 'Release-Impact: none', '0.6.0'],
+  ['ci(release): механика выпуска', '', '0.6.0'],
+  ['test(release): регрессии выпуска', '', '0.6.0'],
 ])('calculates the version for %s', (title, body, version) => {
   expect(nextVersion('0.6.0', title, body)).toBe(version);
+});
+
+it('one entry per release: none changes excluded, text only from «Изменения»', () => {
+  const entry = releaseEntry(repository, '0.6.0', '0.7.0', '2026-12-22', [
+    { title: 'feat(release): внутренняя механика', number: 31, sha: 'a'.repeat(40),
+      body: '## Изменения\n\nНет пользовательских изменений.\n\nRelease-Impact: none' },
+    { title: 'docs: правила выпуска', number: 32, sha: 'b'.repeat(40),
+      body: '## Изменения\n\nСлужебный текст документации.' },
+    { title: 'ci: новая возможность участникам', number: 33, sha: 'c'.repeat(40),
+      body: '## Изменения\n\n- Участникам доступна новая возможность.\n\n## Проверка\n\nСлужебно.\n\nRelease-Impact: minor' },
+  ]);
+  expect(entry.match(/^## /gm)).toHaveLength(1);
+  expect(entry).toContain('Участникам доступна новая возможность.');
+  expect(entry).not.toMatch(/внутренняя механика|Служебный текст|Служебно|Нет пользовательских/);
+});
+
+it('materialize keeps reviewed same-version history, otherwise tag history', () => {
+  const reviewed = '# Changelog\n\n## [2.28.3](x) (2026-12-21)\n\nЧистая запись.\n';
+  const tagged = '# Changelog\n\n## [2.28.3](x) (2026-12-21)\n\nСлужебная механика.\n';
+  expect(materializedChangelog('2.28.3', reviewed, tagged)).toBe(reviewed);
+  expect(materializedChangelog('2.28.3', '# Changelog\n\n## [2.28.0](x)\n', tagged)).toBe(tagged);
 });
 
 it('keeps only user-facing text in public changelog notes', () => {

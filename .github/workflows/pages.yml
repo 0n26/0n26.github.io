@@ -74,9 +74,16 @@ jobs:
         env:
           RELEASE_TAG: ${{ needs.release.outputs.tag }}
         run: |
-          git show "refs/tags/$RELEASE_TAG:changelog.md" > changelog.md
-          if ! git diff --quiet -- changelog.md; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
+          # Проверенная правка истории в main с номером тега не
+          # затирается копией из тега: иначе чистка служебных записей
+          # откатывалась бы синхронизацией. Синхронизируем, только
+          # пока main отстаёт от выпущенного номера.
+          main_version=$(sed -n 's/^## \[\([0-9][^]]*\)\].*/\1/p' changelog.md | head -1)
+          if [[ "v$main_version" != "$RELEASE_TAG" ]]; then
+            git show "refs/tags/$RELEASE_TAG:changelog.md" > changelog.md
+            if ! git diff --quiet -- changelog.md; then
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+            fi
           fi
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         if: steps.changelog.outputs.changed == 'true'
