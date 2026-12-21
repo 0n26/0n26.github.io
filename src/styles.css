@@ -2576,6 +2576,7 @@ button.character-card:hover { border-color: var(--accent); transform: translateY
   /* Тосты не прячутся под панель. */
   .card-drop-toast { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
   .recommendations-notice { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
+}
 /* Мобильный плеер (docs/mobile-pwa.md): цели касания контролов и меню,
    индикатор удержания 2x, safe-area в полном экране. */
 .player-frame { -webkit-touch-callout: none; }
@@ -2601,6 +2602,7 @@ button.character-card:hover { border-color: var(--accent); transform: translateY
 .player-skin:fullscreen .player-skip-button {
   right: calc(16px + env(safe-area-inset-right, 0px));
   bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+}
 /* PWA safe-area (docs/mobile-pwa.md): viewport-fit=cover, оболочка не
    уезжает под чёлку и боковые вырезы в альбомной ориентации. */
 .header { padding-top: env(safe-area-inset-top, 0px); }
@@ -2609,3 +2611,75 @@ button.character-card:hover { border-color: var(--accent); transform: translateY
   padding-right: max(16px, env(safe-area-inset-right, 0px));
 }
 
+
+/* Онбординг установки и настройки приложения PWA (этап 4): превью иконки,
+   пошаговые инструкции, beta-бейдж, пакеты/storage. Кнопки не ниже 44px,
+   тёмная/светлая тема — только токены выше. */
+.pwa-install {
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); border-radius: 16px;
+  padding: 16px; margin: 16px 0;
+}
+.pwa-install-head { display: flex; align-items: center; gap: 14px; }
+.pwa-install-icon {
+  width: 56px; height: 56px; border-radius: 14px; flex: none;
+  border: 1px solid var(--border); background: var(--surface-muted);
+}
+.pwa-install-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pwa-install-title strong { font-size: 17px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pwa-install-title span { color: var(--text-muted); font-size: 14px; line-height: 1.45; }
+.pwa-beta-badge {
+  border: 1px solid var(--accent); color: var(--accent); border-radius: 999px;
+  padding: 1px 8px; font-size: 12px; font-weight: 700; letter-spacing: .04em;
+  text-transform: uppercase; vertical-align: middle; margin-left: 8px;
+}
+.pwa-install-title .pwa-beta-badge { margin-left: 0; }
+.pwa-install-steps {
+  list-style: none; margin: 16px 0 0; padding: 0;
+  display: flex; flex-direction: column; gap: 12px;
+}
+.pwa-install-steps li { display: flex; gap: 12px; align-items: flex-start; }
+.pwa-install-step-num {
+  flex: none; width: 28px; height: 28px; border-radius: 50%;
+  display: grid; place-items: center; font-weight: 700; font-size: 14px;
+  background: var(--surface-muted); color: var(--accent);
+  border: 1px solid var(--border);
+}
+.pwa-install-steps strong { display: block; }
+.pwa-install-step-text { color: var(--text-muted); font-size: 14px; line-height: 1.45; }
+.pwa-install-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+.pwa-install-actions .btn { min-height: 44px; }
+.pwa-install-note { margin: 10px 0 0; }
+.pwa-settings .card-title { display: flex; align-items: center; }
+.pwa-settings-subtitle { font-size: 16px; margin: 22px 0 10px; }
+.pwa-settings-defs {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px; margin: 16px 0 0;
+}
+.pwa-settings-defs > div {
+  background: var(--surface-muted); border: 1px solid var(--border);
+  border-radius: 12px; padding: 12px 14px; min-width: 0;
+}
+.pwa-settings-defs dt { color: var(--text-muted); font-size: 13px; margin-bottom: 2px; }
+.pwa-settings-defs dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.pwa-settings-build { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.pwa-settings-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+.pwa-settings-actions .btn { min-height: 44px; }
+.pwa-settings-notice { color: var(--success); font-weight: 600; font-size: 14px; }
+.pwa-settings-packages { list-style: none; margin: 0; padding: 0; }
+.pwa-settings-packages li {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  padding: 10px 0; border-top: 1px solid var(--border); flex-wrap: wrap;
+}
+.pwa-settings-packages li:first-child { border-top: 0; }
+.pwa-package-state { font-size: 13px; font-weight: 700; white-space: nowrap; }
+.pwa-package-state.is-ready { color: var(--success); }
+.pwa-package-state.is-downloading { color: var(--accent); }
+.pwa-package-state.is-missing, .pwa-package-state.is-unknown { color: var(--text-muted); }
+@media (max-width: 640px) {
+  .pwa-install-actions .btn, .pwa-settings-actions .btn { flex: 1 1 auto; }
+  .pwa-settings-defs { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pwa-update-progress span { transition: none; }
+}

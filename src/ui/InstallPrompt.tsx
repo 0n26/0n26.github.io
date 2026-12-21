@@ -1,23 +1,26 @@
-// Установка PWA (этап 4): кнопка «Установить AnHub» на beforeinstallprompt.
+// Онбординг установки PWA (ADR 0024, этап 4): превью иконки/названия,
+// Android/desktop — системный prompt, iOS Safari — пошагово, Telegram и
+// in-app браузеры — переход в системный браузер, beta-канал явно.
+// Отказ откладывает повтор на 30 дней; установленная PWA не предлагает
+// повторно; force (профиль) показывает всегда, кроме установленной.
 //
-// Интеграция (координатор), рекомендация — профиль, а не шапка: установка
-// нужна один раз и не должна спорить за место с навигацией на каждом экране.
-// В src/pages/Profile.tsx после <h1 className="page-title">Профиль</h1>
-// в авторизованной ветке:
-//   import { InstallPrompt } from '../ui/InstallPrompt';
-//   <InstallPrompt />
-// Если захочется баннером в шапке — тот же компонент без пропсов в App.tsx
-// после <Header ... /> рядом с <OfflineBanner />; отклонение запоминается
-// в localStorage и повторно не надоедает. В профиле можно передать force,
-// чтобы предложение оставалось доступно и после отклонения баннера:
-//   <InstallPrompt force />
-//
-// Стили — существующие классы .btn/.btn-primary/.btn-ghost из styles.css и
-// инлайн-контейнер на переменных темы; отдельный css не нужен.
+// Ленивый чанк: из App грузится динамическим импортом, главный чанк в
+// бюджете 150 KiB онбординг не несёт. Чистая логика — src/app/pwa-install.ts.
 import { useEffect, useState } from 'preact/hooks';
+import {
+  INSTALL_DISMISSED_KEY,
+  detectInstallEnvironment,
+  installEnvironmentLabel,
+  installSteps,
+  isBetaChannel,
+  parseInstallDismissed,
+  shouldOfferInstall,
+  systemBrowserHref,
+  type InstallEnvironment,
+} from '../app/pwa-install';
+import { clientIdentity } from '../app/client-identity';
 
-/** Ключ отклонения предложения установки (localStorage). */
-export const INSTALL_DISMISSED_KEY = 'anhub.installDismissed';
+export { INSTALL_DISMISSED_KEY };
 
 /** beforeinstallprompt нет в типах DOM lib — описываем используемую часть. */
 interface BeforeInstallPromptEvent extends Event {
@@ -27,28 +30,17 @@ interface BeforeInstallPromptEvent extends Event {
 
 function isStandalone(): boolean {
   if (typeof window === 'undefined') return false;
-  return window.matchMedia('(display-mode: standalone)').matches
+  return ['standalone', 'minimal-ui', 'fullscreen', 'window-controls-overlay']
+    .some((mode) => window.matchMedia(`(display-mode: ${mode})`).matches)
     // iOS Safari не поддерживает display-mode в matchMedia для PWA.
     || (navigator as { standalone?: boolean }).standalone === true;
 }
 
-function isIosSafari(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  const ua = navigator.userAgent;
-  const ios = /iphone|ipad|ipod/i.test(ua)
-    // iPadOS 13+ маскируется под macOS, выдаёт его только touch.
-    || (/macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
-  // Chrome/Firefox на iOS не умеют «На экран Домой» из своего меню так же,
-  // подсказка про Safari им только запутает.
-  return ios && !/crios|fxios|edgios/i.test(ua);
-}
-
-function wasDismissed(): boolean {
+function readDismissed(): number | null {
   try {
-    return typeof localStorage !== 'undefined'
-      && localStorage.getItem(INSTALL_DISMISSED_KEY) !== null;
+    return parseInstallDismissed(localStorage.getItem(INSTALL_DISMISSED_KEY), Date.now());
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -64,15 +56,30 @@ function clearStashedPrompt(): void {
   delete (window as unknown as { __anhubDeferredInstall?: Event }).__anhubDeferredInstall;
 }
 
+function currentEnvironment(hasPrompt: boolean): InstallEnvironment {
+  const w = window as unknown as {
+    TelegramWebviewProxy?: unknown;
+    TelegramWebApp?: unknown;
+  };
+  return detectInstallEnvironment({
+    userAgent: navigator.userAgent,
+    maxTouchPoints: navigator.maxTouchPoints,
+    standalone: isStandalone(),
+    hasPrompt,
+    telegramWebView: Boolean(w.TelegramWebviewProxy || w.TelegramWebApp),
+  });
+}
+
 export function InstallPrompt({ force = false }: { force?: boolean } = {}) {
   const [deferred, setDeferred] = useState<BeforeInstallPromptEvent | null>(stashedPrompt);
   const [installed, setInstalled] = useState<boolean>(isStandalone);
-  const [dismissed, setDismissed] = useState<boolean>(() => !force && wasDismissed());
-  const [iosHint] = useState<boolean>(isIosSafari);
+  const [dismissedAt, setDismissedAt] = useState<number | null>(readDismissed);
+  const [expanded, setExpanded] = useState<boolean>(force);
+  const [copied, setCopied] = useState(false);
+  const [installError, setInstallError] = useState<string | null>(null);
 
   useEffect(() => {
     const onBeforeInstall = (event: Event) => {
-      // Не даём браузеру показать свой мини-баннер: кнопку показываем сами.
       event.preventDefault();
       setDeferred(event as BeforeInstallPromptEvent);
     };
@@ -81,7 +88,6 @@ export function InstallPrompt({ force = false }: { force?: boolean } = {}) {
       setDeferred(null);
       clearStashedPrompt();
     };
-    // main.tsx перехватил событие раньше нас и припрятал: забираем из тайника.
     const onStashed = () => setDeferred(stashedPrompt());
     onStashed();
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
@@ -94,65 +100,148 @@ export function InstallPrompt({ force = false }: { force?: boolean } = {}) {
     };
   }, []);
 
-  if (installed || dismissed) return null;
-  // Ни Chromium-подсказки, ни iOS: устанавливать нечем, молчим.
-  if (!deferred && !iosHint) return null;
+  const environment: InstallEnvironment = installed
+    ? 'installed'
+    : currentEnvironment(Boolean(deferred));
+  const beta = isBetaChannel(window.location.hostname, clientIdentity().channel);
+
+  if (environment === 'installed') {
+    // В профиле честно подтверждаем установку, баннером молчим.
+    if (!force) return null;
+    return (
+      <section className="pwa-install" data-testid="install-prompt" data-env="installed"
+        aria-label="Приложение AnHub">
+        <div className="pwa-install-head">
+          <img className="pwa-install-icon" src="/icon-192.png" alt="" width={56} height={56} />
+          <div className="pwa-install-title">
+            <strong>AnHub установлен</strong>
+            <span>Приложение открыто с домашнего экрана, каталог доступен офлайн.
+              {beta ? ' Это beta-канал (предварительная версия).' : ''}</span>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  if (!shouldOfferInstall({
+    environment, dismissedAt, now: Date.now(), force,
+  })) return null;
 
   const dismiss = () => {
+    const now = Date.now();
     try {
-      localStorage.setItem(INSTALL_DISMISSED_KEY, String(Date.now()));
+      localStorage.setItem(INSTALL_DISMISSED_KEY, String(now));
     } catch { /* без localStorage просто прячем до перезагрузки */ }
-    setDismissed(true);
+    setDismissedAt(now);
+    setExpanded(false);
   };
 
   const install = async () => {
     if (!deferred) return;
-    await deferred.prompt();
-    const choice = await deferred.userChoice;
-    setDeferred(null);
-    clearStashedPrompt();
-    if (choice.outcome === 'accepted') setInstalled(true);
-    else dismiss();
+    setInstallError(null);
+    try {
+      await deferred.prompt();
+      const choice = await deferred.userChoice;
+      setDeferred(null);
+      clearStashedPrompt();
+      if (choice.outcome === 'accepted') setInstalled(true);
+      else dismiss();
+    } catch {
+      setInstallError('Браузер не показал окно установки. Попробуйте из меню браузера: «Установить приложение».');
+    }
   };
 
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+      setInstallError('Не удалось скопировать ссылку — скопируйте адрес из адресной строки.');
+    }
+  };
+
+  const externalHref = systemBrowserHref(
+    environment, window.location.href, navigator.userAgent,
+  );
+  const steps = installSteps(environment);
+
   return (
-    <div
+    <section
+      className="pwa-install"
       data-testid="install-prompt"
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: '12px',
-        flexWrap: 'wrap',
-        background: 'var(--surface, #FFFFFF)',
-        color: 'var(--text, #17171C)',
-        border: '1px solid var(--border, #E3E3DC)',
-        borderRadius: '16px',
-        padding: '16px',
-        margin: '16px 0',
-      }}
+      data-env={environment}
+      aria-label="Установка AnHub как приложения"
     >
-      <span style={{ flex: '1 1 220px' }}>
-        <strong>AnHub как приложение</strong>
-        <br />
-        <span style={{ color: 'var(--text-muted, #55555F)', fontSize: '14px' }}>
-          {deferred
-            ? 'Каталог будет открываться с домашнего экрана и работать офлайн.'
-            : 'На iPhone: «Поделиться» → «На экран „Домой"». Каталог будет работать офлайн.'}
-        </span>
-      </span>
-      {deferred ? (
-        <button type="button" className="btn btn-primary" onClick={install}>
-          Установить AnHub
-        </button>
+      <div className="pwa-install-head">
+        <img className="pwa-install-icon" src="/icon-192.png" alt="" width={56} height={56} />
+        <div className="pwa-install-title">
+          <strong>
+            AnHub как приложение
+            {beta ? <span className="pwa-beta-badge">beta</span> : null}
+          </strong>
+          <span>
+            {installEnvironmentLabel(environment)}. Каталог будет открываться
+            с домашнего экрана и работать офлайн.
+            {beta ? ' Вы на beta-канале: установится предварительная версия.' : ''}
+          </span>
+        </div>
+      </div>
+
+      {expanded && steps.length > 0 ? (
+        <ol className="pwa-install-steps">
+          {steps.map((step, index) => (
+            <li key={step.title}>
+              <span className="pwa-install-step-num" aria-hidden="true">{index + 1}</span>
+              <span>
+                <strong>{step.title}</strong>
+                <span className="pwa-install-step-text">{step.text}</span>
+              </span>
+            </li>
+          ))}
+        </ol>
       ) : null}
-      <button
-        type="button"
-        className="btn btn-ghost"
-        aria-label="Скрыть предложение установки"
-        onClick={dismiss}
-      >
-        Не сейчас
-      </button>
-    </div>
+      {installError ? <p className="error" role="alert">{installError}</p> : null}
+
+      <div className="pwa-install-actions">
+        {environment === 'prompt' && deferred ? (
+          <button type="button" className="btn btn-primary" onClick={() => { void install(); }}>
+            Установить AnHub
+          </button>
+        ) : null}
+        {externalHref ? (
+          <a className="btn btn-primary" href={externalHref}>
+            Открыть в системном браузере
+          </a>
+        ) : null}
+        {(environment === 'telegram' || environment === 'in-app'
+          || environment === 'ios-browser') ? (
+          <button type="button" className="btn btn-ghost" onClick={() => { void copyLink(); }}>
+            {copied ? 'Ссылка скопирована' : 'Скопировать ссылку'}
+          </button>
+        ) : null}
+        {!expanded && steps.length > 0 ? (
+          <button type="button" className="btn btn-ghost" aria-expanded={expanded}
+            onClick={() => setExpanded(true)}>
+            Как установить
+          </button>
+        ) : null}
+        {!force ? (
+          <button
+            type="button"
+            className="btn btn-ghost"
+            aria-label="Скрыть предложение установки на 30 дней"
+            onClick={dismiss}
+          >
+            Не сейчас
+          </button>
+        ) : null}
+      </div>
+      {!force ? (
+        <p className="muted small pwa-install-note">
+          «Не сейчас» скроет предложение на 30 дней; в профиле установка доступна всегда.
+        </p>
+      ) : null}
+    </section>
   );
 }

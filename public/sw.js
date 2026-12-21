@@ -936,6 +936,25 @@ async function checkForUpdate({ repair = false, hints = {}, firstInstall = false
   }
 }
 
+// SYNC: src/app/pwa-settings-core.ts planShellReset/classifyCache.
+// Сброс оболочки (этап 4): только генерации и указатель; каталог,
+// постеры и сессия не трогаются. После сброса текущая сборка ставится
+// заново как первая установка; ошибка staging честно уходит в state,
+// страница при этом продолжает работать по сети.
+async function resetShell(hints = {}) {
+  const names = await caches.keys();
+  const doomed = names.filter((name) => name === PWA_META_CACHE
+    || name.startsWith(PWA_GENERATION_CACHE_PREFIX));
+  await Promise.all(doomed.map((name) => caches.delete(name)));
+  pointerCache = emptyPointer();
+  runtimeState.status = 'idle';
+  runtimeState.error = null;
+  runtimeState.downloadedBytes = 0;
+  runtimeState.deltaBytes = 0;
+  runtimeState.optionalStatus = 'idle';
+  return checkForUpdate({ repair: true, firstInstall: true, hints });
+}
+
 async function applyUpdate() {
   const pointer = await readPointer();
   if (!pointer.pending) return buildState();
@@ -959,6 +978,8 @@ self.addEventListener('message', (event) => {
     event.waitUntil(serialize(() => checkForUpdate({ hints })).then(reply));
   } else if (data.action === 'repair') {
     event.waitUntil(serialize(() => checkForUpdate({ repair: true, hints })).then(reply));
+  } else if (data.action === 'reset-shell') {
+    event.waitUntil(serialize(() => resetShell(hints)).then(reply));
   } else if (data.action === 'apply') {
     event.waitUntil(serialize(applyUpdate).then(reply));
   } else if (data.action === 'rollback') {

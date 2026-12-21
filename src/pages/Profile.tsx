@@ -30,6 +30,7 @@ import { PointsIcon } from '../ui/Economy';
 import { loadThemeChoice, type ThemeChoice } from '../theme/theme';
 import { InvitesPanel } from '../ui/InvitesPanel';
 import { InstallPrompt } from '../ui/InstallPrompt';
+import { AppSettings } from '../ui/AppSettings';
 import { Poster } from '../ui/TitleCard';
 import { AppSelect } from '../ui/overlays/Select';
 import {
@@ -841,6 +842,7 @@ export function ProfilePage() {
                 />
                 {shikimoriCard}
                 <SettingsCard />
+                <AppSettings />
                 <section className="card" aria-labelledby="profile-account-title">
                   <h2 id="profile-account-title" className="card-title">Аккаунт</h2>
                   <p className="muted small">
@@ -873,6 +875,7 @@ export function ProfilePage() {
           </section>
           {shikimoriCard}
           <SettingsCard />
+          <AppSettings />
           <ContinueCard items={continueItems} onReset={resetContinue}
             placement="always" />
           {canManageInvites(user.role)
