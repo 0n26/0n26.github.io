@@ -157,6 +157,9 @@ describe('release train: машина состояний и очередь', () 
     expect(ledger.candidate).toBe('2.29.0');
     expect(ledger.previousCandidate).toBe('2.28.4');
     expect(renderTrainLedger(ledger, at)).toContain('2.28.4 -> 2.29.0');
+    // История красного gate не теряется при refreeze.
+    expect(ledger.history.map((row) => row.event))
+      .toEqual(['freeze', 'gate-start', 'gate-fail', 'refreeze']);
   });
 
   it('сбой второго зеркала: retry того же релиза без второго номера', () => {

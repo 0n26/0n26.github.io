@@ -222,11 +222,13 @@ export function transition(ledger, event, { at, detail = null, mirror = null, ta
     if (!refrozen || refrozen.baseTag !== ledger.baseTag) {
       throw new Error('Refreeze требует новый snapshot от того же базового тега.');
     }
-    return moved(createLedger(refrozen, at), 'frozen', event, at,
+    // История удержания сохраняется: ledger — источник состояния, а
+    // не только текущий snapshot. moved() допишет событие refreeze.
+    const fresh = createLedger(refrozen, at);
+    return moved({ ...fresh, history: ledger.history }, 'frozen', event, at,
       refrozen.candidate === ledger.candidate ? 'тот же кандидат' : `кандидат пересчитан ${ledger.candidate} -> ${refrozen.candidate}`,
       {
         previousCandidate: refrozen.candidate === ledger.candidate ? ledger.previousCandidate : ledger.candidate,
-        history: [...ledger.history, { state: 'frozen', event, at, detail: refrozen.frozenSha }],
       });
   }
   if (event === 'retry') {
