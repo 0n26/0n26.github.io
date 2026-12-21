@@ -467,6 +467,33 @@ export function planPublish(ledger, observed) {
 }
 
 /**
+ * Перепроверка непосредственно перед тегом: пока шёл gate, старая
+ * система (до switch-over) или другой релиз могли выпустить версию.
+ * База обязана остаться последним релизом, production — на базе;
+ * иначе кандидат устарел и нужен refreeze, а не тег поверх чужого
+ * релиза. Существующий тег того же кандидата — resume, разрешён.
+ */
+export function verifyPublish(ledger, { latestBaseTag, productionVersion = null, tag = { exists: false } }) {
+  if (tag.exists) {
+    if (tag.parentSha !== ledger.frozenSha || tag.changelogVersion !== ledger.candidate) {
+      throw new Error(`Тег v${ledger.candidate} уже существует на другом содержимом.`);
+    }
+    return { resume: true };
+  }
+  if (latestBaseTag !== ledger.baseTag) {
+    throw new Error(
+      `База ${ledger.baseTag} уже не последний релиз (${latestBaseTag}): нужен refreeze.`,
+    );
+  }
+  if (productionVersion && productionVersion !== ledger.baseVersion) {
+    throw new Error(
+      `Production уже на ${productionVersion}, а не на базе ${ledger.baseVersion}: нужен refreeze.`,
+    );
+  }
+  return { resume: false };
+}
+
+/**
  * Учебная симуляция публикации целиком на фикстурах: тег, оба зеркала
  * одним артефактом, опциональный сбой второго зеркала с retry того же
  * релиза, smoke и done. Ничего не деплоит и тегов не создаёт.
@@ -512,7 +539,8 @@ export function createCandidateTag(ledger, { repository, push = false } = {}) {
     if (parentSha !== ledger.frozenSha || version !== ledger.candidate) {
       throw new Error(`Тег ${tag} уже существует на другом содержимом, номер не переиспользуется.`);
     }
-    return { tag, commit: existing, created: false };
+    const entry = changelog.split(/^## /m)[1];
+    return { tag, commit: existing, created: false, entry: entry ? `## ${entry.trimEnd()}` : null };
   }
   const baseChangelog = git('show', `refs/tags/${ledger.baseTag}:changelog.md`) + '\n';
   const { entry, files } = candidateFiles(
@@ -632,6 +660,25 @@ if (import.meta.main) {
     }, at);
     console.log(JSON.stringify(result, null, 2));
     process.exit(result.state === 'ready-for-release' ? 0 : 2);
+  } else if (mode === 'verify-publish') {
+    const ledger = JSON.parse(readFileSync(option('--ledger'), 'utf8'));
+    const tagName = `v${ledger.candidate}`;
+    let tag = { exists: false };
+    try {
+      git('rev-parse', `refs/tags/${tagName}`);
+      tag = {
+        exists: true,
+        parentSha: tagSourceSha(tagName),
+        changelogVersion: /^## \[?(\d+\.\d+\.\d+)\b/m
+          .exec(git('show', `refs/tags/${tagName}:changelog.md`))?.[1],
+      };
+    } catch { /* тега нет — обычный путь */ }
+    const result = verifyPublish(ledger, {
+      latestBaseTag: latestBase(git('rev-parse', 'HEAD')).tag,
+      productionVersion: option('--production-version'),
+      tag,
+    });
+    console.log(JSON.stringify(result));
   } else if (mode === 'publish-plan') {
     const ledger = JSON.parse(readFileSync(option('--ledger'), 'utf8'));
     const observed = JSON.parse(readFileSync(option('--observed'), 'utf8'));

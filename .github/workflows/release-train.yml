@@ -301,6 +301,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE: ${{ needs.freeze.outputs.candidate }}
         run: |
+          # Перепроверка перед тегом: старая система могла выпустить
+          # версию, пока шёл gate. Устаревший кандидат тег не получит.
+          production=$(curl -sf https://0n26.pages.dev/release-manifest.json | jq -r .version)
+          node scripts/release-train.mjs verify-publish --ledger ledger.json --production-version "$production"
           node scripts/release-train.mjs tag --ledger ledger.json --push --notes-file release-notes.md
           if gh release view "v$CANDIDATE" >/dev/null 2>&1; then
             echo "GitHub Release v$CANDIDATE уже есть, повторно не создаём"
