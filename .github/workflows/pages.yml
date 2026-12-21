@@ -32,6 +32,7 @@ jobs:
     outputs:
       sha: ${{ steps.source.outputs.sha }}
       tag: ${{ steps.release.outputs.tag }}
+      epoch: ${{ steps.source.outputs.epoch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -49,7 +50,11 @@ jobs:
         run: node scripts/release.mjs publish
       - name: Select the main commit to deploy
         id: source
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        # epoch коммита релиза: детерминированный builtAt манифеста,
+        # одинаковый у обеих сборок зеркал (SOURCE_DATE_EPOCH).
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "epoch=$(git log -1 --format=%ct HEAD)" >> "$GITHUB_OUTPUT"
   sync-changelog:
     needs: release
     runs-on: ubuntu-latest
@@ -131,6 +136,9 @@ jobs:
         run: node scripts/release.mjs materialize "$RELEASE_TAG"
       - run: npm ci
       - name: Build the site without a public catalog index
+        env:
+          ANHUB_BUILD_ID: ${{ needs.release.outputs.sha }}
+          SOURCE_DATE_EPOCH: ${{ needs.release.outputs.epoch }}
         run: |
           npm run build
           test ! -e dist/catalog-index.json
@@ -176,6 +184,9 @@ jobs:
         run: node scripts/release.mjs materialize "$RELEASE_TAG"
       - run: npm ci
       - name: Build the Cloudflare mirror without 404.html
+        env:
+          ANHUB_BUILD_ID: ${{ needs.release.outputs.sha }}
+          SOURCE_DATE_EPOCH: ${{ needs.release.outputs.epoch }}
         run: |
           npm run build:cloudflare
           test ! -e .cloudflare-dist/404.html
@@ -215,6 +226,8 @@ jobs:
           RELEASE_TAG: ${{ needs.release.outputs.tag }}
         run: node scripts/release.mjs materialize "$RELEASE_TAG"
       - name: Smoke both mirrors (shell, changelog, version signature)
+        env:
+          RELEASE_SHA: ${{ needs.release.outputs.sha }}
         run: |
           version=$(sed -n 's/^## \[\([0-9][^]]*\)\].*/\1/p' changelog.md | head -1)
           echo "expected signature: AnHub $version"
@@ -239,6 +252,28 @@ jobs:
           }
           check_mirror https://0n26.pages.dev
           check_mirror https://0n26.github.io
+          # Зеркала равноправны: одна сборка, один манифест байт-в-байт.
+          # Расхождение buildId/ассетов/builtAt — красный smoke, а не
+          # тихий per-origin дрейф.
+          manifests_equal=false
+          for attempt in 1 2 3 4 5 6; do
+            if curl -sf https://0n26.pages.dev/release-manifest.json -o /tmp/manifest-pages.json \
+              && curl -sf https://0n26.github.io/release-manifest.json -o /tmp/manifest-github.json \
+              && cmp -s /tmp/manifest-pages.json /tmp/manifest-github.json \
+              && grep -qF "\"buildId\": \"$RELEASE_SHA\"" /tmp/manifest-pages.json \
+              && grep -qF "\"version\": \"$version\"" /tmp/manifest-pages.json; then
+              manifests_equal=true
+              break
+            fi
+            echo "mirror manifests not equal yet (attempt $attempt)"
+            sleep 10
+          done
+          if [[ "$manifests_equal" != true ]]; then
+            echo "::error::mirror release manifests differ or buildId != $RELEASE_SHA"
+            diff /tmp/manifest-pages.json /tmp/manifest-github.json || true
+            exit 1
+          fi
+          echo "mirror manifests identical, buildId $RELEASE_SHA"
           code=$(curl -s -o /dev/null -w '%{http_code}' https://0n26.pages.dev/changelog)
           echo "pages.dev /changelog -> $code"
           [[ "$code" == 200 ]]
