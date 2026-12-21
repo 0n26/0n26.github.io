@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   assertMonotonic, completeActive, createLedger, enqueueRelease,
-  evaluateGate, freezeAccumulation, partitionChanges, renderTrainLedger,
-  smokeArtifact, transition,
+  evaluateGate, freezeAccumulation, partitionChanges, planPublish,
+  renderTrainLedger, simulatePublish, smokeArtifact, transition,
 } from '../scripts/release-train.mjs';
 
 const sha = (n) => String(n).padStart(40, '0');
@@ -269,7 +269,75 @@ describe('release train: финальный gate', () => {
     expect(workflow).not.toMatch(/^\s+(push|pull_request|schedule):/m);
     expect(workflow).toContain('group: release-train');
     expect(workflow).toContain('cancel-in-progress: false');
-    expect(workflow).not.toContain('secrets.');
     expect(workflow).toContain('merge-base --is-ancestor');
+    // Реальный релиз только с подтверждением номера и e2e evidence,
+    // dry-run по умолчанию.
+    expect(workflow).toContain('default: true');
+    expect(workflow).toContain('release $CANDIDATE');
+    expect(workflow).toContain('publish-guard');
+    const gate = workflow.slice(workflow.indexOf('\n  gate:'), workflow.indexOf('\n  dry-run:'));
+    expect(gate).not.toContain('secrets.');
+  });
+});
+
+describe('release train: тег и продвижение артефакта', () => {
+  const ready = () => evaluateGate(
+    transition(frozenLedger(), 'gate-start', { at }),
+    {
+      functional: 'pass', artifactSmoke: 'pass', betaSmoke: 'pass',
+      requireLocalE2e: false,
+    }, at,
+  );
+
+  it('план публикации: тег и оба зеркала одним артефактом', () => {
+    const steps = planPublish(ready(), {
+      productionVersion: '2.28.3',
+      tag: { exists: false },
+      mirrors: {
+        cloudflare: { version: '2.28.3', buildId: sha(1) },
+        github: { version: '2.28.3', buildId: sha(1) },
+      },
+    });
+    expect(steps.map((x) => [x.step, x.action])).toEqual([
+      ['tag', 'do'], ['deploy-cloudflare', 'do'], ['deploy-github', 'do'],
+      ['smoke', 'do'], ['changelog-sync', 'do'], ['digest', 'do'],
+    ]);
+  });
+
+  it('retry после частичного деплоя пропускает готовое и не плодит номер', () => {
+    const steps = planPublish(ready(), {
+      productionVersion: '2.28.4',
+      tag: { exists: true, parentSha: sha(9), changelogVersion: '2.28.4' },
+      mirrors: {
+        cloudflare: { version: '2.28.4', buildId: sha(9) },
+        github: { version: '2.28.3', buildId: sha(1) },
+      },
+    });
+    expect(steps.filter((x) => x.action === 'skip').map((x) => x.step))
+      .toEqual(['tag', 'deploy-cloudflare']);
+    expect(steps.find((x) => x.step === 'deploy-github').action).toBe('do');
+  });
+
+  it('чужой тег того же номера и зеркало новее кандидата — стоп', () => {
+    expect(() => planPublish(ready(), {
+      productionVersion: '2.28.3',
+      tag: { exists: true, parentSha: sha(10), changelogVersion: '2.28.4' },
+      mirrors: {},
+    })).toThrow(/не переиспользуется/);
+    expect(() => planPublish(ready(), {
+      productionVersion: '2.29.0',
+      tag: { exists: false },
+      mirrors: { cloudflare: { version: '2.29.0', buildId: sha(1) } },
+    })).toThrow(/новее/);
+    expect(() => planPublish(frozenLedger(), { mirrors: {} })).toThrow(/зелёный gate/);
+  });
+
+  it('учебная симуляция со сбоем второго зеркала завершает тот же релиз', () => {
+    const done = simulatePublish(ready(), { at, failMirrorOnce: 'github' });
+    expect(done.state).toBe('done');
+    expect(done.candidate).toBe('2.28.4');
+    expect(done.tag).toBe('v2.28.4');
+    expect(done.mirrors).toEqual({ cloudflare: 'done', github: 'done' });
+    expect(done.attempts).toBe(2);
   });
 });
