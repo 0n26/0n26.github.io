@@ -75,6 +75,8 @@ describe('CI: только функциональные проверки', () =>
     expect(deploy).toContain('secrets.CLOUDFLARE_ACCOUNT_ID');
     expect(deploy).toContain('wrangler@4.176.0 pages deploy .cloudflare-dist');
     expect(deploy).toContain('group: preview-beta');
+    // Чек preview обязательный в защите main: имя deploy job не менять.
+    expect(deploy).toContain('name: preview');
     expect(deploy).toContain("needs.changes.outputs.site == 'true'");
 
     // Авто-merge ждёт deploy, но законно skipped preview

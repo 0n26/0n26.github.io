@@ -186,6 +186,9 @@ jobs:
           retention-days: 1
 
   preview-deploy:
+    # Имя чека — preview: он обязательный в защите main, переименование
+    # job без смены защиты заблокировало бы merge всех PR.
+    name: preview
     needs: [changes, verify, preview-build]
     # Те же условия, что у build: skipped build (site=false, draft, форк)
     # законно пропускает и deploy, авто-merge это не блокирует.
