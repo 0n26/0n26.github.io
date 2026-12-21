@@ -29,6 +29,8 @@ const base = {
 
 beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
+  // Личные записи требуют сессию участника.
+  localStorage.setItem('anhub.session', '{"sessionToken":"tok"}');
 });
 
 afterEach(() => {
@@ -36,6 +38,12 @@ afterEach(() => {
 });
 
 describe('watch positions (player rebuild)', () => {
+  it('без сессии позиции не записываются (соседняя вкладка после выхода)', () => {
+    localStorage.removeItem('anhub.session');
+    saveWatchPosition({ ...base, seconds: 100 });
+    expect(readWatchPosition(52991)).toBeNull();
+  });
+
   it('key is per shikimoriId only', () => {
     expect(positionKey(52991)).toBe('anhub.watch.52991');
   });

@@ -90,6 +90,12 @@ export function savePlayerSettings(patch: Partial<PlayerSettings>): PlayerSettin
     ...(typeof patch.autoSkip === 'boolean' ? { autoSkip: patch.autoSkip } : {}),
   };
   try {
+    // Без сессии настройки участника не записываем: соседняя вкладка
+    // после выхода данные не воскрешает.
+    if (!storage()?.getItem(STORAGE_KEYS.session)) {
+      dispatch(SETTINGS_EVENT);
+      return next;
+    }
     // Downgrade: поля настроек новой версии старая запись не затирает.
     const preserved = unknownRecordFields(
       storage()?.getItem(SETTINGS_KEY) ?? null,

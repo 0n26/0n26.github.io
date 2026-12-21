@@ -1,6 +1,12 @@
-// Очистка личных данных при выходе (ADR 0024, этап 3). Ленивый модуль:
-// logout грузит его динамически, чтобы главный чанк оставался в бюджете;
-// routes-пакет PWA скачан целиком, поэтому офлайн очистка тоже работает.
+// Очистка личных данных при выходе (ADR 0024, этап 3; полнота — этап 5).
+// Личные ключи storage чистит синхронно clearSession в главном чанке
+// (api.ts) по центральному списку schemas.ts: выход и 401 не зависят от
+// загрузки этого ленивого модуля. Здесь остаётся только очистка кэшей:
+// каталог, постеры и пакеты PWA сохраняются, неизвестные anhub-* кэши
+// считаются личными/устаревшими и удаляются.
+import { clearPersonalStorageKeys } from './schemas';
+
+export { isPersonalStorageKey } from './schemas';
 
 function safeStorage(name: 'localStorage' | 'sessionStorage'): Storage | null {
   try {
@@ -8,29 +14,6 @@ function safeStorage(name: 'localStorage' | 'sessionStorage'): Storage | null {
   } catch {
     return null;
   }
-}
-
-// --- очистка личных данных при выходе (ADR 0024) ---
-
-/**
- * Личные ключи local/session storage: сессия, настройки, тема, позиции,
- * returnTo, бейджи админки и кэш таймингов пропуска. Служебное состояние
- * PWA (lock, lastCheck, dismissed, install) и каталог личными не являются
- * и переживают выход: пакеты, постеры и офлайн-каталог остаются.
- */
-const PERSONAL_STORAGE_KEYS = new Set([
-  'anhub.session',
-  'anhub.shikimoriReturnTo',
-  'anhub.settings',
-  'anhub-theme',
-  'anhub.admin-badges',
-  'anhub.aniskip.v1',
-]);
-const PERSONAL_STORAGE_PREFIXES = ['anhub.watch.', 'anhub.position.'];
-
-export function isPersonalStorageKey(key: string): boolean {
-  return PERSONAL_STORAGE_KEYS.has(key)
-    || PERSONAL_STORAGE_PREFIXES.some((prefix) => key.startsWith(prefix));
 }
 
 /**
@@ -46,27 +29,13 @@ export function isKeptCacheName(name: string): boolean {
     || name.startsWith('anhub-shell-');
 }
 
-function clearPersonalStorage(store: Storage | null): void {
-  if (!store) return;
-  try {
-    const keys: string[] = [];
-    for (let i = 0; i < store.length; i += 1) {
-      const key = store.key(i);
-      if (key && isPersonalStorageKey(key)) keys.push(key);
-    }
-    for (const key of keys) store.removeItem(key);
-  } catch {
-    /* storage недоступен: сессию всё равно чистит clearSession */
-  }
-}
-
 /**
  * Выход чистит личные данные, но не каталог и не пакеты PWA: следующий
  * вход на этом устройстве не качает оболочку и каталог заново.
  */
 export async function clearPersonalData(): Promise<void> {
-  clearPersonalStorage(safeStorage('localStorage'));
-  clearPersonalStorage(safeStorage('sessionStorage'));
+  clearPersonalStorageKeys(safeStorage('localStorage'));
+  clearPersonalStorageKeys(safeStorage('sessionStorage'));
   try {
     window.dispatchEvent(new Event('anhub:session'));
   } catch {
@@ -83,4 +52,3 @@ export async function clearPersonalData(): Promise<void> {
     /* Cache Storage недоступен: личные ключи уже очищены */
   }
 }
-

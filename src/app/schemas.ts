@@ -54,6 +54,46 @@ export const CATALOG_DB_VERSION = SCHEMA_VERSIONS.catalog;
  * Неизвестные поля записи хранилища: старая версия при перезаписи
  * сохраняет их как есть, чтобы downgrade не терял данные новой версии.
  */
+/**
+ * Личные ключи устройства: сессия, настройки, тема, позиции, returnTo,
+ * бейджи админки, тайминги пропуска и отложенные prompt обновления.
+ * Служебное состояние PWA (lock, lastCheck, наблюдение policy, отказ от
+ * установки) личным не является и выход переживает осознанно.
+ */
+export const PERSONAL_STORAGE_KEYS: ReadonlySet<string> = new Set([
+  STORAGE_KEYS.session,
+  STORAGE_KEYS.returnTo,
+  STORAGE_KEYS.settings,
+  STORAGE_KEYS.theme,
+  STORAGE_KEYS.adminBadges,
+  STORAGE_KEYS.aniskip,
+  STORAGE_KEYS.updateDismissed,
+  STORAGE_KEYS.forceDismissed,
+]);
+
+export function isPersonalStorageKey(key: string): boolean {
+  return PERSONAL_STORAGE_KEYS.has(key)
+    || key.startsWith(POSITION_PREFIX)
+    || key.startsWith(LEGACY_POSITION_PREFIX);
+}
+
+/** Очистить личные ключи одного хранилища; чужие ключи не трогаются. */
+export function clearPersonalStorageKeys(
+  store: Pick<Storage, 'length' | 'key' | 'removeItem'> | null,
+): void {
+  if (!store) return;
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < store.length; i += 1) {
+      const key = store.key(i);
+      if (key && isPersonalStorageKey(key)) keys.push(key);
+    }
+    for (const key of keys) store.removeItem(key);
+  } catch {
+    /* storage недоступен: выход всё равно продолжается */
+  }
+}
+
 export function unknownRecordFields(
   raw: string | null,
   knownKeys: readonly string[],

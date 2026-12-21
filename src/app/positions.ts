@@ -7,7 +7,8 @@
 // озвучка у них неизвестна, плеер возьмёт первую, серия и секунда сохранятся.
 
 import {
-  LEGACY_POSITION_PREFIX, POSITION_PREFIX, unknownRecordFields,
+  LEGACY_POSITION_PREFIX, POSITION_PREFIX, STORAGE_KEYS,
+  unknownRecordFields,
 } from './schemas';
 
 export interface WatchPosition {
@@ -238,6 +239,9 @@ export interface SavePositionInput {
 export function saveWatchPosition(input: SavePositionInput): void {
   const store = storage();
   if (!store) return;
+  // Без сессии личные данные не записываем: соседняя вкладка после
+  // выхода в другой не воскрешает позиции следующего участника.
+  if (!store.getItem(STORAGE_KEYS.session)) return;
   try {
     const previous = parse(store.getItem(positionKey(input.shikimoriId)));
     const episodeSeconds = { ...(previous?.episodeSeconds ?? {}) };
@@ -269,7 +273,7 @@ export function saveWatchPosition(input: SavePositionInput): void {
 /** Серия досмотрена: её секунды сбрасываются, указатель остаётся на ней. */
 export function clearEpisodeSeconds(shikimoriId: number, episode: number): void {
   const store = storage();
-  if (!store) return;
+  if (!store || !store.getItem(STORAGE_KEYS.session)) return;
   try {
     const previous = parse(store.getItem(positionKey(shikimoriId)));
     if (!previous) return;
