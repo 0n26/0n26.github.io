@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parseImpactTrailer } from './release-impact.mjs';
 
 const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const releaseHeading = /^## \[?(\d+\.\d+\.\d+)\b/m;
@@ -11,14 +12,29 @@ const sections = new Map([
   ['revert', 'Отменённые изменения'], ['deps', 'Зависимости'],
 ]);
 
+/** Impact изменения: trailer squash-коммита, иначе тип заголовка. */
+export function impactOf(title, body = '') {
+  const trailer = parseImpactTrailer(body);
+  if (trailer) return trailer.impact;
+  const change = /^(feat|fix|perf|docs|style|refactor|test|build|ci|chore|revert|deps)(?:\([A-Za-z0-9._/-]+\))?(!)?: [^\s].*$/.exec(title);
+  if (!change) throw new Error('Некорректная версия или заголовок Conventional Commit.');
+  if (change[2] || breakingChange.test(body)) return 'major';
+  if (change[1] === 'feat') return 'minor';
+  return sections.has(change[1]) ? 'patch' : 'none';
+}
+
 export function nextVersion(base, title, body) {
   const version = versionPattern.exec(base);
-  const change = /^(feat|fix|perf|docs|style|refactor|test|build|ci|chore|revert|deps)(?:\([A-Za-z0-9._/-]+\))?(!)?: [^\s].*$/.exec(title);
-  if (!version || !change) throw new Error('Некорректная версия или заголовок Conventional Commit.');
+  if (!version) throw new Error('Некорректная версия или заголовок Conventional Commit.');
   const [major, minor, patch] = version.slice(1).map(Number);
-  if (change[2] || breakingChange.test(body)) return `${major + 1}.0.0`;
-  if (change[1] === 'feat') return `${major}.${minor + 1}.0`;
-  return sections.has(change[1]) ? `${major}.${minor}.${patch + 1}` : base;
+  // Trailer impact — источник правды (ADR 0025): внутренний fix с
+  // impact none версию не выпускает, служебный тип с override minor
+  // выпускает minor. Тип заголовка — только fallback старой истории.
+  const impact = impactOf(title, body);
+  if (impact === 'major') return `${major + 1}.0.0`;
+  if (impact === 'minor') return `${major}.${minor + 1}.0`;
+  if (impact === 'patch') return `${major}.${minor}.${patch + 1}`;
+  return base;
 }
 
 const serviceText = /\bLinear\b|\b0N2-\d+\b|Никит(?:а|ы|е|у|ой|ою)?(?![\p{L}])/iu;
@@ -59,22 +75,37 @@ export function publicChangelogText(text) {
 function releaseNote(repository, { title, body, number, sha }) {
   const url = `https://github.com/${repository}`;
   const type = title.match(/^[a-z]+/)[0];
-  const subject = publicChangelogText(title.slice(title.indexOf(':') + 2)) || 'обновление сайта';
+  const impact = impactOf(title, body);
   const migration = publicChangelogText(breakingChange.exec(body)?.[1] ?? '');
-  const describe = [describeBody(body), migration && `**Несовместимость:** ${migration}`].filter(Boolean).join('\n\n');
   const link = number ? `[#${number}](${url}/pull/${number})` : `[\`${sha.slice(0, 7)}\`](${url}/commit/${sha})`;
-  const entry = `* ${subject} (${link})`;
-  const section = sections.get(type) ?? (migration || /^[^:]+!:/.test(title) ? 'Несовместимые изменения' :
-    type === 'docs' ? 'Документация' : 'Внутренние изменения');
-  return [section, describe ? `${entry}\n\n${describe.replace(/^(?=.)/gm, '  ')}` : entry];
+  // Публичная запись — только секция «Изменения» PR (TASK-PR-TEMPLATES):
+  // заголовок коммита дословно в changelog не идёт и секцию не дублирует.
+  // Заголовок остаётся fallback, когда секции нет в старой истории.
+  const blocks = describeBody(body).split(/\n\n+/)
+    .map((block) => block.replace(/^[-*]\s+/, '').trim())
+    .filter((block) => block && !/^нет пользовательских изменений\.?$/i.test(block));
+  if (migration) blocks.push(`**Несовместимость:** ${migration}`);
+  if (!blocks.length) {
+    blocks.push(publicChangelogText(title.slice(title.indexOf(':') + 2)) || 'обновление сайта');
+  }
+  const [first, ...rest] = blocks;
+  const entry = [`* ${first} (${link})`,
+    ...rest.map((block) => `\n  ${block.replace(/\n/g, '\n  ')}`)].join('\n');
+  const section = impact === 'major' ? 'Несовместимые изменения'
+    : impact === 'minor' ? 'Возможности'
+    : type === 'perf' ? 'Производительность'
+    : type === 'deps' ? 'Зависимости'
+    : type === 'revert' ? 'Отменённые изменения'
+    : 'Исправления';
+  return [section, entry];
 }
 
-function releaseEntry(repository, base, version, date, changes) {
+export function releaseEntry(repository, base, version, date, changes) {
   const groups = new Map();
   for (const change of changes) {
-    // Внутренние типы не публикуем: на сайте только обновления для пользователей.
-    const type = change.title.match(/^[a-z]+/)[0];
-    if (!sections.has(type) && !breakingChange.test(change.body) && !/^[^:]+!:/.test(change.title)) continue;
+    // Внутренние изменения не публикуем: решает impact, а не тип
+    // заголовка. На сайте только обновления для пользователей.
+    if (impactOf(change.title, change.body) === 'none') continue;
     const [section, note] = releaseNote(repository, change);
     if (groups.has(section)) groups.get(section).push(note);
     else groups.set(section, [note]);
