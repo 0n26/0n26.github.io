@@ -349,6 +349,9 @@ export async function reportUpdateEvent(
         accept: 'application/json',
         'content-type': 'application/json',
         ...clientIdentityHeaders(),
+        // Агрегат должен относиться к упавшей сборке, а не к той, что
+        // сейчас активна после rollback.
+        'x-anhub-client-build': buildId,
       },
       body: JSON.stringify({ eventType, errorCode }),
       keepalive: true,
