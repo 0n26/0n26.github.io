@@ -30,3 +30,43 @@ export function defaultImpact(title, body = '') {
   if (breaking || breakingChange.test(body ?? '')) return 'major';
   return byType.get(type) ?? 'none';
 }
+
+/**
+ * Заявленный в PR impact. Секция «## Release impact» со строкой
+ * `Impact: none|patch|minor|major`; отступление от значения по типу
+ * заголовка — только со строкой `Override: <причина одной строкой>`.
+ * Секции нет (служебный PR автоматизации) — действует значение по типу.
+ * Незаполненный шаблон и битое значение отклоняются.
+ */
+export function resolveImpact(title, body = '') {
+  const text = (body ?? '').replaceAll('\r\n', '\n');
+  const fallback = defaultImpact(title, text);
+  const section = /^##[ \t]+Release impact[ \t]*$/m.exec(text);
+  if (!section) return { impact: fallback, default: fallback, overrideReason: null };
+  const rest = text.slice(section.index + section[0].length).split(/^##[ \t]+/m, 1)[0];
+  const declared = /^Impact:[ \t]*(\S+)[ \t]*$/m.exec(rest);
+  if (!declared || !IMPACTS.includes(declared[1])) {
+    throw new Error('В секции Release impact нужна строка: Impact: none|patch|minor|major');
+  }
+  const reason = /^Override:[ \t]*(\S[^\n]*)$/m.exec(rest)?.[1].trim() ?? null;
+  if (declared[1] !== fallback && (!reason || reason.length < 10)) {
+    throw new Error(
+      `Impact ${declared[1]} отступает от значения по типу (${fallback}): нужна строка Override: <причина>`,
+    );
+  }
+  return {
+    impact: declared[1],
+    default: fallback,
+    overrideReason: declared[1] === fallback ? null : reason,
+  };
+}
+
+if (import.meta.main) {
+  const [mode] = process.argv.slice(2);
+  if (mode !== 'check') throw new Error('Укажите check (PR_TITLE и PR_BODY в окружении).');
+  const result = resolveImpact(process.env.PR_TITLE ?? '', process.env.PR_BODY ?? '');
+  console.log(
+    `release impact: ${result.impact} (по типу: ${result.default}` +
+      `${result.overrideReason ? `, override: ${result.overrideReason}` : ''})`,
+  );
+}

@@ -12,7 +12,7 @@ Fixes 0N2-XXX
 
 Impact: none | patch | minor | major
 
-По типу заголовка: `feat` — minor, `fix`/`perf` — patch, `!` или `BREAKING CHANGE:` — major, остальные типы — none. Отступление от типа — с причиной одной строкой.
+По типу заголовка: `feat` — minor, `fix`/`perf`/`revert`/`deps` — patch, `!` или `BREAKING CHANGE:` — major, остальные типы — none. Отступление от типа — только со строкой `Override: <причина одной строкой>` в этой секции; без причины проверка CI отклонит PR.
 
 ## Проверка
 

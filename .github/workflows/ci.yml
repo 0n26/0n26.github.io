@@ -114,13 +114,17 @@ jobs:
             echo '::error::Use a Conventional Commit title, e.g. feat(catalog): add search'
             exit 1
           fi
-      # Checkout нужен полному verify и валидации workflow YAML; для
-      # docs/changelog PR job заканчивается проверкой заголовка выше.
+      # Checkout нужен проверке impact, полному verify и валидации
+      # workflow YAML. Секретов у verify нет, права только contents: read.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        if: needs.changes.outputs.code == 'true' || needs.changes.outputs.workflows == 'true'
         with:
           persist-credentials: false
           submodules: false
+      - name: Check release impact (shadow, ADR 0025)
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node scripts/release-impact.mjs check
       - name: Validate workflow YAML
         if: needs.changes.outputs.workflows == 'true'
         run: |

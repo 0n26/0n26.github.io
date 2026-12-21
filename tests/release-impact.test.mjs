@@ -38,3 +38,42 @@ describe('release impact по умолчанию из типа PR', () => {
     }
   });
 });
+
+import { resolveImpact } from '../scripts/release-impact.mjs';
+
+describe('override impact только с причиной', () => {
+  const body = (impact, extra = '') => `## Release impact\n\nImpact: ${impact}\n${extra}`;
+
+  it('без секции действует значение по типу (служебный PR)', () => {
+    expect(resolveImpact('docs(changelog): синхронизировать историю релизов', 'Копия changelog.'))
+      .toEqual({ impact: 'none', default: 'none', overrideReason: null });
+  });
+
+  it('совпадающий с типом impact причины не требует', () => {
+    expect(resolveImpact('feat: поиск', body('minor')).impact).toBe('minor');
+  });
+
+  it('override без причины или с короткой причиной отклоняется', () => {
+    expect(() => resolveImpact('feat: поиск', body('patch'))).toThrow(/Override/);
+    expect(() => resolveImpact('feat: поиск', body('patch', 'Override: так надо\n'))).toThrow(/Override/);
+    expect(() => resolveImpact('docs: текст', body('minor'))).toThrow(/Override/);
+  });
+
+  it('override с причиной проходит и виден в результате', () => {
+    expect(resolveImpact('feat: полировка', body('patch', 'Override: существующий сценарий, новой возможности нет\n')))
+      .toEqual({ impact: 'patch', default: 'minor', overrideReason: 'существующий сценарий, новой возможности нет' });
+    expect(resolveImpact('fix: вход', body('major', 'Override: всем нужен повторный вход после обновления\n')).impact)
+      .toBe('major');
+  });
+
+  it('незаполненный шаблон и битое значение отклоняются', () => {
+    expect(() => resolveImpact('feat: поиск', body('none | patch | minor | major'))).toThrow();
+    expect(() => resolveImpact('feat: поиск', body('huge'))).toThrow();
+    expect(() => resolveImpact('feat: поиск', '## Release impact\n\nminor\n')).toThrow();
+  });
+
+  it('причина из другой секции override не засчитывает', () => {
+    const text = `${body('patch')}\n## Проверка\n\nOverride: причина не в той секции совсем\n`;
+    expect(() => resolveImpact('feat: поиск', text)).toThrow(/Override/);
+  });
+});
