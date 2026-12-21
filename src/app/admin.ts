@@ -18,22 +18,28 @@
 //   POST   /api/admin/catalog/rebuild developer (пересборка снимка каталога)
 //   GET    /api/admin/storage         developer, admin (free-лимиты Cloudflare)
 //
-// Все admin-ответы: { generatedAt, viewerRole, unavailableBlocks, ... }.
-// Overview: catalog { snapshot, voices { distinct, releasesWithVoice },
-// matching, sources { total, degraded[] } } | null, users/invites —
-// статистика с byRole { developer, admin, moderator, member } | null.
-// Catalog: catalog (snapshot, sources без lastError, voices, matching) | null.
-// System: sessions, catalog { errors, providers { items },
-// sources [{ source, degraded, lastError }] }, gaps — снимка там нет.
-// Клиент устойчив к optional-блокам: отсутствующие или null-блоки
-// нормализуются в пустые значения, а не роняют страницу.
+// Все admin-ответы: { generatedAt, viewerRole, unavailableBlocks, gaps, ... }.
+// Overview: catalog { snapshot, completeness, voices { distinct,
+// releasesWithVoice }, matching, sources { total, degraded[], disabled[] } }
+// | null, users/invites — статистика с byRole, sessions — только developer
+// (у admin всегда null), social/economy/progress — агрегаты счётчиков.
+// Catalog: catalog (snapshot, completeness, sources без lastError, voices,
+// matching) | null. System (developer): sessions, catalog { errors,
+// providers { items с countingSince }, sources с lastError } — снимка нет.
+// Storage: kv (truncated/groups/snapshotKeys/лимиты), d1 (строки/лимиты),
+// r2/workers с лимитами и честными note, gaps.
+// Клиент устойчив к optional-блокам: отсутствующий блок — null, отсутствующее
+// поле внутри блока — null («нет данных»), а не выдуманный 0. Настоящий 0
+// backend сохраняется нулём.
 import {
   ApiError, apiRequest, friendlyError,
   type Invite, type Role, type ShikimoriAccount,
 } from './api';
 import type {
-  AdminAnalytics, AnalyticsProviderRow, CatalogAnalytics, CatalogCompleteness,
+  AdminAnalytics, AnalyticsProviderRow, CatalogAnalytics, CatalogCompleteness, Count,
 } from './analytics';
+
+export type { Count };
 
 export type { Role };
 
@@ -152,26 +158,65 @@ export type SessionsCounts = NonNullable<AdminAnalytics['sessions']>;
 
 /** Статистика людей/приглашений: backend отдаёт byRole по четырём ролям. */
 export interface UsersCounts {
-  total: number;
-  byRole: Record<Role, number>;
-  developers: number;
-  admins: number;
-  moderators: number;
-  members: number;
-  shikimoriLinked: number;
+  total: Count;
+  byRole: Record<Role, Count>;
+  developers: Count;
+  admins: Count;
+  moderators: Count;
+  members: Count;
+  shikimoriLinked: Count;
 }
 
 export interface InvitesCounts {
-  total: number;
-  active: number;
-  used: number;
-  revoked: number;
-  expired: number;
-  byRole: Record<Role, number>;
-  developers: number;
-  admins: number;
-  moderators: number;
-  members: number;
+  total: Count;
+  active: Count;
+  used: Count;
+  revoked: Count;
+  expired: Count;
+  byRole: Record<Role, Count>;
+  developers: Count;
+  admins: Count;
+  moderators: Count;
+  members: Count;
+}
+
+/** Агрегаты сообщества для overview: только счётчики, без текстов и людей. */
+export interface SocialCounts {
+  reports: {
+    total: Count; open: Count; resolved: Count; dismissed: Count;
+    targetsWithOpen: Count;
+  } | null;
+  reviews: Count;
+  comments: Count;
+  reviewReplies: Count;
+  feedEvents: Count;
+  feedLikes: Count;
+}
+
+/** Агрегаты экономики для overview: обороты и счётчики, без кошельков людей. */
+export interface EconomyCounts {
+  wallets: Count;
+  balanceTotal: Count;
+  earnedTotal: Count;
+  spentTotal: Count;
+  ledgerEntries: Count;
+  inventoryItems: Count;
+  cards: Count;
+  marketActive: Count;
+  marketSold: Count;
+  shopItemsActive: Count;
+  pendingEffects: Count;
+}
+
+/** Агрегаты прогресса для overview: XP и достижения суммарно, без людей. */
+export interface ProgressCounts {
+  xpTotal: Count;
+  xpEntries: Count;
+  usersWithXp: Count;
+  achievements: Count;
+  usersWithAchievements: Count;
+  showcaseSlots: Count;
+  purchasedSlotGrants: Count;
 }
 
 /**
@@ -181,7 +226,7 @@ export interface InvitesCounts {
  */
 export interface AdminCatalogData extends CatalogAnalytics {
   hasSnapshot: boolean;
-  sourcesSummary: { total: number; degraded: string[]; disabled: string[] } | null;
+  sourcesSummary: { total: Count; degraded: string[]; disabled: string[] } | null;
 }
 
 export interface AdminOverview {
@@ -189,8 +234,12 @@ export interface AdminOverview {
   viewerRole: Role | null;
   catalog: AdminCatalogData | null;
   users: UsersCounts | null;
+  /** Только developer: у admin backend отдаёт null, это не «сессий нет». */
   sessions: SessionsCounts | null;
   invites: InvitesCounts | null;
+  social: SocialCounts | null;
+  economy: EconomyCounts | null;
+  progress: ProgressCounts | null;
   unavailableBlocks: string[];
   gaps: string[];
 }
@@ -218,21 +267,40 @@ export interface AdminSystem {
 export interface AdminStorage {
   generatedAt: string | null;
   kv: {
-    keys: number;
-    truncated: boolean;
-    knownBytes: number;
-    unknownSizeKeys: number;
-    groups: { prefix: string; keys: number; knownBytes: number; unknownSizeKeys: number }[];
+    keys: Count;
+    /** null — backend флаг не отдал: полнота списка ключей неизвестна. */
+    truncated: boolean | null;
+    knownBytes: Count;
+    unknownSizeKeys: Count;
+    groups: { prefix: string; keys: Count; knownBytes: Count; unknownSizeKeys: Count }[];
     snapshotKeys: { key: string; bytes: number | null }[];
-    limits: { storageBytes: number; valueBytes: number; readsPerDay: number; writesPerDay: number; deletesPerDay: number; listsPerDay: number };
+    limits: {
+      storageBytes: Count; valueBytes: Count; readsPerDay: Count;
+      writesPerDay: Count; deletesPerDay: Count; listsPerDay: Count;
+    };
   };
   d1: {
     sizeBytes: number | null;
-    rows: { matchLinks: number; matchQueue: number; titleDescriptions: number; descriptionsWithText: number };
-    limits: { databaseBytes: number; accountBytes: number; rowsReadPerDay: number; rowsWrittenPerDay: number };
+    rows: {
+      matchLinks: Count; matchQueue: Count;
+      titleDescriptions: Count; descriptionsWithText: Count;
+    };
+    limits: {
+      databaseBytes: Count; accountBytes: Count;
+      rowsReadPerDay: Count; rowsWrittenPerDay: Count;
+    };
   };
-  r2: { enabled: boolean; note: string | null };
-  workers: { available: boolean; note: string | null; limits: { requestsPerDay: number; cpuMsPerRequest: number } };
+  r2: {
+    /** null — backend состояние не отдал. */
+    enabled: boolean | null;
+    note: string | null;
+    limits: { storageBytesMonth: Count; classAPerMonth: Count; classBPerMonth: Count };
+  };
+  workers: {
+    available: boolean | null;
+    note: string | null;
+    limits: { requestsPerDay: Count; cpuMsPerRequest: Count };
+  };
   gaps: string[];
 }
 
@@ -274,10 +342,6 @@ function asArray<T>(value: unknown): T[] {
   return Array.isArray(value) ? (value as T[]) : [];
 }
 
-function asNumber(value: unknown, fallback = 0): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-}
-
 function asNullableNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
@@ -304,27 +368,27 @@ export function normalizeCompleteness(raw: unknown): CatalogCompleteness | null 
   }
   return {
     verdict,
-    sourcesActive: asNumber(r.sourcesActive),
-    sourcesFullCycleDone: asNumber(r.sourcesFullCycleDone),
+    sourcesActive: asNullableNumber(r.sourcesActive),
+    sourcesFullCycleDone: asNullableNumber(r.sourcesFullCycleDone),
     enumerating: asStringArray(r.enumerating),
     degraded: asStringArray(r.degraded),
     disabled: asStringArray(r.disabled),
-    cards: asNumber(r.cards),
-    releases: asNumber(r.releases),
+    cards: asNullableNumber(r.cards),
+    releases: asNullableNumber(r.releases),
     uniqueTitles: asNullableNumber(r.uniqueTitles),
     metadataGap: asNullableNumber(r.metadataGap),
     missingMeta: asNullableNumber(r.missingMeta),
     matched: asNullableNumber(r.matched),
     unmatched: asNullableNumber(r.unmatched),
-    backlog: asNumber(r.backlog),
-    queuePending: asNumber(r.queuePending),
-    titlesWithoutReleases: asNumber(r.titlesWithoutReleases),
+    backlog: asNullableNumber(r.backlog),
+    queuePending: asNullableNumber(r.queuePending),
+    titlesWithoutReleases: asNullableNumber(r.titlesWithoutReleases),
     perSource: asArray<Raw>(r.perSource)
       .filter((row) => typeof row.source === 'string')
       .map((row) => ({
         source: row.source as string,
-        releases: asNumber(row.releases),
-        titles: asNumber(row.titles),
+        releases: asNullableNumber(row.releases),
+        titles: asNullableNumber(row.titles),
         seen: asNullableNumber(row.seen),
         total: asNullableNumber(row.total),
         coveragePercent: asNullableNumber(row.coveragePercent),
@@ -333,8 +397,8 @@ export function normalizeCompleteness(raw: unknown): CatalogCompleteness | null 
         fullCycleDone: row.fullCycleDone === true,
         degraded: row.degraded === true,
         disabled: row.disabled === true,
-        queuePending: asNumber(row.queuePending),
-        links: asNumber(row.links),
+        queuePending: asNullableNumber(row.queuePending),
+        links: asNullableNumber(row.links),
       })),
   };
 }
@@ -356,20 +420,20 @@ export function normalizeCatalog(raw: unknown): AdminCatalogData | null {
     .filter((r) => r && typeof r.source === 'string')
     .map((r) => ({
       source: r.source,
-      releases: asNumber(r.releases),
-      titles: asNumber(r.titles),
-      voices: asNumber(r.voices),
+      releases: asNullableNumber(r.releases),
+      titles: asNullableNumber(r.titles),
+      voices: asNullableNumber(r.voices),
       inSnapshot: r.inSnapshot === true,
       degraded: r.degraded === true,
       disabled: r.disabled === true,
       rebuild: r.rebuild && typeof r.rebuild === 'object'
         ? {
-          cursor: asNumber(r.rebuild.cursor),
-          cycle: asNumber(r.rebuild.cycle),
+          cursor: asNullableNumber(r.rebuild.cursor),
+          cycle: asNullableNumber(r.rebuild.cycle),
           exhausted: r.rebuild.exhausted === true,
-          seen: asNumber(r.rebuild.seen),
+          seen: asNullableNumber(r.rebuild.seen),
           total: asNullableNumber(r.rebuild.total),
-          updatedAt: asString(r.rebuild.updatedAt) ?? '',
+          updatedAt: asString(r.rebuild.updatedAt),
           cycleCompletedAt: asString(r.rebuild.cycleCompletedAt),
           fullCycleDueAt: asString(r.rebuild.fullCycleDueAt),
           deltaCheckedAt: asString(r.rebuild.deltaCheckedAt),
@@ -381,7 +445,7 @@ export function normalizeCatalog(raw: unknown): AdminCatalogData | null {
     }));
   const sourcesSummary = sourcesSummaryRaw && Object.keys(sourcesSummaryRaw).length > 0
     ? {
-      total: asNumber(sourcesSummaryRaw.total),
+      total: asNullableNumber(sourcesSummaryRaw.total),
       degraded: asStringArray(sourcesSummaryRaw.degraded),
       disabled: asStringArray(sourcesSummaryRaw.disabled),
     }
@@ -408,84 +472,91 @@ export function normalizeCatalog(raw: unknown): AdminCatalogData | null {
       version: asNullableNumber(snapshot.version),
       builtAt: asString(snapshot.builtAt),
       ageSeconds: asNullableNumber(snapshot.ageSeconds),
-      titles: asNumber(snapshot.titles),
-      releases: asNumber(snapshot.releases),
-      titlesWithoutReleases: asNumber(snapshot.titlesWithoutReleases),
+      titles: asNullableNumber(snapshot.titles),
+      releases: asNullableNumber(snapshot.releases),
+      titlesWithoutReleases: asNullableNumber(snapshot.titlesWithoutReleases),
       sources: asStringArray(snapshot.sources),
       degraded,
       stats: snapshot.stats && typeof snapshot.stats === 'object'
         ? {
-          releases: asNumber(asRecord(snapshot.stats).releases),
-          matched: asNumber(asRecord(snapshot.stats).matched),
-          queued: asNumber(asRecord(snapshot.stats).queued),
-          unmatched: asNumber(asRecord(snapshot.stats).unmatched),
-          uniqueTitles: asNullableNumber(asRecord(snapshot.stats).uniqueTitles) ?? undefined,
-          missingMeta: asNullableNumber(asRecord(snapshot.stats).missingMeta) ?? undefined,
-          backlog: asNullableNumber(asRecord(snapshot.stats).backlog) ?? undefined,
+          releases: asNullableNumber(asRecord(snapshot.stats).releases),
+          matched: asNullableNumber(asRecord(snapshot.stats).matched),
+          queued: asNullableNumber(asRecord(snapshot.stats).queued),
+          unmatched: asNullableNumber(asRecord(snapshot.stats).unmatched),
+          uniqueTitles: asNullableNumber(asRecord(snapshot.stats).uniqueTitles),
+          missingMeta: asNullableNumber(asRecord(snapshot.stats).missingMeta),
+          backlog: asNullableNumber(asRecord(snapshot.stats).backlog),
           backlogSource: asString(asRecord(snapshot.stats).backlogSource),
         }
         : null,
-      byStatus: asArray<{ key: string; count: number }>(snapshot.byStatus)
-        .filter((r) => r && typeof r.key === 'string'),
-      byType: asArray<{ key: string; count: number }>(snapshot.byType)
-        .filter((r) => r && typeof r.key === 'string'),
+      byStatus: asArray<Raw>(snapshot.byStatus)
+        .filter((r) => typeof r.key === 'string')
+        .map((r) => ({ key: r.key as string, count: asNullableNumber(r.count) })),
+      byType: asArray<Raw>(snapshot.byType)
+        .filter((r) => typeof r.key === 'string')
+        .map((r) => ({ key: r.key as string, count: asNullableNumber(r.count) })),
     },
     sources: sourceRows,
     completeness: normalizeCompleteness(source.completeness),
     voices: {
-      distinct: asNumber(voices.distinct),
-      releasesWithVoice: asNumber(voices.releasesWithVoice),
+      distinct: asNullableNumber(voices.distinct),
+      releasesWithVoice: asNullableNumber(voices.releasesWithVoice),
       top: asArray<CatalogAnalytics['voices']['top'][number]>(voices.top)
         .filter((v) => v && typeof v.id === 'string')
         .map((v) => ({
           id: v.id,
           name: asString(v.name) ?? v.id,
-          titles: asNumber(v.titles),
-          releases: asNumber(v.releases),
+          titles: asNullableNumber(v.titles),
+          releases: asNullableNumber(v.releases),
           sources: asStringArray(v.sources),
         })),
     },
     matching: {
       queue: {
-        total: asNumber(queue.total),
-        pending: asNumber(queue.pending),
-        resolved: asNumber(queue.resolved),
-        rejected: asNumber(queue.rejected),
-        bySource: asArray<CatalogAnalytics['matching']['queue']['bySource'][number]>(queue.bySource)
-          .filter((r) => r && typeof r.source === 'string'),
+        total: asNullableNumber(queue.total),
+        pending: asNullableNumber(queue.pending),
+        resolved: asNullableNumber(queue.resolved),
+        rejected: asNullableNumber(queue.rejected),
+        bySource: asArray<Raw>(queue.bySource)
+          .filter((r) => typeof r.source === 'string')
+          .map((r) => ({
+            source: r.source as string,
+            total: asNullableNumber(r.total), pending: asNullableNumber(r.pending),
+            resolved: asNullableNumber(r.resolved), rejected: asNullableNumber(r.rejected),
+          })),
       },
       links: {
-        total: asNumber(links.total),
-        auto: asNumber(links.auto),
-        manual: asNumber(links.manual),
-        distinctTitles: asNumber(links.distinctTitles),
+        total: asNullableNumber(links.total),
+        auto: asNullableNumber(links.auto),
+        manual: asNullableNumber(links.manual),
+        distinctTitles: asNullableNumber(links.distinctTitles),
         avgConfidence: asNullableNumber(links.avgConfidence),
         bySource: asArray<CatalogAnalytics['matching']['links']['bySource'][number]>(links.bySource)
           .filter((r) => r && typeof r.source === 'string')
           .map((r) => ({
             source: r.source,
-            total: asNumber(r.total), auto: asNumber(r.auto),
-            manual: asNumber(r.manual), titles: asNumber(r.titles),
+            total: asNullableNumber(r.total), auto: asNullableNumber(r.auto),
+            manual: asNullableNumber(r.manual), titles: asNullableNumber(r.titles),
             avgConfidence: asNullableNumber(r.avgConfidence),
-            lowConfidence: asNumber(r.lowConfidence),
+            lowConfidence: asNullableNumber(r.lowConfidence),
             linkedPercent: asNullableNumber(r.linkedPercent),
           })),
       },
       quality: Object.keys(quality).length > 0 ? {
-        knownReleases: asNumber(quality.knownReleases),
+        knownReleases: asNullableNumber(quality.knownReleases),
         linkedPercent: asNullableNumber(quality.linkedPercent),
         autoPercent: asNullableNumber(quality.autoPercent),
         manualPercent: asNullableNumber(quality.manualPercent),
-        lowConfidence: asNumber(quality.lowConfidence),
+        lowConfidence: asNullableNumber(quality.lowConfidence),
         lowConfidencePercent: asNullableNumber(quality.lowConfidencePercent),
         confidenceBuckets: asArray<{ key: string; count: number }>(quality.confidenceBuckets)
           .filter((r) => r && typeof r.key === 'string')
-          .map((r) => ({ key: r.key, count: asNumber(r.count) })),
+          .map((r) => ({ key: r.key, count: asNullableNumber(r.count) })),
         queueResolutionPercent: asNullableNumber(quality.queueResolutionPercent),
         pendingPercent: asNullableNumber(quality.pendingPercent),
         oldestPendingAt: asString(quality.oldestPendingAt),
-        pendingOlderThan7Days: asNumber(quality.pendingOlderThan7Days),
-        pendingOlderThan30Days: asNumber(quality.pendingOlderThan30Days),
+        pendingOlderThan7Days: asNullableNumber(quality.pendingOlderThan7Days),
+        pendingOlderThan30Days: asNullableNumber(quality.pendingOlderThan30Days),
         titlesWithReleasesPercent: asNullableNumber(quality.titlesWithReleasesPercent),
       } : null,
     },
@@ -505,10 +576,10 @@ export function normalizeProviders(raw: unknown): AnalyticsProviderRow[] {
     .filter((r) => r && typeof r.provider === 'string')
     .map((r) => ({
       provider: r.provider,
-      attempts: asNumber(r.attempts),
-      successes: asNumber(r.successes),
-      failures: asNumber(r.failures),
-      cacheHits: asNumber(r.cacheHits),
+      attempts: asNullableNumber(r.attempts),
+      successes: asNullableNumber(r.successes),
+      failures: asNullableNumber(r.failures),
+      cacheHits: asNullableNumber(r.cacheHits),
       lastSuccessAt: asString(r.lastSuccessAt),
       lastFailureAt: asString(r.lastFailureAt),
       lastCode: asString(r.lastCode),
@@ -516,13 +587,13 @@ export function normalizeProviders(raw: unknown): AnalyticsProviderRow[] {
     }));
 }
 
-function normalizeByRole(r: Raw): Record<Role, number> {
+function normalizeByRole(r: Raw): Record<Role, Count> {
   const byRole = asRecord(r.byRole);
   return {
-    developer: asNullableNumber(byRole.developer ?? r.developers) ?? 0,
-    admin: asNullableNumber(byRole.admin ?? r.admins) ?? 0,
-    moderator: asNullableNumber(byRole.moderator ?? r.moderators) ?? 0,
-    member: asNullableNumber(byRole.member ?? r.members) ?? 0,
+    developer: asNullableNumber(byRole.developer ?? r.developers),
+    admin: asNullableNumber(byRole.admin ?? r.admins),
+    moderator: asNullableNumber(byRole.moderator ?? r.moderators),
+    member: asNullableNumber(byRole.member ?? r.members),
   };
 }
 
@@ -531,13 +602,13 @@ function normalizeUsersCounts(raw: unknown): UsersCounts | null {
   const r = asRecord(raw);
   const byRole = normalizeByRole(r);
   return {
-    total: asNumber(r.total),
+    total: asNullableNumber(r.total),
     byRole,
     developers: byRole.developer,
     admins: byRole.admin,
     moderators: byRole.moderator,
     members: byRole.member,
-    shikimoriLinked: asNumber(r.shikimoriLinked),
+    shikimoriLinked: asNullableNumber(r.shikimoriLinked),
   };
 }
 
@@ -545,23 +616,38 @@ function normalizeSessionsCounts(raw: unknown): SessionsCounts | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = asRecord(raw);
   return {
-    total: asNumber(r.total),
-    active: asNumber(r.active),
-    expired: asNumber(r.expired),
-    usersWithActiveSessions: asNumber(r.usersWithActiveSessions),
-    expiringWithin7Days: asNumber(r.expiringWithin7Days),
+    total: asNullableNumber(r.total),
+    active: asNullableNumber(r.active),
+    expired: asNullableNumber(r.expired),
+    usersWithActiveSessions: asNullableNumber(r.usersWithActiveSessions),
+    expiringWithin7Days: asNullableNumber(r.expiringWithin7Days),
   };
 }
 
 function normalizeInvitesCounts(raw: unknown): InvitesCounts | null {
   if (Array.isArray(raw)) {
-    // Запасной путь: приглашения списком вместо статистики.
+    // Запасной путь: приглашения списком вместо статистики. Total и byRole
+    // считаются по списку честно; статусы — по полям записей, а если запись
+    // не разбирается, статусные счётчики неизвестны (null), а не нули.
     const byRole: Record<Role, number> = {
       developer: 0, admin: 0, moderator: 0, member: 0,
     };
-    for (const item of raw) byRole[normalizeRole(asRecord(item).role)] += 1;
+    const statuses: Record<InviteStatus, number> = {
+      active: 0, used: 0, revoked: 0, expired: 0,
+    };
+    let statusesKnown = true;
+    for (const item of raw) {
+      byRole[normalizeRole(asRecord(item).role)] += 1;
+      const invite = normalizeInvite(item);
+      if (invite) statuses[inviteStatus(invite)] += 1;
+      else statusesKnown = false;
+    }
     return {
-      total: raw.length, active: raw.length, used: 0, revoked: 0, expired: 0,
+      total: raw.length,
+      active: statusesKnown ? statuses.active : null,
+      used: statusesKnown ? statuses.used : null,
+      revoked: statusesKnown ? statuses.revoked : null,
+      expired: statusesKnown ? statuses.expired : null,
       byRole,
       developers: byRole.developer, admins: byRole.admin,
       moderators: byRole.moderator, members: byRole.member,
@@ -571,16 +657,70 @@ function normalizeInvitesCounts(raw: unknown): InvitesCounts | null {
   const r = asRecord(raw);
   const byRole = normalizeByRole(r);
   return {
-    total: asNumber(r.total),
-    active: asNumber(r.active),
-    used: asNumber(r.used),
-    revoked: asNumber(r.revoked),
-    expired: asNumber(r.expired),
+    total: asNullableNumber(r.total),
+    active: asNullableNumber(r.active),
+    used: asNullableNumber(r.used),
+    revoked: asNullableNumber(r.revoked),
+    expired: asNullableNumber(r.expired),
     byRole,
     developers: byRole.developer,
     admins: byRole.admin,
     moderators: byRole.moderator,
     members: byRole.member,
+  };
+}
+
+function normalizeSocialCounts(raw: unknown): SocialCounts | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = asRecord(raw);
+  const reports = r.reports && typeof r.reports === 'object' && !Array.isArray(r.reports)
+    ? asRecord(r.reports)
+    : null;
+  return {
+    reports: reports ? {
+      total: asNullableNumber(reports.total),
+      open: asNullableNumber(reports.open),
+      resolved: asNullableNumber(reports.resolved),
+      dismissed: asNullableNumber(reports.dismissed),
+      targetsWithOpen: asNullableNumber(reports.targetsWithOpen),
+    } : null,
+    reviews: asNullableNumber(r.reviews),
+    comments: asNullableNumber(r.comments),
+    reviewReplies: asNullableNumber(r.reviewReplies),
+    feedEvents: asNullableNumber(r.feedEvents),
+    feedLikes: asNullableNumber(r.feedLikes),
+  };
+}
+
+function normalizeEconomyCounts(raw: unknown): EconomyCounts | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = asRecord(raw);
+  return {
+    wallets: asNullableNumber(r.wallets),
+    balanceTotal: asNullableNumber(r.balanceTotal),
+    earnedTotal: asNullableNumber(r.earnedTotal),
+    spentTotal: asNullableNumber(r.spentTotal),
+    ledgerEntries: asNullableNumber(r.ledgerEntries),
+    inventoryItems: asNullableNumber(r.inventoryItems),
+    cards: asNullableNumber(r.cards),
+    marketActive: asNullableNumber(r.marketActive),
+    marketSold: asNullableNumber(r.marketSold),
+    shopItemsActive: asNullableNumber(r.shopItemsActive),
+    pendingEffects: asNullableNumber(r.pendingEffects),
+  };
+}
+
+function normalizeProgressCounts(raw: unknown): ProgressCounts | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const r = asRecord(raw);
+  return {
+    xpTotal: asNullableNumber(r.xpTotal),
+    xpEntries: asNullableNumber(r.xpEntries),
+    usersWithXp: asNullableNumber(r.usersWithXp),
+    achievements: asNullableNumber(r.achievements),
+    usersWithAchievements: asNullableNumber(r.usersWithAchievements),
+    showcaseSlots: asNullableNumber(r.showcaseSlots),
+    purchasedSlotGrants: asNullableNumber(r.purchasedSlotGrants),
   };
 }
 
@@ -599,6 +739,9 @@ export function normalizeOverview(raw: unknown): AdminOverview {
     users: normalizeUsersCounts(root.users ?? asRecord(root.people).counts ?? root.people),
     sessions: normalizeSessionsCounts(root.sessions),
     invites: normalizeInvitesCounts(root.invites),
+    social: normalizeSocialCounts(root.social),
+    economy: normalizeEconomyCounts(root.economy),
+    progress: normalizeProgressCounts(root.progress),
     unavailableBlocks: asStringArray(root.unavailableBlocks),
     gaps: asStringArray(root.gaps),
   };
@@ -768,51 +911,59 @@ export function normalizeStorage(raw: unknown): AdminStorage {
   return {
     generatedAt: asString(root.generatedAt),
     kv: {
-      keys: asNumber(kv.keys),
-      truncated: kv.truncated === true,
-      knownBytes: asNumber(kv.knownBytes),
-      unknownSizeKeys: asNumber(kv.unknownSizeKeys),
+      keys: asNullableNumber(kv.keys),
+      truncated: typeof kv.truncated === 'boolean' ? kv.truncated : null,
+      knownBytes: asNullableNumber(kv.knownBytes),
+      unknownSizeKeys: asNullableNumber(kv.unknownSizeKeys),
       groups: asArray<Raw>(kv.groups).map((g) => ({
         prefix: asString(g.prefix) ?? '—',
-        keys: asNumber(g.keys),
-        knownBytes: asNumber(g.knownBytes),
-        unknownSizeKeys: asNumber(g.unknownSizeKeys),
+        keys: asNullableNumber(g.keys),
+        knownBytes: asNullableNumber(g.knownBytes),
+        unknownSizeKeys: asNullableNumber(g.unknownSizeKeys),
       })),
       snapshotKeys: asArray<Raw>(kv.snapshotKeys).map((k) => ({
         key: asString(k.key) ?? '—',
         bytes: asNullableNumber(k.bytes),
       })),
       limits: {
-        storageBytes: asNumber(kvLimits.storageBytes),
-        valueBytes: asNumber(kvLimits.valueBytes),
-        readsPerDay: asNumber(kvLimits.readsPerDay),
-        writesPerDay: asNumber(kvLimits.writesPerDay),
-        deletesPerDay: asNumber(kvLimits.deletesPerDay),
-        listsPerDay: asNumber(kvLimits.listsPerDay),
+        storageBytes: asNullableNumber(kvLimits.storageBytes),
+        valueBytes: asNullableNumber(kvLimits.valueBytes),
+        readsPerDay: asNullableNumber(kvLimits.readsPerDay),
+        writesPerDay: asNullableNumber(kvLimits.writesPerDay),
+        deletesPerDay: asNullableNumber(kvLimits.deletesPerDay),
+        listsPerDay: asNullableNumber(kvLimits.listsPerDay),
       },
     },
     d1: {
       sizeBytes: asNullableNumber(d1.sizeBytes),
       rows: {
-        matchLinks: asNumber(d1Rows.matchLinks),
-        matchQueue: asNumber(d1Rows.matchQueue),
-        titleDescriptions: asNumber(d1Rows.titleDescriptions),
-        descriptionsWithText: asNumber(d1Rows.descriptionsWithText),
+        matchLinks: asNullableNumber(d1Rows.matchLinks),
+        matchQueue: asNullableNumber(d1Rows.matchQueue),
+        titleDescriptions: asNullableNumber(d1Rows.titleDescriptions),
+        descriptionsWithText: asNullableNumber(d1Rows.descriptionsWithText),
       },
       limits: {
-        databaseBytes: asNumber(d1Limits.databaseBytes),
-        accountBytes: asNumber(d1Limits.accountBytes),
-        rowsReadPerDay: asNumber(d1Limits.rowsReadPerDay),
-        rowsWrittenPerDay: asNumber(d1Limits.rowsWrittenPerDay),
+        databaseBytes: asNullableNumber(d1Limits.databaseBytes),
+        accountBytes: asNullableNumber(d1Limits.accountBytes),
+        rowsReadPerDay: asNullableNumber(d1Limits.rowsReadPerDay),
+        rowsWrittenPerDay: asNullableNumber(d1Limits.rowsWrittenPerDay),
       },
     },
-    r2: { enabled: r2.enabled === true, note: asString(r2.note) },
+    r2: {
+      enabled: typeof r2.enabled === 'boolean' ? r2.enabled : null,
+      note: asString(r2.note),
+      limits: {
+        storageBytesMonth: asNullableNumber(asRecord(r2.limits).storageBytesMonth),
+        classAPerMonth: asNullableNumber(asRecord(r2.limits).classAPerMonth),
+        classBPerMonth: asNullableNumber(asRecord(r2.limits).classBPerMonth),
+      },
+    },
     workers: {
-      available: workers.available === true,
+      available: typeof workers.available === 'boolean' ? workers.available : null,
       note: asString(workers.note),
       limits: {
-        requestsPerDay: asNumber(workersLimits.requestsPerDay),
-        cpuMsPerRequest: asNumber(workersLimits.cpuMsPerRequest),
+        requestsPerDay: asNullableNumber(workersLimits.requestsPerDay),
+        cpuMsPerRequest: asNullableNumber(workersLimits.cpuMsPerRequest),
       },
     },
     gaps: asArray<unknown>(root.gaps).filter((g): g is string => typeof g === 'string'),
@@ -837,7 +988,8 @@ export function overviewHealth(data: AdminOverview): AdminHealth {
   if (catalog.snapshot.degraded.length > 0) {
     reasons.push(`Деградировавших источников: ${catalog.snapshot.degraded.length}.`);
   }
-  if (catalog.errors.length > 0) reasons.push(`Ошибок источников: ${catalog.errors.length}.`);
+  // Ошибок источников в overview нет (они только в system у developer),
+  // поэтому причина по catalog.errors здесь была бы мёртвой.
   if (catalog.completeness?.verdict === 'enumerating') {
     const parts = [
       catalog.completeness.enumerating.length > 0
@@ -846,30 +998,82 @@ export function overviewHealth(data: AdminOverview): AdminHealth {
       (catalog.completeness.metadataGap ?? 0) > 0
         ? `метаданные отстают на ${catalog.completeness.metadataGap} карточек`
         : null,
-      catalog.completeness.backlog > 0
+      (catalog.completeness.backlog ?? 0) > 0
         ? `backlog матчинга: ${catalog.completeness.backlog}`
         : null,
     ].filter(Boolean);
     reasons.push(`Каталог ещё догружается (${parts.join(', ') || 'идёт перечисление'}).`);
   }
-  if (catalog.matching.queue.pending > 0) {
+  if ((catalog.matching.queue.pending ?? 0) > 0) {
     reasons.push(`В очереди матчинга ожидают: ${catalog.matching.queue.pending}.`);
+  }
+  const openReports = data.social?.reports?.open ?? null;
+  if (openReports !== null && openReports > 0) {
+    reasons.push(`Открытых жалоб: ${openReports}.`);
   }
   if (data.unavailableBlocks.length > 0) {
     reasons.push(`Не ответили блоки: ${data.unavailableBlocks.join(', ')}.`);
   }
   if (!catalog.snapshot.present) return { level: 'bad', label: 'Каталог не собран', reasons };
-  if (catalog.snapshot.degraded.length > 0 || catalog.errors.length > 0
-    || data.unavailableBlocks.length > 0) {
+  if (catalog.snapshot.degraded.length > 0 || data.unavailableBlocks.length > 0
+    || (openReports !== null && openReports > 0)) {
     return { level: 'warn', label: 'Есть проблемы', reasons };
   }
   if (catalog.completeness?.verdict === 'enumerating') {
     return { level: 'warn', label: 'Каталог догружается', reasons };
   }
-  if (catalog.matching.queue.pending > 0) {
+  if ((catalog.matching.queue.pending ?? 0) > 0) {
     return { level: 'warn', label: 'Нужна проверка очереди', reasons };
   }
-  return { level: 'ok', label: 'Всё спокойно', reasons: ['Снимок свежий, деградаций и очереди нет.'] };
+  return { level: 'ok', label: 'Всё спокойно', reasons: ['Снимок свежий, деградаций, очереди и открытых жалоб нет.'] };
+}
+
+// --- бейджи проблем в навигации ---
+
+export interface AdminProblemBadge {
+  count: number;
+  /** Что именно считает бейдж, для aria-label и title. */
+  label: string;
+}
+
+export type AdminProblemBadges = Partial<Record<AdminSectionId, AdminProblemBadge>>;
+
+/**
+ * Бейджи разделов из overview: только реальные проблемы с известным числом.
+ * Нет данных (null/блок недоступен) — бейджа нет, а не ноль и не выдумка.
+ */
+export function overviewProblemBadges(data: AdminOverview): AdminProblemBadges {
+  const badges: AdminProblemBadges = {};
+  const pending = data.catalog?.matching.queue.pending ?? null;
+  if (pending !== null && pending > 0) {
+    badges.matching = { count: pending, label: `ожидают проверки: ${pending}` };
+  }
+  const degraded = data.catalog?.snapshot.degraded.length ?? 0;
+  if (degraded > 0) {
+    badges.catalog = { count: degraded, label: `деградировавших источников: ${degraded}` };
+  }
+  const openReports = data.social?.reports?.open ?? null;
+  if (openReports !== null && openReports > 0) {
+    badges.reports = { count: openReports, label: `открытых жалоб: ${openReports}` };
+  }
+  if (data.unavailableBlocks.length > 0) {
+    badges.overview = {
+      count: data.unavailableBlocks.length,
+      label: `не ответили блоки: ${data.unavailableBlocks.join(', ')}`,
+    };
+  }
+  return badges;
+}
+
+/** Бейдж системы из system-ответа: последние ошибки источников. */
+export function systemProblemBadges(data: AdminSystem): AdminProblemBadges {
+  if (data.errors.length === 0) return {};
+  return {
+    system: {
+      count: data.errors.length,
+      label: `последних ошибок источников: ${data.errors.length}`,
+    },
+  };
 }
 
 // --- запросы ---

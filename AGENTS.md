@@ -23,7 +23,11 @@ Vite + Preact + TypeScript, Chakra UI 3 и Video.js React через `preact/com
   чистый путь; 401 авторизованного запроса чистит сессию; роли
   developer/admin/moderator/member, приглашения с ролью в body), клиент
   админки `admin.ts` (матрица видимости разделов, нормализация ответов
-  overview/catalog/system/people с optional-блоками, смена роли и пересборка
+  overview/catalog/system/storage/people с optional-блоками: агрегаты
+  social/economy/progress в overview, sessions только developer, отсутствующее
+  поле — null «нет данных», а не фейковый 0; бейджи проблем навигации
+  публикует уже загрузившая данные страница через `admin-badges.ts`,
+  оболочка лишних admin-запросов не делает), смена роли и пересборка
   только developer), клиент каталога
   `catalog.ts` (контракт этапа 3: канонические тайтлы, релизы, очередь
   матчинга; контракт плеера: `voices` без дублей в тайтле, серии по озвучке
