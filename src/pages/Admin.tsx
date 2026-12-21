@@ -12,8 +12,9 @@ import type { Role, User } from '../app/api';
 import {
   ROLES, adminErrorMessage, canChangeRoles, canManageInvites, canRebuildCatalog,
   fetchAdminCatalog, fetchAdminOverview, fetchAdminPeople, fetchAdminStorage,
-  fetchAdminSystem, normalizeRole, overviewHealth, overviewProblemBadges,
-  rebuildCatalog, roleLabel, systemProblemBadges, updatePersonRole,
+  fetchAdminSystem, filterPeople, normalizeRole, overviewHealth, overviewProblemBadges,
+  personDisplayName, rebuildCatalog, roleChangeBlockReason, roleLabel,
+  systemProblemBadges, updatePersonRole,
   type AdminCatalog, type AdminOverview, type AdminPeople, type AdminPerson,
   type AdminStorage, type AdminSystem, type Count,
 } from '../app/admin';
@@ -1486,7 +1487,7 @@ function PersonAvatar({ person }: { person: AdminPerson }) {
   }
   return (
     <span className="avatar avatar-fallback admin-person-avatar" aria-hidden="true">
-      {person.username.slice(0, 1).toUpperCase()}
+      {personDisplayName(person).slice(0, 1).toUpperCase()}
     </span>
   );
 }
@@ -1495,16 +1496,24 @@ function PeopleContent({ user }: { user: User }) {
   const { data, setData, error, loading, reload } = useLoader<AdminPeople>(fetchAdminPeople);
   const [query, setQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
+  const [sort, setSort] = useState('name');
   const [pendingRole, setPendingRole] = useState<{ person: AdminPerson; role: Role } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const mayChangeRoles = canChangeRoles(user.role);
   const mayManageInvites = canManageInvites(user.role);
+  const invitesUnavailable = data?.unavailableBlocks.includes('invites') ?? false;
 
   const applyRole = async () => {
-    if (!pendingRole) return;
+    if (!pendingRole || !data) return;
     const { person, role } = pendingRole;
+    const blocked = roleChangeBlockReason(user, person, role, data.users);
+    if (blocked) {
+      setActionError(blocked);
+      setPendingRole(null);
+      return;
+    }
     setBusyId(person.id);
     setNotice(null);
     setActionError(null);
@@ -1525,9 +1534,11 @@ function PeopleContent({ user }: { user: User }) {
           },
         },
       } : prev));
-      setNotice(`Роль ${person.username}: ${roleLabel(role)}.`);
+      setNotice(`Роль ${personDisplayName(person)}: ${roleLabel(role)}.`);
       setPendingRole(null);
     } catch (e) {
+      // Backend мог отказать из-за гонки (последний developer, своя роль):
+      // показываем его причину, а не молчим и не меняем список локально.
       setActionError(adminErrorMessage(e));
       setPendingRole(null);
     } finally {
@@ -1535,13 +1546,26 @@ function PeopleContent({ user }: { user: User }) {
     }
   };
 
-  const filtered = (data?.users ?? []).filter((person) => {
-    if (roleFilter !== 'all' && person.role !== roleFilter) return false;
-    const q = query.trim().toLowerCase();
-    if (!q) return true;
-    return person.username.toLowerCase().includes(q)
-      || (person.shikimori?.username.toLowerCase().includes(q) ?? false);
-  });
+  const filtered = useMemo(() => {
+    const rows = filterPeople(data?.users ?? [], query, roleFilter);
+    const roleOrder = new Map(ROLES.map((role, index) => [role, index]));
+    return [...rows].sort((a, b) => {
+      if (sort === 'joined-desc' || sort === 'joined-asc') {
+        const va = a.createdAt ? Date.parse(a.createdAt) : NaN;
+        const vb = b.createdAt ? Date.parse(b.createdAt) : NaN;
+        if (!Number.isFinite(va) && !Number.isFinite(vb)) return 0;
+        if (!Number.isFinite(va)) return 1;
+        if (!Number.isFinite(vb)) return -1;
+        return sort === 'joined-desc' ? vb - va : va - vb;
+      }
+      if (sort === 'role') {
+        return (roleOrder.get(a.role) ?? 9) - (roleOrder.get(b.role) ?? 9)
+          || personDisplayName(a).localeCompare(personDisplayName(b), 'ru');
+      }
+      return personDisplayName(a).localeCompare(personDisplayName(b), 'ru');
+    });
+  }, [data, query, roleFilter, sort]);
+  const filtersActive = query.trim() !== '' || roleFilter !== 'all';
 
   return (
     <>
@@ -1550,27 +1574,27 @@ function PeopleContent({ user }: { user: User }) {
         loading={loading}
         error={error}
         hasData={data !== null}
-        levelText={mayChangeRoles
-          ? 'Роли меняет разработчик; свою роль изменить нельзя'
-          : mayManageInvites
-            ? 'Роли меняет только разработчик. Приглашения доступны ниже'
-            : 'Модератор видит участников; роли и приглашения ему недоступны'}
+        level={invitesUnavailable ? 'warn' : undefined}
+        levelText={invitesUnavailable
+          ? 'Блок приглашений не ответил; участники актуальны'
+          : mayChangeRoles
+            ? 'Роли меняет разработчик; свою роль и последнего разработчика убрать нельзя'
+            : mayManageInvites
+              ? 'Роли меняет только разработчик. Приглашения доступны ниже'
+              : 'Модератор видит участников; роли и приглашения ему недоступны'}
         onRefresh={() => void reload()}
         testId="admin-people-refresh"
       />
       {notice ? <p className="alert admin-notice" role="status">{notice}</p> : null}
       {actionError ? <p className="alert" role="alert">{actionError}</p> : null}
-      {error && data ? (
-        <p className="alert" role="alert">Не удалось обновить: {adminErrorMessage(error)}</p>
-      ) : null}
 
       {error && !data ? (
         <ErrorState error={error} onRetry={() => void reload()} />
       ) : !data ? (
-        <p className="muted" role="status">Загружаем участников…</p>
+        <Loading what="участников" />
       ) : (
-        <div className="analytics-grid">
-          <Block title="Участники" testId="admin-people">
+        <div className="analytics-grid admin-people-grid">
+          <Block title="Участники" testId="admin-people" wide={!mayManageInvites}>
             <div className="analytics-stats">
               <Stat label="Всего людей" value={formatCount(data.counts.total)} />
               {ROLES.map((role) => (
@@ -1585,7 +1609,7 @@ function PeopleContent({ user }: { user: User }) {
               <label className="field grow">
                 <span className="field-label">Поиск</span>
                 <input className="input" type="search" value={query}
-                  placeholder="Имя в AnHub или Shikimori"
+                  placeholder="Имя, статус, username или Shikimori"
                   data-testid="admin-people-search"
                   onInput={(e) => setQuery((e.target as HTMLInputElement).value)} />
               </label>
@@ -1599,47 +1623,109 @@ function PeopleContent({ user }: { user: User }) {
                 onValueChange={setRoleFilter}
                 testId="admin-people-role-filter"
               />
+              <AppSelect
+                label="Сортировка"
+                items={[
+                  { value: 'name', label: 'По имени' },
+                  { value: 'role', label: 'По роли' },
+                  { value: 'joined-desc', label: 'Сначала новые' },
+                  { value: 'joined-asc', label: 'Сначала давние' },
+                ]}
+                value={sort}
+                onValueChange={setSort}
+                testId="admin-people-sort"
+              />
             </div>
 
+            <p className="muted small admin-shown" role="status" data-testid="admin-people-shown">
+              {filtersActive
+                ? `Показано ${filtered.length} из ${data.users.length}`
+                : `Показано ${filtered.length} из ${data.counts.total}`}
+              {loading ? ' · обновляем…' : ''}
+            </p>
+
             {filtered.length === 0 ? (
-              <p className="muted" role="status">
-                {data.users.length === 0 ? 'Участников пока нет.' : 'Никого не нашлось по фильтрам.'}
-              </p>
+              <div className="empty-state" role="status" data-testid="admin-people-empty">
+                <strong>
+                  {data.users.length === 0 ? 'Участников пока нет.' : 'Никого не нашлось.'}
+                </strong>
+                <span>
+                  {data.users.length === 0
+                    ? 'Список пуст: всего 0.'
+                    : 'Измените поиск или фильтр роли.'}
+                </span>
+                {filtersActive ? (
+                  <button type="button" className="btn btn-ghost"
+                    onClick={() => { setQuery(''); setRoleFilter('all'); }}>
+                    Сбросить фильтры
+                  </button>
+                ) : null}
+              </div>
             ) : (
               <ul className="admin-people-list">
                 {filtered.map((person) => {
                   const isSelf = person.id === user.id;
+                  const displayName = personDisplayName(person);
+                  const lastDeveloper = person.role === 'developer'
+                    && data.users.filter((u) => u.role === 'developer').length <= 1;
                   return (
                     <li key={person.id} className="admin-person-row" data-testid="admin-person">
                       <PersonAvatar person={person} />
                       <span className="admin-person-main">
-                        <strong>
-                          {person.username}
-                          {isSelf ? <span className="badge admin-self-badge">вы</span> : null}
+                        <strong className="admin-person-name">
+                          {displayName}
+                          {isSelf ? <span className="admin-self-label">вы</span> : null}
                         </strong>
+                        {person.displayName && person.displayName !== person.username ? (
+                          <span className="muted small">@{person.username}</span>
+                        ) : null}
+                        {person.statusLine ? (
+                          <span className="admin-person-status">{person.statusLine}</span>
+                        ) : null}
                         <span className="muted small">
                           {person.shikimori
                             ? `Shikimori: ${person.shikimori.username}`
                             : 'Shikimori не привязан'}
-                          {person.createdAt ? ` · с ${formatDateTime(person.createdAt)}` : ''}
+                          {person.createdAt
+                            ? ` · с ${formatDateTime(person.createdAt)}`
+                            : ' · дата регистрации: нет данных'}
                         </span>
+                        {isSelf && mayChangeRoles ? (
+                          <span className="muted small">Свою роль изменить нельзя.</span>
+                        ) : lastDeveloper && mayChangeRoles ? (
+                          <span className="muted small">
+                            Последний разработчик: понизить нельзя.
+                          </span>
+                        ) : null}
                       </span>
                       {mayChangeRoles && !isSelf ? (
                         <span className="admin-person-role">
                           <AppSelect
-                            label={`Роль: ${person.username}`}
-                            items={ROLES.map((role) => ({ value: role, label: roleLabel(role) }))}
+                            label="Роль"
+                            ariaLabel={`Роль: ${displayName}`}
+                            items={ROLES.map((role) => ({
+                              value: role,
+                              label: roleLabel(role),
+                              disabled: roleChangeBlockReason(
+                                user, person, role, data.users) !== null,
+                            }))}
                             value={person.role}
                             disabled={busyId === person.id}
                             onValueChange={(v) => {
                               const role = normalizeRole(v);
+                              const blocked = roleChangeBlockReason(
+                                user, person, role, data.users);
+                              if (blocked) {
+                                setActionError(blocked);
+                                return;
+                              }
                               if (role !== person.role) setPendingRole({ person, role });
                             }}
                             testId={`admin-person-role-${person.id}`}
                           />
                         </span>
                       ) : (
-                        <span className={`badge admin-role-badge admin-role-${person.role}`}>
+                        <span className={`admin-role-label admin-role-${person.role}`}>
                           {roleLabel(person.role)}
                         </span>
                       )}
@@ -1653,10 +1739,30 @@ function PeopleContent({ user }: { user: User }) {
           {mayManageInvites ? (
             <InvitesPanel
               userRole={normalizeRole(user.role)}
-              initialInvites={data.invites ?? undefined}
+              initialInvites={data.invites ?? []}
+              total={data.invitesTotal}
+              truncated={data.invitesTruncated}
+              unavailable={invitesUnavailable}
+              onRetry={() => void reload()}
               className="card analytics-block"
               people={data.users}
             />
+          ) : (
+            <Block title="Приглашения" testId="admin-people-invites-hidden">
+              <p className="muted" role="status">
+                Приглашения модератору не показываются: список недоступен этой роли,
+                а не пуст.
+              </p>
+            </Block>
+          )}
+          {data.unavailableBlocks.filter((block) => block !== 'invites').length > 0 ? (
+            <Block title="Границы данных" testId="admin-people-gaps" wide>
+              <p className="alert" role="status">
+                Не ответили блоки: {data.unavailableBlocks
+                  .filter((block) => block !== 'invites').join(', ')}.
+                Их данные не показаны, а не заменены нулями.
+              </p>
+            </Block>
           ) : null}
         </div>
       )}
@@ -1679,7 +1785,7 @@ function PeopleContent({ user }: { user: User }) {
         )}
       >
         {pendingRole
-          ? `${pendingRole.person.username}: ${roleLabel(pendingRole.person.role)} → ${roleLabel(pendingRole.role)}. Доступы в админке изменятся сразу.`
+          ? `${personDisplayName(pendingRole.person)}: ${roleLabel(pendingRole.person.role)} → ${roleLabel(pendingRole.role)}. Доступы в админке изменятся сразу.`
           : ''}
       </AppDialog>
     </>

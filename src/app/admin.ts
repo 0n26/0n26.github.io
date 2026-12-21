@@ -6,7 +6,10 @@
 //   GET    /api/admin/system          developer
 //   GET    /api/admin/people          developer, admin, moderator
 //                                     (invites в ответе — только developer/admin,
-//                                      moderator получает invites: null)
+//                                      moderator получает invites: null;
+//                                      invitesTotal/invitesTruncated — полнота
+//                                      видимой выборки, список режется backend;
+//                                      недоступный invites — unavailableBlocks)
 //   PATCH  /api/admin/people/:id/role developer, body { role }
 //   GET/POST/DELETE /api/invites      developer, admin
 //                                     (POST body { role? } -> { invite } с кодом;
@@ -307,10 +310,61 @@ export interface AdminStorage {
 export interface AdminPerson {
   id: string;
   username: string;
+  /** Отображаемое имя профиля; null — не задано, показываем username. */
+  displayName: string | null;
+  /** Статусная строка профиля; null — не задана. */
+  statusLine: string | null;
   avatarUrl: string | null;
   role: Role;
   createdAt: string | null;
   shikimori: ShikimoriAccount | null;
+}
+
+/** Имя для экрана: displayName, иначе username. */
+export function personDisplayName(person: Pick<AdminPerson, 'displayName' | 'username'>): string {
+  return person.displayName?.trim() || person.username;
+}
+
+/** Поиск людей по всем видимым именам и статусной строке. */
+export function filterPeople(
+  users: readonly AdminPerson[],
+  query: string,
+  roleFilter: string,
+): AdminPerson[] {
+  const q = query.trim().toLowerCase();
+  return users.filter((person) => {
+    if (roleFilter !== 'all' && person.role !== roleFilter) return false;
+    if (!q) return true;
+    return [
+      person.username,
+      person.displayName ?? '',
+      person.statusLine ?? '',
+      person.shikimori?.username ?? '',
+      roleLabel(person.role),
+    ].some((value) => value.toLowerCase().includes(q));
+  });
+}
+
+/**
+ * Почему смену роли нельзя даже предлагать; null — можно. Backend проверяет
+ * то же повторно (self_demotion_forbidden / last_developer), UI не должен
+ * вести в заведомо запрещённое действие.
+ */
+export function roleChangeBlockReason(
+  viewer: { id: string; role: unknown },
+  person: AdminPerson,
+  nextRole: Role,
+  users: readonly AdminPerson[],
+): string | null {
+  if (!canChangeRoles(viewer.role)) return 'Роли меняет только разработчик.';
+  if (person.id === viewer.id && nextRole !== person.role) {
+    return 'Нельзя изменить собственную роль.';
+  }
+  if (person.role === 'developer' && nextRole !== 'developer'
+    && users.filter((u) => u.role === 'developer').length <= 1) {
+    return 'Нельзя убрать последнего разработчика AnHub.';
+  }
+  return null;
 }
 
 export interface PeopleCounts {
@@ -323,8 +377,16 @@ export interface AdminPeople {
   generatedAt: string | null;
   viewerRole: Role | null;
   users: AdminPerson[];
-  /** null — приглашения роли не положены (moderator), а не «список пуст». */
+  /**
+   * null — приглашения роли не положены (moderator) или блок не ответил
+   * (тогда 'invites' есть в unavailableBlocks), а не «список пуст».
+   */
   invites: Invite[] | null;
+  /** Всего приглашений в видимой роли выборке; null — backend не отдал. */
+  invitesTotal: Count;
+  /** Список обрезан backend; null — полнота неизвестна (старый ответ). */
+  invitesTruncated: boolean | null;
+  unavailableBlocks: string[];
   counts: PeopleCounts;
 }
 
@@ -792,6 +854,8 @@ export function normalizePerson(raw: unknown): AdminPerson | null {
   return {
     id,
     username,
+    displayName: asString(r.displayName),
+    statusLine: asString(r.statusLine),
     avatarUrl: asString(r.avatarUrl),
     role: normalizeRole(r.role),
     createdAt: asString(r.createdAt),
@@ -851,6 +915,10 @@ const ADMIN_ERROR_MESSAGES: Record<string, string> = {
   invite_role_forbidden: 'Ваша роль не может выпускать приглашения на эту роль. Администратор выпускает только участников.',
   self_demotion_forbidden: 'Нельзя понизить собственную роль.',
   last_developer: 'Нельзя убрать последнего разработчика AnHub.',
+  already_decided: 'Запись очереди уже решена: повторное решение недоступно. Обновите список.',
+  self_moderation: 'Жалобу на собственный контент закрывает другой модератор.',
+  already_resolved: 'Жалоба уже закрыта. Обновите список.',
+  rate_limited: 'Слишком много запросов к админке, подождите минуту.',
 };
 
 /** Человеческий текст ошибки админки по коду backend. */
@@ -889,6 +957,10 @@ export function normalizePeople(raw: unknown): AdminPeople {
     viewerRole: root.viewerRole ? normalizeRole(root.viewerRole) : null,
     users,
     invites,
+    invitesTotal: asNullableNumber(root.invitesTotal),
+    invitesTruncated: typeof root.invitesTruncated === 'boolean'
+      ? root.invitesTruncated : null,
+    unavailableBlocks: asStringArray(root.unavailableBlocks),
     counts: {
       total: asNullableNumber(rawCounts.total) ?? users.length,
       byRole,

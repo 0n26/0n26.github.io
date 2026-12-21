@@ -251,7 +251,7 @@ a:hover { color: var(--accent-hover); }
   border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; background: var(--bg);
 }
 .invite-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.invite-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; word-break: break-all; }
+.invite-code { font-weight: 700; word-break: break-all; font-variant-numeric: tabular-nums; letter-spacing: .02em; }
 .invite-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 @media (max-width: 820px) {
   .user-chip-name { display: none; }
@@ -900,7 +900,8 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
   .admin-nav { padding: 4px; gap: 4px; }
   .admin-nav-link { flex: 1 1 auto; justify-content: center; padding: 8px 6px; font-size: 14px; }
   .admin-statusbar { align-items: stretch; }
-  .admin-status-text { flex: 1 1 100%; }
+  .admin-status-text { flex: 1 1 100%; align-items: flex-start; }
+  .admin-status-dot { margin-top: 7px; }
   .admin-refresh, .admin-action-row .btn, .admin-health-links .btn { flex: 1 1 auto; }
   .analytics-block { padding: 14px; }
   .admin-page .analytics-stats { grid-template-columns: repeat(auto-fit, minmax(126px, 1fr)); gap: 2px 12px; }
@@ -922,6 +923,95 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
 .invite-status-active { color: var(--success); border-color: var(--success); }
 .invite-status-used { color: var(--accent); border-color: var(--accent); }
 .invite-status-revoked, .invite-status-expired { color: var(--danger); border-color: var(--danger); }
+
+/* Люди/очередь/жалобы: плотные строки на разделителях, без вложенных
+   карточек и декоративных чипов; статус — текст с семантическим цветом. */
+.admin-shown { margin: 0 0 10px; font-variant-numeric: tabular-nums; }
+.admin-unavailable {
+  display: flex; gap: 12px; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; margin: 14px 0; padding: 12px 16px;
+  border: 1px solid var(--warning); border-radius: 12px; background: var(--surface-muted);
+}
+.admin-unavailable p { margin: 0; flex: 1 1 260px; }
+.admin-person-name { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; overflow-wrap: anywhere; }
+.admin-self-label { color: var(--accent); font-size: 13px; font-weight: 700; }
+.admin-person-status { font-size: 14px; overflow-wrap: anywhere; }
+.admin-role-label { font-size: 14px; font-weight: 700; white-space: nowrap; }
+.admin-page .admin-role-developer { color: var(--accent); background: transparent; }
+.admin-page .admin-role-admin { color: var(--accent); }
+.admin-page .admin-role-moderator { color: var(--success); }
+.admin-page .invite-status {
+  border: 0; background: transparent; padding: 0; font-weight: 700;
+}
+@media (min-width: 1080px) {
+  .admin-people-grid { grid-template-columns: minmax(0, 1.3fr) minmax(340px, .9fr); }
+}
+.admin-page .admin-person-row { align-items: flex-start; }
+.admin-page .admin-person-avatar, .admin-page .admin-person-row .avatar { margin-top: 2px; }
+.admin-page .admin-people-list { gap: 0; border-top: 1px solid var(--border); }
+.admin-page .admin-person-row {
+  border: 0; border-bottom: 1px solid var(--border); border-radius: 0;
+  background: transparent; padding: 12px 2px;
+}
+.admin-page .invite-list { gap: 0; margin-top: 10px; border-top: 1px solid var(--border); }
+.admin-page .invite-row {
+  border: 0; border-bottom: 1px solid var(--border); border-radius: 0;
+  background: transparent; padding: 12px 2px;
+}
+.admin-invites-toolbar, .admin-reports-toolbar { align-items: flex-end; margin: 8px 0 12px; }
+.admin-matching-toolbar .field.grow, .admin-reports-toolbar .field.grow { min-width: 220px; }
+.admin-page .match-list { gap: 12px; }
+.admin-page .match-card { border-radius: 12px; padding: 16px 18px; }
+.match-decision { font-size: 14px; font-weight: 700; white-space: nowrap; }
+.match-decision-pending { color: var(--warning); }
+.match-decision-resolved { color: var(--success); }
+.match-decision-rejected { color: var(--danger); }
+.match-glue { color: var(--warning); font-size: 14px; font-weight: 650; }
+.admin-page .candidate-list { gap: 0; border-top: 1px solid var(--border); }
+.admin-page .candidate-row {
+  border: 0; border-bottom: 1px solid var(--border); border-radius: 0;
+  background: transparent; padding: 10px 2px;
+}
+.match-decided-note { margin: 12px 0 0; }
+.admin-page .report-card { border-radius: 12px; padding: 16px 18px; }
+.report-head { row-gap: 6px; }
+.report-target-label { font-size: 15px; }
+.report-status { font-size: 14px; font-weight: 700; }
+.report-status-open { color: var(--warning); }
+.report-status-resolved { color: var(--success); }
+.report-status-dismissed { color: var(--text-muted); }
+.report-open-count { color: var(--danger); font-size: 14px; font-weight: 700; }
+.report-meta {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 4px 18px; margin: 12px 0 0;
+}
+.report-meta > div { border-top: 1px solid var(--border); padding: 8px 0 2px; min-width: 0; }
+.report-meta dt { color: var(--text-muted); font-size: 13px; }
+.report-meta dd { margin: 2px 0 0; font-size: 14px; overflow-wrap: anywhere; }
+.report-own-note { margin: 14px 0 0; }
+.admin-page .community-card-actions .btn { min-height: 44px; }
+.admin-page .community-text-toggle { min-height: 44px; }
+@media (max-width: 640px) {
+  .admin-matching-toolbar > .field, .admin-reports-toolbar > .field,
+  .admin-invites-toolbar > .field, .admin-people-toolbar > .field {
+    flex: 1 1 100%; min-width: 0;
+  }
+  .admin-page .match-card, .admin-page .report-card { padding: 14px; }
+  .community-card-actions .btn { flex: 1 1 auto; }
+  .match-head {
+    display: grid; grid-template-columns: 48px minmax(0, 1fr);
+    align-items: start;
+  }
+  .match-main { min-width: 0; }
+  .match-decision, .match-head .btn { grid-column: 1 / -1; }
+  .match-head .btn { width: 100%; }
+  .report-meta { grid-template-columns: 1fr 1fr; }
+  .admin-unavailable .btn { flex: 1 1 100%; }
+}
+@media (max-width: 380px) {
+  .report-meta { grid-template-columns: 1fr; }
+  .admin-page .analytics-stats { grid-template-columns: 1fr 1fr; }
+}
 
 /* Этап 4A: настройки профиля, продолжение просмотра, changelog. */
 .settings-group { border: 0; margin: 0 0 20px; padding: 0; display: flex; flex-direction: column; gap: 10px; }

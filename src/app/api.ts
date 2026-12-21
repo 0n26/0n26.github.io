@@ -299,9 +299,28 @@ export async function me(): Promise<User | null> {
 
 // --- приглашения (developer/admin; admin выпускает только member) ---
 
+export interface InvitesPage {
+  invites: Invite[];
+  /** Всего в видимой роли выборке; null — backend не отдал (не выдумываем). */
+  total: number | null;
+  /** Список обрезан backend; null — полнота неизвестна. */
+  truncated: boolean | null;
+}
+
+export async function listInvitesPage(): Promise<InvitesPage> {
+  const data = await apiRequest<
+    { invites: Invite[]; total?: unknown; truncated?: unknown } | Invite[]
+  >('/api/invites', { auth: true });
+  if (Array.isArray(data)) return { invites: data, total: null, truncated: null };
+  return {
+    invites: data.invites ?? [],
+    total: typeof data.total === 'number' && Number.isFinite(data.total) ? data.total : null,
+    truncated: typeof data.truncated === 'boolean' ? data.truncated : null,
+  };
+}
+
 export async function listInvites(): Promise<Invite[]> {
-  const data = await apiRequest<{ invites: Invite[] } | Invite[]>('/api/invites', { auth: true });
-  return Array.isArray(data) ? data : (data.invites ?? []);
+  return (await listInvitesPage()).invites;
 }
 
 export async function createInvite(role: Role = 'member'): Promise<Invite> {

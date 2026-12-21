@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getSession, saveSession } from '../src/app/api';
 import {
   dedupeVoices, descriptionParagraphs, episodesLabel, fetchCatalog, fetchCatalogSnapshot,
-  fetchCatalogVersion, fetchMatchQueue, fetchSchedule,
-  matchQueuePagination, parseShikimoriIdInput, seasonGlueLabel,
+  fetchCatalogVersion, fetchMatchQueue, fetchSchedule, filterMatchPage,
+  matchItemDecided, matchQueuePagination, normalizeMatchQueuePage,
+  parseShikimoriIdInput, seasonGlueLabel,
   fetchStream, fetchTitle, fetchVoiceEpisodes, normalizeDescription, normalizeScreenshots,
   normalizeStreams, rejectMatch, resolveMatch, sourceLabel,
   statusLabel, titleAltName, titleName, titleSources, typeLabel,
@@ -232,6 +233,45 @@ describe('catalog client', () => {
     expect(url.searchParams.get('limit')).toBe('20');
     expect(url.searchParams.get('offset')).toBe('40');
     expect(page).toMatchObject({ total: 55, page: 3, totalPages: 3, hasNext: false });
+  });
+
+  it('match queue: даты, статус решения, честный total и фильтр страницы', () => {
+    const page = normalizeMatchQueuePage({
+      total: 2, limit: 20, offset: 0, page: 1, totalPages: 1,
+      hasPrev: false, hasNext: false,
+      items: [
+        {
+          source: 'animelib', sourceId: 'a1', status: 'resolved',
+          createdAt: '2026-12-19T10:00:00Z', updatedAt: '2026-12-20T10:00:00Z',
+          release: { titles: { ru: 'Фрирен', en: 'Frieren', original: null } },
+          candidates: [{ shikimoriId: 52991, russian: 'Фрирен', score: 0.91 }],
+        },
+        {
+          source: 'yummy', sourceId: 'y1', status: 'pending',
+          release: { titles: { ru: 'Другое', en: null, original: null } },
+          candidates: [],
+        },
+        { sourceId: 'без источника' },
+      ],
+    });
+    expect(page.items).toHaveLength(2);
+    expect(page.items[0]).toMatchObject({
+      status: 'resolved',
+      createdAt: '2026-12-19T10:00:00Z',
+      updatedAt: '2026-12-20T10:00:00Z',
+    });
+    expect(matchItemDecided(page.items[0])).toBe(true);
+    expect(matchItemDecided(page.items[1])).toBe(false);
+    expect(page.items[1].createdAt).toBeNull();
+    expect(filterMatchPage(page.items, 'frieren', 'all', 'updated-desc')
+      .map((item) => item.sourceId)).toEqual(['a1']);
+    expect(filterMatchPage(page.items, '', 'yummy', 'name')
+      .map((item) => item.sourceId)).toEqual(['y1']);
+    expect(filterMatchPage(page.items, '', 'all', 'confidence-asc')
+      .map((item) => item.sourceId)).toEqual(['a1', 'y1']);
+    // Отсутствующий total — null, настоящий ноль сохраняется.
+    expect(normalizeMatchQueuePage({ items: [] }).total).toBeNull();
+    expect(normalizeMatchQueuePage({ total: 0, items: [] }).total).toBe(0);
   });
 
   it('parseShikimoriIdInput: число и ссылка да, мусор нет', () => {
