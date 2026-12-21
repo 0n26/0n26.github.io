@@ -80,14 +80,14 @@ describe('pwa-settings: storage и сброс оболочки', () => {
     expect(summarizeStorage({ usage: 10, quota: 0 }).usageRatio).toBeNull();
   });
 
-  it('сброс оболочки трогает только генерации и указатель', () => {
+  it('сброс оболочки после проверенной замены удаляет только чужие генерации', () => {
     const caches = [
       'anhub-gen-build-4', 'anhub-gen-build-3', 'anhub-pwa-meta-v1',
       'anhub-catalog-v1', 'anhub-posters-v1', 'anhub-shell-v2', 'чужой-кэш',
     ];
-    expect(planShellReset(caches)).toEqual([
-      'anhub-gen-build-4', 'anhub-gen-build-3', 'anhub-pwa-meta-v1',
-    ]);
+    // Замена build-4 уже поставлена и проверена: она и указатель остаются,
+    // каталог/постеры/legacy не трогаются.
+    expect(planShellReset(caches, 'build-4')).toEqual(['anhub-gen-build-3']);
     expect(classifyCache('anhub-catalog-v1')).toBe('catalog');
     expect(classifyCache('anhub-posters-v1')).toBe('posters');
     expect(classifyCache('anhub-gen-x')).toBe('shell');
@@ -99,9 +99,16 @@ describe('pwa-settings: storage и сброс оболочки', () => {
     expect(sw).toContain('async function resetShell');
     const resetBody = sw.slice(sw.indexOf('async function resetShell'));
     const body = resetBody.slice(0, resetBody.indexOf('\n}\n'));
-    expect(body).toContain('PWA_GENERATION_CACHE_PREFIX');
+    // Атомарность: resetShell сам ничего не удаляет до staging, удаление
+    // остальных генераций — после успеха внутри checkForUpdate.
+    expect(body).toContain('reset: true');
+    expect(body).not.toContain('caches.delete');
     expect(body).not.toContain('CATALOG_CACHE');
     expect(body).not.toContain('POSTER_CACHE');
+    const stagingAt = sw.indexOf('await obtainAssets(assets, targetCache');
+    const deleteAt = sw.indexOf('if (reset) {');
+    expect(stagingAt).toBeGreaterThan(-1);
+    expect(deleteAt).toBeGreaterThan(stagingAt);
   });
 });
 

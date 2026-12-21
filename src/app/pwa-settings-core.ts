@@ -78,11 +78,22 @@ export function classifyCache(name: string): CacheKind {
 }
 
 /**
- * Сброс оболочки: только генерации и указатель. Каталог, постеры и
- * сессия (localStorage) сбросом не трогаются по построению.
+ * Сброс оболочки атомарный: сначала текущая сборка заново ставится и
+ * проверяется (staging обязательных пакетов), и только потом удаляются
+ * остальные генерации. При сбое staging рабочая оболочка и указатель
+ * остаются на месте. Каталог, постеры и сессия не трогаются.
+ * Возвращает кэши к удалению после проверенной замены keepBuildId.
  */
-export function planShellReset(cacheNames: readonly string[]): string[] {
-  return cacheNames.filter((name) => classifyCache(name) === 'shell');
+export function planShellReset(
+  cacheNames: readonly string[],
+  keepBuildId: string,
+): string[] {
+  const keep = `${PWA_GENERATION_CACHE_PREFIX}${keepBuildId}`;
+  // Указатель (meta) не удаляется, а переписывается на единственную
+  // активную генерацию; удаляются только остальные генерации.
+  return cacheNames.filter(
+    (name) => name.startsWith(PWA_GENERATION_CACHE_PREFIX) && name !== keep,
+  );
 }
 
 export interface StorageSummary {

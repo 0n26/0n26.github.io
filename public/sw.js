@@ -850,7 +850,9 @@ async function fetchReleaseManifest() {
  * retry/repair. repair — перекачать обязательные пакеты (каталог и
  * сессия не трогаются), в том числе сборку, помеченную failed.
  */
-async function checkForUpdate({ repair = false, hints = {}, firstInstall = false } = {}) {
+async function checkForUpdate({
+  repair = false, hints = {}, firstInstall = false, reset = false,
+} = {}) {
   runtimeState.status = 'checking';
   runtimeState.error = null;
   runtimeState.downloadedBytes = 0;
@@ -910,7 +912,32 @@ async function checkForUpdate({ repair = false, hints = {}, firstInstall = false
     await storeGenerationManifest(targetCache, manifest);
     stagingBuildId = null;
 
-    if (isActive && !firstInstall) {
+    if (reset) {
+      // Сброс оболочки: замена уже поставлена и проверена staging-ом,
+      // только теперь удаляем остальные генерации и сбрасываем указатель
+      // на единственную активную. Сбой staging сюда не доходит: рабочая
+      // оболочка и указатель остаются как были.
+      const names = await caches.keys();
+      await Promise.all(names
+        .filter((name) => name.startsWith(PWA_GENERATION_CACHE_PREFIX)
+          && name !== generationCacheName(manifest.buildId))
+        .map((name) => caches.delete(name)));
+      await updatePointer((p) => ({
+        ...p,
+        channel: manifest.channel,
+        active: manifest.buildId,
+        previous: null,
+        pending: null,
+        available: null,
+        boot: null,
+        failedBuildId: null,
+        lastError: null,
+        optionalReady: p.optionalReady[manifest.buildId]
+          ? { [manifest.buildId]: p.optionalReady[manifest.buildId] }
+          : {},
+      }));
+      runtimeState.status = 'idle';
+    } else if (isActive && !firstInstall) {
       // Ремонт активной оболочки на месте: недостающие/битые ассеты
       // докачаны и проверены, каталог и сессия не тронуты.
       runtimeState.status = 'idle';
@@ -947,22 +974,14 @@ async function checkForUpdate({ repair = false, hints = {}, firstInstall = false
 }
 
 // SYNC: src/app/pwa-settings-core.ts planShellReset/classifyCache.
-// Сброс оболочки (этап 4): только генерации и указатель; каталог,
-// постеры и сессия не трогаются. После сброса текущая сборка ставится
-// заново как первая установка; ошибка staging честно уходит в state,
-// страница при этом продолжает работать по сети.
+// Сброс оболочки атомарный: сначала staging проверенной замены
+// (checkForUpdate с reset), удаление остальных генераций — только после
+// успеха внутри checkForUpdate. Ошибка манифеста/сети/staging оставляет
+// рабочую оболочку и указатель нетронутыми; каталог, постеры и сессия
+// не трогаются в любом случае.
 async function resetShell(hints = {}) {
-  const names = await caches.keys();
-  const doomed = names.filter((name) => name === PWA_META_CACHE
-    || name.startsWith(PWA_GENERATION_CACHE_PREFIX));
-  await Promise.all(doomed.map((name) => caches.delete(name)));
-  pointerCache = emptyPointer();
-  runtimeState.status = 'idle';
-  runtimeState.error = null;
-  runtimeState.downloadedBytes = 0;
-  runtimeState.deltaBytes = 0;
   runtimeState.optionalStatus = 'idle';
-  return checkForUpdate({ repair: true, firstInstall: true, hints });
+  return checkForUpdate({ repair: true, reset: true, hints });
 }
 
 async function applyUpdate() {
