@@ -563,6 +563,7 @@ async function readGenerationManifest(buildId) {
 async function buildState() {
   const pointer = await readPointer();
   const activeManifest = await readGenerationManifest(pointer.active);
+  const previousManifest = await readGenerationManifest(pointer.previous);
   const pendingManifest = await readGenerationManifest(pointer.pending);
   const status = runtimeState.status === 'idle' && pointer.pending ? 'ready' : runtimeState.status;
   return {
@@ -572,6 +573,17 @@ async function buildState() {
       ? { version: activeManifest.version, buildId: activeManifest.buildId }
       : pointer.active ? { version: null, buildId: pointer.active } : null,
     previousBuildId: pointer.previous,
+    // Идентичность предыдущей генерации: менеджер версий проверяет её
+    // совместимость с policy перед rollback запрещённой сборки.
+    previous: previousManifest
+      ? {
+        version: previousManifest.version,
+        buildId: previousManifest.buildId,
+        channel: previousManifest.channel,
+        apiContract: previousManifest.apiContract,
+        schemas: previousManifest.schemas,
+      }
+      : null,
     available: pointer.available
       ? { ...pointer.available, ready: Boolean(pointer.pending) }
       : pendingManifest

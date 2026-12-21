@@ -24,12 +24,22 @@ import {
 } from './pwa-core';
 import { SW_UPDATE_TIMER_MS, shouldCheckSwUpdate } from './sw-update';
 import { APP_VERSION } from './version';
+import {
+  CLIENT_POLICY_EVENT, clientIdentity, normalizeClientIdentity,
+  type ClientIdentity,
+} from './client-identity';
+import {
+  criticalityLabel, fetchClientPolicy, normalizePolicyCheck, policyReasonLabel,
+  previousIsCompatible, reportUpdateEvent, updateErrorCode,
+  type ClientPolicyCheck, type ClientUpdateEventType,
+} from './client-policy';
 
 export interface PwaSwState {
   status: 'idle' | 'checking' | 'downloading' | 'ready' | 'error';
   channel: 'stable' | 'beta' | null;
   current: { version: string | null; buildId: string } | null;
   previousBuildId: string | null;
+  previous: ClientIdentity | null;
   available: {
     version: string;
     buildId: string;
@@ -47,6 +57,53 @@ export interface PwaSwState {
 
 const DISMISSED_KEY = 'anhub.pwa.dismissed';
 const LAST_CHECK_KEY = 'anhub.pwa.lastCheckAt';
+
+type EditableField = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+const fieldBaselines = new WeakMap<EditableField, string>();
+const editedFields = new Set<EditableField>();
+let fieldTrackingInstalled = false;
+
+function fieldValue(field: EditableField): string {
+  if (field instanceof HTMLInputElement
+    && (field.type === 'checkbox' || field.type === 'radio')) {
+    return field.checked ? '1' : '0';
+  }
+  return field.value;
+}
+
+function editableField(target: EventTarget | null): EditableField | null {
+  if (!(target instanceof HTMLElement)) return null;
+  return target instanceof HTMLInputElement
+    || target instanceof HTMLTextAreaElement
+    || target instanceof HTMLSelectElement
+    ? target
+    : null;
+}
+
+/**
+ * Baseline полей до редактирования: controlled select/checkbox нельзя
+ * честно отличить от тронутых по defaultValue/defaultChecked. Focus
+ * фиксирует исходное значение, input/change помечает поле отредактированным.
+ */
+function trackEditedFields(): void {
+  if (fieldTrackingInstalled || typeof document === 'undefined') return;
+  fieldTrackingInstalled = true;
+  document.addEventListener('focusin', (event) => {
+    const field = editableField(event.target);
+    if (field && !fieldBaselines.has(field)) {
+      fieldBaselines.set(field, fieldValue(field));
+    }
+  }, true);
+  const markEdited = (event: Event) => {
+    const field = editableField(event.target);
+    if (!field) return;
+    if (!fieldBaselines.has(field)) fieldBaselines.set(field, fieldValue(field));
+    editedFields.add(field);
+  };
+  document.addEventListener('input', markEdited, true);
+  document.addEventListener('change', markEdited, true);
+}
+trackEditedFields();
 
 function connectionHints(): { saveData: boolean; effectiveType?: string } {
   const connection = (navigator as Navigator & {
@@ -73,12 +130,24 @@ export function collectSafePointSignals(doc: Document = document): SafePointSign
   const dirtyField = [...doc.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
     'input, textarea, select',
   )].some((field) => {
+    // Скрытый native-зеркальный select Chakra и прочие служебные поля не
+    // являются вводом участника: их selected/defaultSelected расходятся
+    // всегда и раньше навсегда блокировали безопасную точку каталога.
+    if (field.getAttribute('aria-hidden') === 'true' || field.tabIndex < 0) return false;
+    if (editedFields.has(field)
+      && fieldValue(field) !== fieldBaselines.get(field)) return true;
     if (field instanceof HTMLInputElement
       && (field.type === 'checkbox' || field.type === 'radio')) {
-      return field.checked !== field.defaultChecked;
+      // Controlled checkbox без checked-атрибута неотличим от тронутого
+      // по defaultChecked; реальное редактирование ловит tracking выше.
+      return false;
     }
     if (field instanceof HTMLSelectElement) {
-      return [...field.options].some((option) => option.selected !== option.defaultSelected);
+      const options = [...field.options];
+      // Controlled select без selected-атрибутов: baseline неизвестен,
+      // редактирование ловит tracking, а не ложное сравнение с default.
+      if (!options.some((option) => option.defaultSelected)) return false;
+      return options.some((option) => option.selected !== option.defaultSelected);
     }
     return field.value !== field.defaultValue;
   });
@@ -167,7 +236,14 @@ export function PwaUpdatePrompt() {
   const [deferred, setDeferred] = useState<string | null>(null);
   const [appliedElsewhere, setAppliedElsewhere] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [policyCheck, setPolicyCheck] = useState<ClientPolicyCheck | null>(null);
+  const [forceDismissed, setForceDismissed] = useState<string | null>(null);
+  const [forceBlock, setForceBlock] = useState<string | null>(null);
+  const [forceError, setForceError] = useState<string | null>(null);
   const registrationRef = useRef<ServiceWorkerRegistration | null>(null);
+  const lastPolicyCheckRef = useRef(0);
+  const lastActionRef = useRef<string | null>(null);
+  const forcePrimaryRef = useRef<HTMLButtonElement | null>(null);
   const tabIdRef = useRef(`tab-${Math.random().toString(36).slice(2)}-${Date.now()}`);
 
   useEffect(() => {
@@ -256,6 +332,95 @@ export function PwaUpdatePrompt() {
     };
   }, []);
 
+  // Политика версий: проверка при запуске/фокусе/online с троттлингом и
+  // мгновенно по структурированному 426 любого API-запроса. Обычный релиз
+  // force не создаёт — блокирует только decision.forceUpdate backend.
+  useEffect(() => {
+    let alive = true;
+    const checkPolicy = async (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastPolicyCheckRef.current < 5 * 60_000) return;
+      lastPolicyCheckRef.current = now;
+      const result = await fetchClientPolicy();
+      if (alive && result) setPolicyCheck(result);
+    };
+    const onPolicyEvent = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail;
+      const parsed = normalizePolicyCheck(detail);
+      if (parsed) {
+        lastPolicyCheckRef.current = Date.now();
+        setPolicyCheck(parsed);
+        setForceDismissed(null);
+      }
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void checkPolicy();
+    };
+    void checkPolicy(true);
+    window.addEventListener(CLIENT_POLICY_EVENT, onPolicyEvent);
+    window.addEventListener('focus', onVisible);
+    window.addEventListener('online', onVisible);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      alive = false;
+      window.removeEventListener(CLIENT_POLICY_EVENT, onPolicyEvent);
+      window.removeEventListener('focus', onVisible);
+      window.removeEventListener('online', onVisible);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
+
+  const force = policyCheck?.decision.forceUpdate ? policyCheck : null;
+  const forceKey = force
+    ? `${force.policy.channel}:${force.policy.revision}:${force.decision.reason}`
+    : null;
+
+  // Безопасная точка force: просмотр, грязная форма и админское действие
+  // не прерываются — вместо экрана плашка, экран появится сам, когда
+  // сигналы очистятся. Раздел версий не блокируем: там policy чинят.
+  useEffect(() => {
+    if (!force) {
+      setForceBlock(null);
+      return undefined;
+    }
+    const update = () => {
+      if (window.location.pathname === '/admin/versions') {
+        setForceBlock('Раздел версий открыт для восстановления политики.');
+        return;
+      }
+      const block = safePointBlock(collectSafePointSignals());
+      setForceBlock(block ? SAFE_POINT_MESSAGES[block] : null);
+    };
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [forceKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const forceScreen = Boolean(force && !forceBlock && forceDismissed !== forceKey);
+  useEffect(() => {
+    if (forceScreen) forcePrimaryRef.current?.focus();
+  }, [forceScreen, forceKey]);
+
+  // Агрегатные отчёты ошибок обновления: только enum-тип/код, dedup внутри
+  // reportUpdateEvent. Текст ошибки SW на сервер не уходит.
+  useEffect(() => {
+    if (state?.failedBuildId) {
+      void reportUpdateEvent('activation_failed', 'boot', state.failedBuildId);
+    }
+    if (state?.status === 'error' && state.error) {
+      const eventType: ClientUpdateEventType = lastActionRef.current === 'repair'
+        ? 'repair_failed'
+        : lastActionRef.current === 'rollback'
+          ? 'rollback'
+          : 'staging_failed';
+      void reportUpdateEvent(
+        eventType,
+        updateErrorCode(state.error),
+        state.failedBuildId ?? state.available?.buildId ?? clientIdentity().buildId,
+      );
+    }
+  }, [state?.status, state?.error, state?.failedBuildId, state?.available?.buildId]);
+
   const broadcastApplied = () => {
     try {
       const channel = new BroadcastChannel(PWA_BROADCAST_CHANNEL);
@@ -272,6 +437,7 @@ export function PwaUpdatePrompt() {
       setDeferred(SAFE_POINT_MESSAGES[block]);
       return;
     }
+    lastActionRef.current = 'apply';
     setBusy(true);
     try {
       const led = await withLeaderLock(tabIdRef.current, async () => {
@@ -295,15 +461,20 @@ export function PwaUpdatePrompt() {
     }
   };
 
-  const runAction = async (action: 'check' | 'repair' | 'rollback') => {
+  const runAction = async (
+    action: 'check' | 'repair' | 'rollback',
+  ): Promise<PwaSwState | null> => {
+    lastActionRef.current = action;
     setBusy(true);
     setDeferred(null);
+    let result: PwaSwState | null = null;
     try {
       await withLeaderLock(tabIdRef.current, async () => {
         const worker = navigator.serviceWorker.controller
           ?? registrationRef.current?.active;
         if (!worker) return;
         const next = await postToSw(worker, action);
+        result = next;
         if (next) setState(next);
         if (action === 'rollback') {
           broadcastApplied();
@@ -313,6 +484,82 @@ export function PwaUpdatePrompt() {
     } finally {
       setBusy(false);
     }
+    return result;
+  };
+
+  const previousIdentity = normalizeClientIdentity(state?.previous);
+  const canRollback = Boolean(force
+    && force.decision.reason === 'banned_build'
+    && previousIsCompatible(force.policy, previousIdentity));
+
+  const forceUpdate = async () => {
+    if (!force || busy) return;
+    const block = safePointBlock(collectSafePointSignals());
+    if (block) {
+      setForceBlock(SAFE_POINT_MESSAGES[block]);
+      return;
+    }
+    setForceError(null);
+    if (canRollback) {
+      await runAction('rollback');
+      return;
+    }
+    if (state?.available?.ready || waitingRouter) {
+      await apply();
+      return;
+    }
+    // Готовой pending ещё нет: проверяем manifest и staging сейчас, а не
+    // ждём периодическую проверку. Битый staging активную не трогает.
+    const next = await runAction('check');
+    if (next?.available?.ready || waitingRouter) {
+      await apply();
+      return;
+    }
+    if (next?.status === 'error') {
+      setForceError(next.error ?? 'Не удалось скачать обновление. Текущая версия и офлайн-каталог сохранены.');
+      return;
+    }
+    setForceError(
+      'Новая версия пока недоступна для скачивания. Если политика задана ошибочно, '
+      + 'администратор может исправить её в разделе версий — затем нажмите «Проверить снова».',
+    );
+  };
+
+  const retryPolicy = async () => {
+    if (busy) return;
+    setBusy(true);
+    setForceError(null);
+    try {
+      lastPolicyCheckRef.current = Date.now();
+      const result = await fetchClientPolicy(false);
+      if (result) {
+        setPolicyCheck(result);
+        if (!result.decision.forceUpdate) return;
+      } else {
+        setForceError('Не удалось проверить политику версий. Проверьте соединение и попробуйте ещё раз.');
+        return;
+      }
+    } finally {
+      setBusy(false);
+    }
+    await runAction('check');
+  };
+
+  const forceRepair = async () => {
+    if (busy) return;
+    const block = safePointBlock(collectSafePointSignals());
+    if (block) {
+      setForceBlock(SAFE_POINT_MESSAGES[block]);
+      return;
+    }
+    setForceError(null);
+    const next = await runAction('repair');
+    if (next?.status === 'error') {
+      setForceError(next.error ?? 'Не удалось починить оболочку. Каталог не затронут.');
+      return;
+    }
+    broadcastApplied();
+    window.location.reload();
   };
 
   const dismiss = () => {
@@ -320,6 +567,164 @@ export function PwaUpdatePrompt() {
     setDismissedBuild(buildId);
     try { sessionStorage.setItem(DISMISSED_KEY, buildId); } catch { /* noop */ }
   };
+
+  if (force) {
+    const identity = clientIdentity();
+    const required = force.policy.minimumVersion
+      ? `нужна версия не ниже ${force.policy.minimumVersion}`
+      : force.policy.latestVersion
+        ? `актуальная версия ${force.policy.latestVersion}`
+        : 'нужна актуальная версия';
+    const downloading = state?.status === 'downloading';
+    const progressValue = downloadProgress(
+      state?.downloadedBytes ?? 0, state?.deltaBytes ?? 0,
+    );
+    const details = (
+      <>
+        <p className="pwa-force-reason">
+          {policyReasonLabel(force.decision.reason)}
+          {force.decision.criticality
+            ? ` · причина: ${criticalityLabel(force.decision.criticality)}`
+            : ''}
+          .
+        </p>
+        {force.decision.message ? <p>{force.decision.message}</p> : null}
+        <dl className="pwa-force-defs">
+          <div><dt>Сейчас</dt><dd>{identity.version} · {identity.buildId}</dd></div>
+          <div><dt>Требуется</dt><dd>{required}</dd></div>
+          <div>
+            <dt>Канал</dt>
+            <dd>{force.policy.channel === 'beta' ? 'предварительный' : 'основной'}</dd>
+          </div>
+          {canRollback && previousIdentity ? (
+            <div>
+              <dt>Предыдущая</dt>
+              <dd>{previousIdentity.version} · совместима, можно вернуться</dd>
+            </div>
+          ) : null}
+        </dl>
+        {downloading ? (
+          <div
+            className="pwa-update-progress"
+            role="progressbar"
+            aria-label="Прогресс скачивания обязательного обновления"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(progressValue * 100)}
+          >
+            <span style={{ width: `${Math.round(progressValue * 100)}%` }} />
+          </div>
+        ) : null}
+        {forceError ? <p className="error" role="alert">{forceError}</p> : null}
+        <p className="muted small">
+          Офлайн-каталог и скачанные пакеты не удаляются. Серверные разделы
+          заработают после обновления.
+        </p>
+      </>
+    );
+    const actions = (
+      <div className="pwa-force-actions">
+        <button
+          ref={forcePrimaryRef}
+          type="button"
+          className="btn btn-primary"
+          disabled={busy || downloading}
+          data-testid="pwa-force-update"
+          onClick={() => { void forceUpdate(); }}
+        >
+          {busy || downloading
+            ? 'Готовим обновление…'
+            : canRollback
+              ? 'Вернуть предыдущую версию'
+              : 'Обновить сейчас'}
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          disabled={busy}
+          onClick={() => { void retryPolicy(); }}
+        >
+          Проверить снова
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          disabled={busy}
+          onClick={() => { void forceRepair(); }}
+        >
+          Починить оболочку
+        </button>
+        <a
+          className="btn btn-ghost"
+          href="/"
+          onClick={() => setForceDismissed(forceKey)}
+        >
+          Каталог офлайн
+        </a>
+      </div>
+    );
+    if (forceScreen) {
+      return (
+        <div className="pwa-force-backdrop" data-testid="pwa-force-screen">
+          <section
+            className="pwa-force-card"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="pwa-force-title"
+            aria-describedby="pwa-force-description"
+          >
+            <p className="pwa-force-kicker">Обязательное обновление</p>
+            <h2 id="pwa-force-title">AnHub нужно обновить</h2>
+            <div id="pwa-force-description">{details}</div>
+            {actions}
+          </section>
+        </div>
+      );
+    }
+    return (
+      <section
+        className="pwa-update-prompt pwa-force-banner"
+        role="alert"
+        aria-live="polite"
+        data-testid="pwa-force-banner"
+        data-state="force-deferred"
+      >
+        <div className="pwa-update-text">
+          <strong>Нужно обязательное обновление AnHub</strong>
+          <span>
+            {policyReasonLabel(force.decision.reason)}. Сейчас {identity.version}, {required}.
+            {forceBlock ? ` ${forceBlock}` : ''}
+            {forceDismissed === forceKey
+              ? ' Офлайн-каталог доступен, серверные разделы — после обновления.'
+              : ''}
+          </span>
+          {forceError ? <span className="error">{forceError}</span> : null}
+        </div>
+        <div className="pwa-update-actions">
+          <button
+            type="button"
+            className="btn btn-primary btn-small"
+            disabled={busy || downloading}
+            data-testid="pwa-force-update"
+            onClick={() => {
+              setForceDismissed(null);
+              void forceUpdate();
+            }}
+          >
+            {canRollback ? 'Вернуть предыдущую' : 'Обновить'}
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-small"
+            disabled={busy}
+            onClick={() => { void retryPolicy(); }}
+          >
+            Проверить снова
+          </button>
+        </div>
+      </section>
+    );
+  }
 
   const available = state?.available;
   const ready = Boolean(available?.ready) || waitingRouter;

@@ -149,6 +149,34 @@ export function buildReleaseManifest(bundle, publicDir, meta) {
   };
 }
 
+function escapeAttribute(value) {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
+
+/**
+ * Идентичность активной генерации в index.html (этап 3): вкладка заявляет
+ * backend policy свою сборку, а не network manifest pending-обновления.
+ * Meta ставится до финального хэша index в manifest, поэтому SW проверяет
+ * именно байты с идентичностью.
+ */
+export function injectClientIdentity(html, manifest) {
+  const identity = {
+    version: manifest.version,
+    buildId: manifest.buildId,
+    channel: manifest.channel,
+    apiContract: manifest.apiContract,
+    schemas: manifest.schemas,
+  };
+  const meta = `<meta name="anhub-client-identity" content="${escapeAttribute(JSON.stringify(identity))}">`;
+  if (html.includes('name="anhub-client-identity"')) return html;
+  if (html.includes('</head>')) return html.replace('</head>', `${meta}</head>`);
+  return `${meta}${html}`;
+}
+
 // Vite-плагин: emit release-manifest.json в generateBundle post, когда
 // известны все чанки и ассеты, включая index.html со splash.
 export function releaseManifestPlugin(meta, publicDir) {
@@ -159,6 +187,23 @@ export function releaseManifestPlugin(meta, publicDir) {
       order: 'post',
       handler(_options, bundle) {
         const manifest = buildReleaseManifest(bundle, publicDir, meta);
+        const index = bundle['index.html'];
+        if (index?.type === 'asset' && index.source !== undefined) {
+          const html = typeof index.source === 'string'
+            ? index.source
+            : Buffer.from(index.source).toString('utf8');
+          const injected = injectClientIdentity(html, manifest);
+          if (injected !== html) {
+            index.source = injected;
+            const asset = manifest.assets.find((item) => item.path === '/index.html');
+            if (asset) {
+              const previousSize = asset.size;
+              asset.sha256 = sha256Hex(injected);
+              asset.size = Buffer.byteLength(injected);
+              manifest.packages.core.size += asset.size - previousSize;
+            }
+          }
+        }
         this.emitFile({
           type: 'asset',
           fileName: 'release-manifest.json',

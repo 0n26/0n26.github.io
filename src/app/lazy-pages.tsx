@@ -122,3 +122,5 @@ export const RecommendationsPage = lazyPage('рекомендации', () =>
   import('../pages/Recommendations').then((m) => m.RecommendationsPage));
 export const AdminReportsPage = lazyPage('жалобы', () =>
   import('../pages/AdminReports').then((m) => m.AdminReportsPage));
+export const AdminVersionsPage = lazyPage('версии', () =>
+  import('../pages/AdminVersions').then((m) => m.AdminVersionsPage));

@@ -16,7 +16,7 @@ import { NotFoundPage } from '../pages/Empty';
 // Тяжёлые разделы — ленивыми чанками (бюджет главного чанка), см. lazy-pages.
 import {
   AboutPage, AdminCatalogPage, AdminMatchingPage, AdminOverviewPage,
-  AdminPeoplePage, AdminReportsPage, AdminSystemPage, ChangelogPage, DiscordCallbackPage,
+  AdminPeoplePage, AdminReportsPage, AdminSystemPage, AdminVersionsPage, ChangelogPage, DiscordCallbackPage,
   FeedPage, InventoryPage, LoginPage, MarketPage, MemberProfilePage, MembersPage,
   ProfilePage, RecommendationsPage, RegisterPage, ShopPage, ShikimoriCallbackPage,
 } from './lazy-pages';
@@ -373,6 +373,7 @@ export function App() {
         {path === '/admin/people' && <AdminPeoplePage />}
         {path === '/admin/reports' && <AdminReportsPage />}
         {path === '/feed' && <FeedPage />}
+        {path === '/admin/versions' && <AdminVersionsPage />}
         {path === '/admin/system' && <AdminSystemPage />}
         {path === '/members' && <MembersPage />}
         {path === '/members/:id' && memberId !== null && <MemberProfilePage memberId={memberId} />}

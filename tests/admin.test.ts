@@ -56,9 +56,9 @@ afterEach(() => {
 describe('матрица видимости разделов по ролям', () => {
   it('developer видит всё, admin — без системы', () => {
     expect(visibleAdminSections('developer').map((s) => s.id))
-      .toEqual(['overview', 'catalog', 'matching', 'people', 'reports', 'system']);
+      .toEqual(['overview', 'catalog', 'matching', 'people', 'reports', 'versions', 'system']);
     expect(visibleAdminSections('admin').map((s) => s.id))
-      .toEqual(['overview', 'catalog', 'matching', 'people', 'reports']);
+      .toEqual(['overview', 'catalog', 'matching', 'people', 'reports', 'versions']);
   });
 
   it('moderator видит очередь, людей и жалобы, member — ничего', () => {
@@ -82,6 +82,10 @@ describe('матрица видимости разделов по ролям', (
     expect(canAccessAdminSection('admin', 'reports')).toBe(true);
     expect(canAccessAdminSection('developer', 'reports')).toBe(true);
     expect(canAccessAdminSection('member', 'reports')).toBe(false);
+    expect(canAccessAdminSection('developer', 'versions')).toBe(true);
+    expect(canAccessAdminSection('admin', 'versions')).toBe(true);
+    expect(canAccessAdminSection('moderator', 'versions')).toBe(false);
+    expect(canAccessAdminSection('member', 'versions')).toBe(false);
   });
 
   it('домашний раздел: moderator уходит в очередь, member — null', () => {
@@ -132,7 +136,7 @@ describe('маршруты админки', () => {
   it('новые разделы и алиасы матчатся, мусор — 404', () => {
     for (const path of [
       '/admin', '/admin/overview', '/admin/catalog', '/admin/matching',
-      '/admin/queue', '/admin/people', '/admin/system', '/admin/analytics',
+      '/admin/queue', '/admin/people', '/admin/versions', '/admin/system', '/admin/analytics',
     ]) {
       expect(matchRoute(path)).toBe(path);
       expect(matchRoute(`${path}/`)).toBe(path);
@@ -142,6 +146,7 @@ describe('маршруты админки', () => {
     expect(titleFor('/admin/overview')).toContain('Обзор');
     expect(titleFor('/admin/people')).toContain('Люди');
     expect(titleFor('/admin/system')).toContain('Система');
+    expect(titleFor('/admin/versions')).toContain('Версии');
     expect(titleFor('/admin/matching')).toContain('Очередь');
   });
 });
