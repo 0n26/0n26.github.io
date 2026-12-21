@@ -61,6 +61,34 @@ export function resolveImpact(title, body = '') {
   };
 }
 
+/**
+ * Trailer squash-коммита: классификация фиксируется при merge и после
+ * него не дрейфует от правок описания PR. Причина override — соседним
+ * trailer'ом одной строкой.
+ */
+export function impactTrailer({ impact, overrideReason }) {
+  if (!IMPACTS.includes(impact)) throw new Error(`Неизвестный impact: ${impact}`);
+  const lines = [`Release-Impact: ${impact}`];
+  if (overrideReason) {
+    lines.push(`Release-Impact-Override: ${overrideReason.replace(/\s+/g, ' ').trim()}`);
+  }
+  return lines.join('\n');
+}
+
+/** Тело squash-коммита: описание PR плюс trailer в конце. */
+export function squashBody(body, result) {
+  const text = (body ?? '').replaceAll('\r\n', '\n').trimEnd();
+  return `${text ? `${text}\n\n` : ''}${impactTrailer(result)}\n`;
+}
+
+/** Impact из trailer'а коммита; trailer'а нет — null (старая история). */
+export function parseImpactTrailer(message) {
+  const matches = [...(message ?? '').matchAll(/^Release-Impact:[ \t]*(none|patch|minor|major)[ \t]*$/gm)];
+  if (!matches.length) return null;
+  const reason = /^Release-Impact-Override:[ \t]*(\S[^\n]*)$/m.exec(message)?.[1].trim() ?? null;
+  return { impact: matches.at(-1)[1], overrideReason: reason };
+}
+
 if (import.meta.main) {
   const [mode] = process.argv.slice(2);
   if (mode !== 'check') throw new Error('Укажите check (PR_TITLE и PR_BODY в окружении).');
@@ -69,4 +97,12 @@ if (import.meta.main) {
     `release impact: ${result.impact} (по типу: ${result.default}` +
       `${result.overrideReason ? `, override: ${result.overrideReason}` : ''})`,
   );
+  // Для auto-merge: trailer собирается из этих значений, причина — base64,
+  // чтобы произвольный текст не ломал формат outputs.
+  if (process.env.GITHUB_OUTPUT) {
+    const { appendFileSync } = await import('node:fs');
+    appendFileSync(process.env.GITHUB_OUTPUT,
+      `impact=${result.impact}\n` +
+      `impact_override_b64=${Buffer.from(result.overrideReason ?? '').toString('base64')}\n`);
+  }
 }

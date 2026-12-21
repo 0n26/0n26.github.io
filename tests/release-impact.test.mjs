@@ -77,3 +77,29 @@ describe('override impact только с причиной', () => {
     expect(() => resolveImpact('feat: поиск', text)).toThrow(/Override/);
   });
 });
+
+import { impactTrailer, parseImpactTrailer, squashBody } from '../scripts/release-impact.mjs';
+
+describe('trailer impact в squash-коммите', () => {
+  it('записывается и читается обратно без потери, с причиной override', () => {
+    const body = squashBody('## Изменения\n\nПоиск быстрее.', {
+      impact: 'patch', overrideReason: 'существующий сценарий,\nновой возможности нет',
+    });
+    expect(body).toContain('Release-Impact: patch\nRelease-Impact-Override: существующий сценарий, новой возможности нет\n');
+    expect(parseImpactTrailer(body)).toEqual({
+      impact: 'patch', overrideReason: 'существующий сценарий, новой возможности нет',
+    });
+  });
+
+  it('без override trailer один, пустое тело PR не ломает формат', () => {
+    expect(impactTrailer({ impact: 'none', overrideReason: null })).toBe('Release-Impact: none');
+    expect(parseImpactTrailer(squashBody('', { impact: 'minor', overrideReason: null })))
+      .toEqual({ impact: 'minor', overrideReason: null });
+  });
+
+  it('старый коммит без trailer даёт null, битый trailer не засчитывается', () => {
+    expect(parseImpactTrailer('feat: поиск (#1)\n\nОписание')).toBeNull();
+    expect(parseImpactTrailer('Release-Impact: huge')).toBeNull();
+    expect(() => impactTrailer({ impact: 'huge', overrideReason: null })).toThrow();
+  });
+});
