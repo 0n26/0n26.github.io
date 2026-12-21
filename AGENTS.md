@@ -154,6 +154,7 @@ Vite + Preact + TypeScript, Chakra UI 3 и Video.js React через `preact/com
   опечатки поверх вариантов ловит тот же fuzzy-проход по токенам),
   сортировка — кэшированный Intl.Collator. Ошибка проверки версии
   (500/офлайн) копию не ломает.
+  Полная PWA (ADR 0024, план PWA-PLAN.md в 0n26-rewrite): splash запуска inline CSS+SVG в `index.html` (тема, луна+play, fade 200 мс, 12 с ошибка, reduced motion), сборка публикует `release-manifest.json` (`scripts/release-manifest.mjs`: пакеты core/routes обязательные, player/scene3d необязательные, fonts обязательный; SHA-256/размеры, channel stable/beta из `ANHUB_CHANNEL`, apiContract и схемы из `src/app/schemas.ts`), шрифты только кириллица/латиница woff2 (`src/fonts.css`). Staging/SW-роутер, backend policy и онбординг — следующие этапы, в этап 1 не смешивать.
   Service worker (этап 4) кэширует оболочку с precache хешированных ассетов, страницы офлайн-каталога
   (только allowlist GET каталога с Authorization, network-first с таймаутом, без TTL и без очистки при
   выходе, ключ без токена; version/snapshot не перехватывает) и постеры (`anhub-posters-v1`,

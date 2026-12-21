@@ -3,6 +3,8 @@ import { fileURLToPath } from 'node:url';
 import preact from '@preact/preset-vite';
 import { normalizePath } from 'vite';
 import { defineConfig } from 'vitest/config';
+import { releaseManifestPlugin } from './scripts/release-manifest.mjs';
+import { API_CONTRACT, SCHEMA_VERSIONS } from './src/app/schemas.ts';
 
 // Зеркальная сборка: dist содержит _redirects для Cloudflare Pages и 404.html
 // (копию index.html) для GitHub Pages. Важно: на Cloudflare 404.html деплоить нельзя,
@@ -39,6 +41,18 @@ export default defineConfig({
   define: { __ANHUB_VERSION__: JSON.stringify(appVersion) },
   plugins: [
     preact(),
+    // Release manifest PWA (ADR 0024): пакеты/хэши/канал каждой сборки.
+    // beta ставит preview-сборка CI (ANHUB_CHANNEL=beta), зеркала — stable.
+    releaseManifestPlugin({
+      version: appVersion,
+      buildId: process.env.ANHUB_BUILD_ID || process.env.GITHUB_SHA || undefined,
+      channel: process.env.ANHUB_CHANNEL === 'beta' ? 'beta' : 'stable',
+      builtAt: process.env.SOURCE_DATE_EPOCH
+        ? new Date(Number(process.env.SOURCE_DATE_EPOCH) * 1000).toISOString()
+        : new Date().toISOString(),
+      apiContract: API_CONTRACT,
+      schemas: { ...SCHEMA_VERSIONS },
+    }, fileURLToPath(new URL('./public/', import.meta.url))),
     {
       name: mirrorFallback.name,
       apply: 'build' as const,

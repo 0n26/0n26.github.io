@@ -1,6 +1,5 @@
 import { render } from 'preact';
-import '@fontsource-variable/inter';
-import '@fontsource/unbounded/600.css';
+import './fonts.css';
 import { App } from './app/App';
 import { SW_UPDATE_TIMER_MS, shouldCheckSwUpdate } from './app/sw-update';
 import './styles.css';
