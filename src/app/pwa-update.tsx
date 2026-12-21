@@ -57,6 +57,7 @@ export interface PwaSwState {
 
 const DISMISSED_KEY = 'anhub.pwa.dismissed';
 const LAST_CHECK_KEY = 'anhub.pwa.lastCheckAt';
+const FORCE_DISMISSED_KEY = 'anhub.pwa.forceDismissed';
 
 type EditableField = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 const fieldBaselines = new WeakMap<EditableField, string>();
@@ -237,7 +238,16 @@ export function PwaUpdatePrompt() {
   const [appliedElsewhere, setAppliedElsewhere] = useState(false);
   const [busy, setBusy] = useState(false);
   const [policyCheck, setPolicyCheck] = useState<ClientPolicyCheck | null>(null);
-  const [forceDismissed, setForceDismissed] = useState<string | null>(null);
+  const [forceDismissed, setForceDismissedState] = useState<string | null>(() => {
+    try { return sessionStorage.getItem(FORCE_DISMISSED_KEY); } catch { return null; }
+  });
+  const setForceDismissed = (value: string | null) => {
+    setForceDismissedState(value);
+    try {
+      if (value) sessionStorage.setItem(FORCE_DISMISSED_KEY, value);
+      else sessionStorage.removeItem(FORCE_DISMISSED_KEY);
+    } catch { /* офлайн-каталог доступен и без storage */ }
+  };
   const [forceBlock, setForceBlock] = useState<string | null>(null);
   const [forceError, setForceError] = useState<string | null>(null);
   const registrationRef = useRef<ServiceWorkerRegistration | null>(null);
