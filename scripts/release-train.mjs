@@ -117,6 +117,193 @@ export function freezeFromGit({ frozenSha, baseTag = null, now, stageReady = fal
   return freezeAccumulation({ baseTag: base.tag, frozenSha, changes, now, stageReady });
 }
 
+// --- Машина состояний, очередь и ledger (0N2-276) ---
+
+export const TRAIN_STATES = [
+  'frozen', 'gating', 'ready-for-release', 'tagging', 'tagged',
+  'deploying', 'smoke', 'held', 'done',
+];
+
+const transitions = new Map([
+  ['frozen', new Map([['gate-start', 'gating']])],
+  ['gating', new Map([['gate-pass', 'ready-for-release'], ['gate-fail', 'held']])],
+  ['ready-for-release', new Map([['tag-start', 'tagging']])],
+  ['tagging', new Map([['tag-done', 'tagged'], ['tag-fail', 'held']])],
+  ['tagged', new Map([['deploy-start', 'deploying']])],
+  ['deploying', new Map([
+    ['mirror-done', 'deploying'], ['mirror-fail', 'deploying'],
+    ['retry', 'deploying'], ['deploy-done', 'smoke'],
+  ])],
+  ['smoke', new Map([['smoke-pass', 'done'], ['smoke-fail', 'held']])],
+  ['held', new Map([['refreeze', 'frozen'], ['retry', null]])],
+  ['done', new Map()],
+]);
+
+export function compareVersions(a, b) {
+  const pa = a.split('.').map(Number);
+  const pb = b.split('.').map(Number);
+  for (let i = 0; i < 3; i += 1) if (pa[i] !== pb[i]) return pa[i] - pb[i];
+  return 0;
+}
+
+/** Ledger — источник состояния релиза: snapshot заморозки плюс история. */
+export function createLedger(frozen, at = frozen.frozenAt) {
+  return {
+    ...frozen,
+    state: 'frozen',
+    tag: null,
+    mirrors: { cloudflare: 'pending', github: 'pending' },
+    failedMirror: null,
+    attempts: 0,
+    holdReason: null,
+    heldAt: null,
+    heldFrom: null,
+    previousCandidate: null,
+    history: [{ state: 'frozen', event: 'freeze', at, detail: frozen.trigger }],
+  };
+}
+
+function moved(ledger, state, event, at, detail, patch = {}) {
+  return {
+    ...ledger,
+    ...patch,
+    state,
+    history: [...ledger.history, { state, event, at, detail: detail ?? null }],
+  };
+}
+
+/**
+ * Переход машины состояний. Нелегальный переход — ошибка, а не тихий
+ * пропуск: релиз нельзя выпустить в обход gate, тега или зеркал.
+ * Красный gate удерживает релиз без тега, номер не сгорает: held
+ * хранит кандидата и причину, исправление идёт refreeze новым SHA.
+ * Частичный деплой не откатывается: mirror-done идемпотентен, retry
+ * продолжает тот же релиз с того же состояния.
+ */
+export function transition(ledger, event, { at, detail = null, mirror = null, tag = null, refrozen = null } = {}) {
+  if (!at) throw new Error('Переходу нужно время at.');
+  const allowed = transitions.get(ledger.state);
+  if (!allowed?.has(event)) {
+    throw new Error(`Переход ${event} из состояния ${ledger.state} запрещён.`);
+  }
+  if (event === 'mirror-done' || event === 'mirror-fail') {
+    if (!Object.hasOwn(ledger.mirrors, mirror ?? '')) {
+      throw new Error(`Неизвестное зеркало: ${mirror}`);
+    }
+    if (event === 'mirror-done' && ledger.mirrors[mirror] === 'done') return ledger;
+    const mirrors = { ...ledger.mirrors, [mirror]: event === 'mirror-done' ? 'done' : 'failed' };
+    return moved(ledger, 'deploying', event, at, mirror, {
+      mirrors,
+      failedMirror: event === 'mirror-fail' ? mirror : ledger.failedMirror === mirror ? null : ledger.failedMirror,
+      attempts: event === 'mirror-fail' ? ledger.attempts + 1 : ledger.attempts,
+    });
+  }
+  if (event === 'deploy-done') {
+    const pending = Object.entries(ledger.mirrors).filter(([, v]) => v !== 'done').map(([k]) => k);
+    if (pending.length) throw new Error(`Деплой не завершён, зеркала не готовы: ${pending.join(', ')}`);
+  }
+  if (event === 'tag-done') {
+    if (tag !== `v${ledger.candidate}`) {
+      throw new Error(`Тег ${tag} не соответствует кандидату v${ledger.candidate}.`);
+    }
+    return moved(ledger, 'tagged', event, at, tag, { tag });
+  }
+  if (event === 'gate-fail' || event === 'tag-fail' || event === 'smoke-fail') {
+    if (!detail) throw new Error('Удержание релиза требует причину.');
+    return moved(ledger, 'held', event, at, detail, {
+      holdReason: detail, heldAt: at, heldFrom: ledger.state,
+    });
+  }
+  if (event === 'refreeze') {
+    if (ledger.tag) throw new Error('После тега refreeze запрещён: номер уже выпущен.');
+    if (!refrozen || refrozen.baseTag !== ledger.baseTag) {
+      throw new Error('Refreeze требует новый snapshot от того же базового тега.');
+    }
+    return moved(createLedger(refrozen, at), 'frozen', event, at,
+      refrozen.candidate === ledger.candidate ? 'тот же кандидат' : `кандидат пересчитан ${ledger.candidate} -> ${refrozen.candidate}`,
+      {
+        previousCandidate: refrozen.candidate === ledger.candidate ? ledger.previousCandidate : ledger.candidate,
+        history: [...ledger.history, { state: 'frozen', event, at, detail: refrozen.frozenSha }],
+      });
+  }
+  if (event === 'retry') {
+    if (ledger.state === 'held') {
+      if (ledger.heldFrom === 'gating') {
+        throw new Error('После красного gate нужен refreeze новым SHA, а не retry того же набора.');
+      }
+      return moved(ledger, ledger.heldFrom, event, at, detail, {
+        holdReason: null, heldAt: null, heldFrom: null, attempts: ledger.attempts + 1,
+      });
+    }
+    return moved(ledger, 'deploying', event, at, detail, { attempts: ledger.attempts + 1 });
+  }
+  const next = allowed.get(event);
+  return moved(ledger, next, event, at, detail,
+    event === 'gate-pass' ? { holdReason: null, heldAt: null, heldFrom: null } : {});
+}
+
+/** Монотонность: кандидат строго новее базы и текущего production. */
+export function assertMonotonic(ledger, productionVersion) {
+  if (compareVersions(ledger.candidate, ledger.baseVersion) <= 0) {
+    throw new Error(`Кандидат ${ledger.candidate} не новее базы ${ledger.baseVersion}.`);
+  }
+  if (productionVersion && compareVersions(ledger.candidate, productionVersion) <= 0) {
+    throw new Error(
+      `Кандидат ${ledger.candidate} не новее production ${productionVersion}: ` +
+      'деплой назад возможен только явным rollback.',
+    );
+  }
+  return ledger;
+}
+
+/**
+ * Единая очередь production-релизов: один активный, остальные ждут по
+ * порядку. Повторный триггер того же накопления (тот же
+ * idempotencyKey) — дубликат, а не второй релиз.
+ */
+export function enqueueRelease(queue, ledger) {
+  const known = [queue.active, ...queue.waiting].filter(Boolean);
+  if (known.some((item) => item.idempotencyKey === ledger.idempotencyKey)) {
+    return { queue, duplicate: true };
+  }
+  if (!queue.active) return { queue: { active: ledger, waiting: queue.waiting }, duplicate: false };
+  return { queue: { active: queue.active, waiting: [...queue.waiting, ledger] }, duplicate: false };
+}
+
+export function completeActive(queue) {
+  if (!queue.active) throw new Error('Очередь пуста: завершать нечего.');
+  if (queue.active.state !== 'done') {
+    throw new Error(`Активный релиз в состоянии ${queue.active.state}, а не done.`);
+  }
+  const [next = null, ...waiting] = queue.waiting;
+  return { active: next, waiting };
+}
+
+export function holdAgeMs(ledger, now) {
+  return ledger.heldAt ? Math.max(0, Date.parse(now) - Date.parse(ledger.heldAt)) : 0;
+}
+
+/** Человекочитаемый ledger для summary workflow и отчёта. */
+export function renderTrainLedger(ledger, now) {
+  const lines = [
+    `## Release train ${ledger.candidate}`,
+    '',
+    `- Состояние: ${ledger.state}, база: ${ledger.baseTag}, триггер: ${ledger.trigger}`,
+    `- Замороженный SHA: \`${ledger.frozenSha}\`, набор: ${ledger.userCount} пользовательских, ${ledger.noneCount} none`,
+    `- Тег: ${ledger.tag ?? 'нет'}, зеркала: cloudflare=${ledger.mirrors.cloudflare}, github=${ledger.mirrors.github}, попыток retry: ${ledger.attempts}`,
+  ];
+  if (ledger.state === 'held') {
+    lines.push(`- Удержан: ${ledger.holdReason} (возраст ${Math.floor(holdAgeMs(ledger, now) / 60000)} мин, номер не сгорел)`);
+  }
+  if (ledger.previousCandidate) lines.push(`- Кандидат пересчитан: ${ledger.previousCandidate} -> ${ledger.candidate}`);
+  lines.push('', '| Состояние | Событие | Время | Детали |', '|---|---|---|---|');
+  for (const row of ledger.history) {
+    lines.push(`| ${row.state} | ${row.event} | ${row.at} | ${row.detail ?? ''} |`);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+
 if (import.meta.main) {
   const [mode, ...args] = process.argv.slice(2);
   const option = (name, fallback = null) => {
@@ -132,6 +319,10 @@ if (import.meta.main) {
       stageReady: args.includes('--stage-ready'),
     });
     console.log(JSON.stringify(frozen, null, 2));
+  } else if (mode === 'render') {
+    const { readFileSync } = await import('node:fs');
+    const ledger = JSON.parse(readFileSync(option('--file'), 'utf8'));
+    console.log(renderTrainLedger(ledger, option('--now', new Date().toISOString())));
   } else {
     throw new Error('Укажите freeze [--sha SHA] [--base-tag vX.Y.Z] [--stage-ready] [--now ISO].');
   }
