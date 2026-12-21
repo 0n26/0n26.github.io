@@ -142,7 +142,13 @@ jobs:
         if: needs.changes.outputs.code == 'true'
         run: npm run check
 
-  preview:
+  # Preview разделён на две job ради секретов: build исполняет код PR
+  # (npm ci, сборка) и потому не получает Cloudflare секретов и
+  # environment; готовая сборка передаётся артефактом. Deploy код PR не
+  # скачивает и не исполняет — только артефакт и wrangler с секретами
+  # environment cloudflare-preview. Правило сторожит
+  # tests/ci-workflow.test.ts.
+  preview-build:
     needs: [changes, verify]
     # Preview — только когда PR меняет сайт: docs, тесты и workflow
     # интерфейс не меняют, деплоить им нечего.
@@ -154,15 +160,6 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-      pull-requests: write
-    # Preview общий (beta): только этот origin разрешён gateway
-    # для CORS и OAuth callback, per-PR домен логин и каталог не даст.
-    concurrency:
-      group: preview-beta
-      cancel-in-progress: false
-    environment:
-      name: cloudflare-preview
-      url: https://beta.0n26.pages.dev
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -179,6 +176,58 @@ jobs:
           npm run build:cloudflare
           test ! -e .cloudflare-dist/404.html
           test ! -e .cloudflare-dist/catalog-index.json
+      - name: Upload preview build artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: preview-${{ github.event.pull_request.head.sha }}
+          path: .cloudflare-dist
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 1
+
+  preview-deploy:
+    # Имя чека — preview: он обязательный в защите main, переименование
+    # job без смены защиты заблокировало бы merge всех PR.
+    name: preview
+    needs: [changes, verify, preview-build]
+    # Те же условия, что у build: skipped build (site=false, draft, форк)
+    # законно пропускает и deploy, авто-merge это не блокирует.
+    if: >-
+      needs.changes.outputs.site == 'true' &&
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    # Preview общий (beta): только этот origin разрешён gateway
+    # для CORS и OAuth callback, per-PR домен логин и каталог не даст.
+    concurrency:
+      group: preview-beta
+      cancel-in-progress: false
+    environment:
+      name: cloudflare-preview
+      url: https://beta.0n26.pages.dev
+    steps:
+      # Без checkout: в этой job с секретами код PR не появляется вовсе,
+      # деплоится только артефакт сборки из preview-build.
+      - name: Download preview build artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: preview-${{ github.event.pull_request.head.sha }}
+          path: .cloudflare-dist
+      - name: Check downloaded preview artifact
+        run: |
+          test -f .cloudflare-dist/index.html
+          test ! -e .cloudflare-dist/404.html
+          test ! -e .cloudflare-dist/catalog-index.json
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          # Без checkout файла .nvmrc нет: версия дублирует .nvmrc и
+          # нужна только wrangler.
+          node-version: 24
       - name: Deploy PR head to Cloudflare Pages preview
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -223,15 +272,17 @@ jobs:
           fi
 
   auto-merge:
-    needs: [changes, verify, preview]
-    # always(): preview законно skipped для PR без изменений сайта, и это
-    # не должно блокировать merge. Красный verify, красный preview,
+    needs: [changes, verify, preview-build, preview-deploy]
+    # always(): preview build/deploy законно skipped для PR без изменений
+    # сайта, и это не должно блокировать merge. Красный verify, красный
+    # preview build или deploy,
     # draft, форк, automation-ветка и метка no-auto-merge по-прежнему
     # останавливают авто-merge.
     if: >-
       always() &&
       needs.verify.result == 'success' &&
-      (needs.preview.result == 'success' || needs.preview.result == 'skipped') &&
+      (needs.preview-build.result == 'success' || needs.preview-build.result == 'skipped') &&
+      (needs.preview-deploy.result == 'success' || needs.preview-deploy.result == 'skipped') &&
       github.event.pull_request.draft == false &&
       github.event.pull_request.user.login == '0n26' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
