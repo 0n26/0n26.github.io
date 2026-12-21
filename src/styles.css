@@ -1902,6 +1902,43 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
 .card-drop-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .card-drop-close { min-width: 44px; padding: 8px; }
 
+/* Prompt обновления PWA: готовность/прогресс/ошибка менеджера версий.
+   Тот же визуальный язык, что тост карточки; на мобильном — над нижней
+   навигацией, кнопки не ниже 44px, прогресс без анимации при reduced motion. */
+.pwa-update-prompt {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px)); z-index: 81;
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+  width: min(560px, calc(100vw - 32px)); box-sizing: border-box;
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--accent); border-radius: 16px; padding: 14px 18px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, .25);
+}
+.pwa-update-prompt[data-state="error"] { border-color: var(--danger, #C0392B); }
+.pwa-update-text { display: flex; flex-direction: column; gap: 4px; flex: 1 1 260px; min-width: 0; }
+.pwa-update-text span { color: var(--muted); font-size: 14px; line-height: 1.45; }
+.pwa-update-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.pwa-update-actions .btn { min-height: 44px; }
+.pwa-update-progress {
+  height: 6px; border-radius: 999px; overflow: hidden;
+  background: var(--surface-muted); margin-top: 6px;
+}
+.pwa-update-progress span {
+  display: block; height: 100%; border-radius: 999px;
+  background: var(--accent); transition: width 200ms ease;
+}
+@media (max-width: 640px) {
+  .pwa-update-prompt {
+    left: 16px; right: 16px; transform: none; width: auto;
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+  }
+  .pwa-update-actions { width: 100%; }
+  .pwa-update-actions .btn { flex: 1 1 auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pwa-update-progress span { transition: none; }
+}
+
 @media (max-width: 640px) {
   .economy-head { grid-template-columns: 1fr; }
   .economy-balance { align-items: flex-start; }

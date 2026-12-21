@@ -26,6 +26,7 @@ import {
 } from './economy-header';
 import { displayNameOf } from './display-name';
 import { OfflineBanner } from '../ui/OfflineBanner';
+import type { ComponentType } from 'preact';
 import { MobileNav } from '../ui/MobileNav';
 import { InstallPrompt } from '../ui/InstallPrompt';
 
@@ -303,6 +304,19 @@ function Footer() {
   );
 }
 
+/** Prompt обновления PWA: ленивый чанк менеджера версий после рендера. */
+function LazyPwaUpdatePrompt() {
+  const [Prompt, setPrompt] = useState<ComponentType | null>(null);
+  useEffect(() => {
+    let alive = true;
+    import('./pwa-update')
+      .then((mod) => { if (alive) setPrompt(() => mod.PwaUpdatePrompt); })
+      .catch(() => { /* без менеджера приложение работает, SW обновится при запуске */ });
+    return () => { alive = false; };
+  }, []);
+  return Prompt ? <Prompt /> : null;
+}
+
 export function App() {
   const { path, animeId, memberId } = useRoute();
   const [theme, setTheme] = useState<ThemeChoice>(() => loadThemeChoice());
@@ -375,6 +389,7 @@ export function App() {
         {path === null && <NotFoundPage />}
       </div>
       <CardDropToast />
+      <LazyPwaUpdatePrompt />
       <Footer />
       <MobileNav path={path} />
     </ChakraProvider>

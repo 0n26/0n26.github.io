@@ -1,4 +1,6 @@
-// Чистые правила service worker-а AnHub (этап 4, PWA и офлайн-каталог).
+// Чистые правила service worker-а AnHub: стабильный роутер полной PWA
+// (ADR 0024, этап 2), офлайн-каталог и постеры. Ядро поколений —
+// src/app/pwa-core.ts, здесь каталог/постеры и реэкспорт констант роутера.
 //
 // public/sw.js — статический файл без сборки, импортировать этот модуль он
 // не может, поэтому константы и регулярки продублированы там вручную.
@@ -21,7 +23,9 @@
 //   подменяются. Весь каталог целиком и контроль его версии — IndexedDB
 //   клиента (src/app/catalog-cache.ts), SW хранит страницы и постеры.
 
-/** Кэш оболочки: версионируется, старые версии сносит activate. */
+/** Legacy-кэш оболочки до поколений: источник переноса ассетов по хэшу,
+ * сносится, когда есть предыдущая генерация. Новые версии живут в
+ * anhub-gen-<buildId> (pwa-core.ts), указатель — anhub-pwa-meta-v1. */
 export const SHELL_CACHE = 'anhub-shell-v2';
 export const SHELL_CACHE_PREFIX = 'anhub-shell-';
 /**
@@ -344,3 +348,15 @@ export function planPosterEviction(entries: PosterCacheEntry[]): string[] {
 export function isStalePosterCache(name: string): boolean {
   return name.startsWith(POSTER_CACHE_PREFIX) && name !== POSTER_CACHE;
 }
+
+// ---------------------------------------------------------------------------
+// Роутер поколений (ADR 0024): константы ядра, продублированные в sw.js.
+// ---------------------------------------------------------------------------
+export {
+  PWA_META_CACHE,
+  PWA_GENERATION_CACHE_PREFIX,
+  PWA_POINTER_PATH,
+  PWA_MANIFEST_PATH,
+  PWA_BOOT_MAX_ATTEMPTS,
+  PWA_DOWNLOAD_CONCURRENCY,
+} from './pwa-core';
