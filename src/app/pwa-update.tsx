@@ -12,13 +12,17 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import {
   PWA_BROADCAST_CHANNEL,
   PWA_LOCK_NAME,
+  PWA_TAB_LOCK_ELECTION_MS,
   PWA_TAB_LOCK_KEY,
   PWA_TAB_LOCK_TTL_MS,
   SAFE_POINT_MESSAGES,
   canAcquireTabLock,
   downloadProgress,
   formatBytes,
+  heartbeatTabLock,
+  parseTabLockRecord,
   safePointBlock,
+  tabLockWinner,
   type SafePointSignals,
   type TabLockRecord,
 } from './pwa-core';
@@ -160,21 +164,39 @@ export function collectSafePointSignals(doc: Document = document): SafePointSign
 
 function readTabLock(): TabLockRecord | null {
   try {
-    const raw = localStorage.getItem(PWA_TAB_LOCK_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as TabLockRecord;
-    return typeof parsed.owner === 'string' && typeof parsed.expiresAt === 'number'
-      ? parsed
-      : null;
+    return parseTabLockRecord(localStorage.getItem(PWA_TAB_LOCK_KEY));
   } catch {
     return null;
   }
 }
 
+function tabLockIntentKey(owner: string): string {
+  return `${PWA_TAB_LOCK_KEY}.${owner}`;
+}
+
+/** Все intent-записи выборов; просроченные чужие прибираются по пути. */
+function readTabLockIntents(now: number): TabLockRecord[] {
+  const records: TabLockRecord[] = [];
+  try {
+    const stale: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith(`${PWA_TAB_LOCK_KEY}.`)) continue;
+      const record = parseTabLockRecord(localStorage.getItem(key));
+      if (!record) continue;
+      if (record.expiresAt <= now) stale.push(key);
+      else records.push(record);
+    }
+    for (const key of stale) localStorage.removeItem(key);
+  } catch { /* localStorage недоступен: SW всё равно сериализует staging */ }
+  return records;
+}
+
 /**
- * Лидерство одной вкладки: Web Locks, где есть; иначе localStorage-lock с
- * heartbeat. Не лидер — операция пропускается, состояние придёт
- * broadcast-ом от SW и лидера.
+ * Лидерство одной вкладки: Web Locks, где есть; иначе выборы через
+ * intent-записи localStorage (см. pwa-core): одновременный захват даёт
+ * одного лидера, heartbeat чужой lock не перезаписывает. Не лидер —
+ * операция пропускается, состояние придёт broadcast-ом от SW и лидера.
  */
 export async function withLeaderLock(owner: string, fn: () => Promise<void>): Promise<boolean> {
   const locks = (navigator as Navigator & {
@@ -193,22 +215,56 @@ export async function withLeaderLock(owner: string, fn: () => Promise<void>): Pr
       return true;
     });
   }
-  if (!canAcquireTabLock(readTabLock(), owner, Date.now())) return false;
-  const write = () => {
+  const startedAt = Date.now();
+  // Claim предыдущей версии: живой чужой общий lock уважаем сразу.
+  if (!canAcquireTabLock(readTabLock(), owner, startedAt)) return false;
+  const intentKey = tabLockIntentKey(owner);
+  const intent: TabLockRecord = {
+    owner, startedAt, expiresAt: startedAt + PWA_TAB_LOCK_TTL_MS,
+  };
+  try {
+    localStorage.setItem(intentKey, JSON.stringify(intent));
+  } catch {
+    // Без localStorage выборов нет: SW сериализует staging сам.
+    await fn();
+    return true;
+  }
+  await new Promise((resolve) => {
+    window.setTimeout(resolve, PWA_TAB_LOCK_ELECTION_MS);
+  });
+  const now = Date.now();
+  const winner = tabLockWinner(readTabLockIntents(now), now);
+  const legacyClaim = readTabLock();
+  if (winner?.owner !== owner
+    || !canAcquireTabLock(legacyClaim, owner, now)) {
+    try { localStorage.removeItem(intentKey); } catch { /* noop */ }
+    return false;
+  }
+  const writeClaim = () => {
     try {
       localStorage.setItem(PWA_TAB_LOCK_KEY, JSON.stringify({
-        owner, expiresAt: Date.now() + PWA_TAB_LOCK_TTL_MS,
+        owner, startedAt, expiresAt: Date.now() + PWA_TAB_LOCK_TTL_MS,
       } satisfies TabLockRecord));
-    } catch { /* localStorage недоступен: SW всё равно сериализует staging */ }
+    } catch { /* noop */ }
   };
-  write();
-  const heartbeat = window.setInterval(write, PWA_TAB_LOCK_TTL_MS / 3);
+  writeClaim();
+  const heartbeat = window.setInterval(() => {
+    try {
+      const own = heartbeatTabLock(
+        parseTabLockRecord(localStorage.getItem(intentKey)), owner, Date.now(),
+      );
+      if (own) localStorage.setItem(intentKey, JSON.stringify(own));
+      // Общий claim продлеваем, только пока он наш.
+      if (readTabLock()?.owner === owner) writeClaim();
+    } catch { /* noop */ }
+  }, PWA_TAB_LOCK_TTL_MS / 3);
   try {
     await fn();
     return true;
   } finally {
     window.clearInterval(heartbeat);
     try {
+      localStorage.removeItem(intentKey);
       if (readTabLock()?.owner === owner) localStorage.removeItem(PWA_TAB_LOCK_KEY);
     } catch { /* noop */ }
   }

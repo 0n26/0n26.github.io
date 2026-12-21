@@ -372,11 +372,40 @@ export const SAFE_POINT_MESSAGES: Record<Exclude<SafePointBlock, null>, string> 
 };
 
 /**
- * Fallback-лидерство без Web Locks: запись в localStorage с владельцем и
- * сроком. Захватить можно свободный/просроченный/свой lock; чужой живой —
- * нельзя. Одна вкладка качает и применяет, остальные только слушают.
+ * Fallback-лидерство без Web Locks. Один общий ключ localStorage гонку
+ * не решает: две вкладки одновременно видят его свободным и обе пишут
+ * себя. Поэтому каждая вкладка пишет intent в свой ключ
+ * anhub.pwa.lock.<owner>, ждёт окно выборов и побеждает самая ранняя
+ * живая запись (startedAt, затем owner для детерминированности).
+ * Общий ключ anhub.pwa.lock сохраняется как claim победителя для
+ * вкладок предыдущей версии, которые intent-ключи не знают.
  */
-export interface TabLockRecord { owner: string; expiresAt: number }
+export interface TabLockRecord {
+  owner: string;
+  startedAt: number;
+  expiresAt: number;
+}
+
+export function parseTabLockRecord(raw: string | null): TabLockRecord | null {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as Partial<TabLockRecord>;
+    if (typeof value.owner !== 'string' || !value.owner
+      || typeof value.expiresAt !== 'number'
+      || !Number.isFinite(value.expiresAt)) return null;
+    return {
+      owner: value.owner,
+      // Записи предыдущей версии startedAt не несут: срок минус TTL.
+      startedAt: typeof value.startedAt === 'number'
+        && Number.isFinite(value.startedAt)
+        ? value.startedAt
+        : value.expiresAt - PWA_TAB_LOCK_TTL_MS,
+      expiresAt: value.expiresAt,
+    };
+  } catch {
+    return null;
+  }
+}
 
 export function canAcquireTabLock(
   current: TabLockRecord | null,
@@ -388,8 +417,36 @@ export function canAcquireTabLock(
   return current.expiresAt <= now;
 }
 
+/** Победитель выборов среди intent-записей: самая ранняя живая. */
+export function tabLockWinner(
+  records: readonly (TabLockRecord | null)[],
+  now: number,
+): TabLockRecord | null {
+  const alive = records.filter(
+    (record): record is TabLockRecord => Boolean(record && record.expiresAt > now),
+  );
+  alive.sort((a, b) => a.startedAt - b.startedAt
+    || a.owner.localeCompare(b.owner));
+  return alive[0] ?? null;
+}
+
+/**
+ * Heartbeat продлевает только свой lock: чужой живой lock не
+ * перезаписывается, потерянный свой не воскресает.
+ */
+export function heartbeatTabLock(
+  current: TabLockRecord | null,
+  owner: string,
+  now: number,
+): TabLockRecord | null {
+  if (!current || current.owner !== owner) return null;
+  return { ...current, expiresAt: now + PWA_TAB_LOCK_TTL_MS };
+}
+
 export const PWA_TAB_LOCK_KEY = STORAGE_KEYS.tabLock;
 export const PWA_TAB_LOCK_TTL_MS = 30_000;
+/** Окно выборов fallback-lock: intent-ы одновременных вкладок видны всем. */
+export const PWA_TAB_LOCK_ELECTION_MS = 60;
 
 /** Человеческий размер дельты для prompt: КБ/МБ, без ложной точности. */
 export function formatBytes(bytes: number): string {
