@@ -44,6 +44,51 @@ describe('CI: только функциональные проверки', () =>
     expect(pkg.scripts.check).not.toMatch(/e2e|focus/);
   });
 
+  it('preview: build без Cloudflare секретов, deploy без checkout PR', () => {
+    const ci = workflowText().find(({ name }) => name === 'ci.yml')!.text;
+    // Секция job: от `  <id>:` до следующей job того же уровня.
+    const job = (id: string): string => {
+      const start = ci.indexOf(`\n  ${id}:\n`);
+      expect(start, id).toBeGreaterThanOrEqual(0);
+      const rest = ci.slice(start + 1);
+      const next = rest.search(/\n  [a-z][a-z0-9-]*:\n/);
+      return next === -1 ? rest : rest.slice(0, next);
+    };
+
+    // Build исполняет код PR: никаких секретов и environment,
+    // сборка уезжает артефактом.
+    const build = job('preview-build');
+    expect(build).not.toContain('CLOUDFLARE_');
+    expect(build).not.toContain('secrets.');
+    expect(build).not.toContain('environment:');
+    expect(build).toContain('actions/upload-artifact@');
+    expect(build).toContain('path: .cloudflare-dist');
+    expect(build).toContain("needs.changes.outputs.site == 'true'");
+
+    // Deploy держит секреты environment, но код PR не скачивает:
+    // только артефакт сборки и wrangler.
+    const deploy = job('preview-deploy');
+    expect(deploy).not.toContain('actions/checkout@');
+    expect(deploy).toContain('actions/download-artifact@');
+    expect(deploy).toContain('name: cloudflare-preview');
+    expect(deploy).toContain('secrets.CLOUDFLARE_API_TOKEN');
+    expect(deploy).toContain('secrets.CLOUDFLARE_ACCOUNT_ID');
+    expect(deploy).toContain('wrangler@4.176.0 pages deploy .cloudflare-dist');
+    expect(deploy).toContain('group: preview-beta');
+    expect(deploy).toContain("needs.changes.outputs.site == 'true'");
+
+    // Авто-merge ждёт deploy, но законно skipped preview
+    // (PR без изменений сайта) merge не блокирует.
+    const merge = job('auto-merge');
+    expect(merge).toContain('preview-deploy');
+    expect(merge).toContain(
+      "(needs.preview-deploy.result == 'success' || needs.preview-deploy.result == 'skipped')",
+    );
+    expect(merge).toContain(
+      "(needs.preview-build.result == 'success' || needs.preview-build.result == 'skipped')",
+    );
+  });
+
   it('vitest берёт только функциональные тесты, e2e-скрипты вне прогона', () => {
     const config = readFileSync(join(root, 'vite.config.ts'), 'utf8');
     expect(config).toContain("include: ['tests/**/*.test.{ts,mjs}']");
