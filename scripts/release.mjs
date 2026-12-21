@@ -106,7 +106,7 @@ function describeBody(message) {
   if (!section) return '';
   const description = body.slice(section.index + section[0].length).split(/^##[ \t]+/m, 1)[0];
   return publicChangelogText(description
-    .split(/^(?:BREAKING[ -]CHANGE|Release-As|Co-authored-by|Signed-off-by|Reviewed-by|Refs|Fixes|Closes)(?::| #)/mi, 1)[0]);
+    .split(/^(?:BREAKING[ -]CHANGE|Release-Impact(?:-Override)?|Release-As|Co-authored-by|Signed-off-by|Reviewed-by|Refs|Fixes|Closes)(?::| #)/mi, 1)[0]);
 }
 
 function command(executable, args, options) {

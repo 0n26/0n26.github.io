@@ -104,6 +104,9 @@ jobs:
     needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      impact: ${{ steps.impact.outputs.impact }}
+      impact_override_b64: ${{ steps.impact.outputs.impact_override_b64 }}
     steps:
       - name: Check Conventional Commit title
         env:
@@ -121,6 +124,7 @@ jobs:
           persist-credentials: false
           submodules: false
       - name: Check release impact (shadow, ADR 0025)
+        id: impact
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
@@ -307,6 +311,8 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          IMPACT: ${{ needs.verify.outputs.impact }}
+          IMPACT_OVERRIDE_B64: ${{ needs.verify.outputs.impact_override_b64 }}
         run: |
           # Перечитать PR непосредственно перед merge: условия if выше
           # проверялись по payload события и могли устареть за время
@@ -329,5 +335,20 @@ jobs:
               "Авто-merge остановлен: ветка отстаёт от main на $behind коммит(ов). Нужен rebase на свежий main и повторные проверки."
             exit 1
           fi
+          # Trailer impact в squash-коммит (ADR 0025): значение посчитал
+          # verify, здесь только enum-проверка и сборка тела без исполнения
+          # кода PR при write-токене.
+          case "$IMPACT" in none|patch|minor|major) ;; *)
+            echo "::error::verify не дал корректный release impact: $IMPACT"; exit 1;; esac
+          body_file=$(mktemp)
+          gh pr view "$PR_NUMBER" -R "$GITHUB_REPOSITORY" --json body --jq .body > "$body_file"
+          {
+            printf '\nRelease-Impact: %s\n' "$IMPACT"
+            if [[ -n "$IMPACT_OVERRIDE_B64" ]]; then
+              printf 'Release-Impact-Override: %s\n' \
+                "$(printf '%s' "$IMPACT_OVERRIDE_B64" | base64 -d | tr '\n\r' '  ')"
+            fi
+          } >> "$body_file"
           gh pr merge "$PR_NUMBER" -R "$GITHUB_REPOSITORY" \
-            --squash --delete-branch --match-head-commit "$HEAD_SHA"
+            --squash --delete-branch --match-head-commit "$HEAD_SHA" \
+            --body-file "$body_file"
