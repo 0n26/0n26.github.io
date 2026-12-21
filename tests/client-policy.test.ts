@@ -18,7 +18,11 @@ const identity = {
   buildId: 'build-old',
   channel: 'stable' as const,
   apiContract: 1,
-  schemas: { catalog: 2, settings: 1, positions: 1, theme: 1, session: 1 },
+  schemas: {
+    catalog: 2, settings: 1, positions: 1, theme: 1, session: 1, pointer: 1,
+    install: 1, aniskip: 1, adminBadges: 1, returnTo: 1,
+    policyObservation: 1, updateEvents: 1, tabLock: 1, updatePrompt: 1,
+  },
 };
 
 const policy: ClientPolicy = {
@@ -62,7 +66,11 @@ describe('идентичность сборки', () => {
     const parsed = parseClientIdentityMeta(JSON.stringify(identity));
     expect(parsed).toEqual(identity);
     expect(formatClientSchemas(identity.schemas))
-      .toBe('catalog=2,settings=1,positions=1,theme=1,session=1');
+      .toBe(
+        'catalog=2,settings=1,positions=1,theme=1,session=1,pointer=1,'
+        + 'install=1,aniskip=1,adminBadges=1,returnTo=1,policyObservation=1,'
+        + 'updateEvents=1,tabLock=1,updatePrompt=1',
+      );
     const headers = clientIdentityHeaders(identity);
     expect(headers).toMatchObject({
       'x-anhub-client-version': '2.24.0',
@@ -73,6 +81,29 @@ describe('идентичность сборки', () => {
     expect(headers).not.toHaveProperty('authorization');
     expect(parseClientIdentityMeta('{"version":"bad"}')).toBeNull();
     expect(parseClientIdentityMeta('not json')).toBeNull();
+  });
+
+  it('идентичность предыдущей/будущей генерации: схемы толерантны', () => {
+    // Предыдущая генерация не знает новых ключей схем — честные нули,
+    // rollback запрещённой сборки на нормализации не теряется.
+    const previous = parseClientIdentityMeta(JSON.stringify({
+      ...identity,
+      schemas: { catalog: 2, settings: 1, positions: 1, theme: 1, session: 1 },
+    }));
+    expect(previous?.schemas).toMatchObject({
+      catalog: 2, pointer: 0, tabLock: 0, updatePrompt: 0,
+    });
+    // Будущая генерация с лишним ключом читается, лишний игнорируется.
+    const future = parseClientIdentityMeta(JSON.stringify({
+      ...identity,
+      schemas: { ...identity.schemas, futureStore: 3 },
+    }));
+    expect(future?.schemas).toEqual(identity.schemas);
+    // Битое значение известного ключа отклоняет идентичность.
+    expect(parseClientIdentityMeta(JSON.stringify({
+      ...identity,
+      schemas: { ...identity.schemas, catalog: '2' },
+    }))).toBeNull();
   });
 
 });

@@ -8,8 +8,9 @@
 import {
   applyTheme, loadThemeChoice, saveThemeChoice, THEME_KEY, type ThemeChoice,
 } from '../theme/theme';
+import { STORAGE_KEYS, unknownRecordFields } from './schemas';
 
-export const SETTINGS_KEY = 'anhub.settings';
+export const SETTINGS_KEY = STORAGE_KEYS.settings;
 export const SETTINGS_EVENT = 'anhub:settings';
 export const THEME_EVENT = 'anhub:theme';
 
@@ -89,7 +90,12 @@ export function savePlayerSettings(patch: Partial<PlayerSettings>): PlayerSettin
     ...(typeof patch.autoSkip === 'boolean' ? { autoSkip: patch.autoSkip } : {}),
   };
   try {
-    storage()?.setItem(SETTINGS_KEY, JSON.stringify(next));
+    // Downgrade: поля настроек новой версии старая запись не затирает.
+    const preserved = unknownRecordFields(
+      storage()?.getItem(SETTINGS_KEY) ?? null,
+      ['anime4kDefault', 'defaultRate', 'autoSkip'],
+    );
+    storage()?.setItem(SETTINGS_KEY, JSON.stringify({ ...preserved, ...next }));
   } catch {
     // Приватный режим/квота: настройка просто не сохранится.
   }

@@ -21,6 +21,7 @@ import {
 } from './catalog';
 import { catalogIndexFor, fuzzyPositions, searchTokens } from './catalog-index';
 import { foldSearchText } from './search-translit';
+import { CATALOG_DB_NAME, CATALOG_DB_VERSION } from './schemas';
 
 /** Локальная копия снимка каталога целиком. */
 export interface CatalogSnapshotData {
@@ -167,8 +168,8 @@ export function applyCatalogDelta(
   };
 }
 
-const DB_NAME = 'anhub-catalog';
-const DB_VERSION = 2;
+const DB_NAME = CATALOG_DB_NAME;
+const DB_VERSION = CATALOG_DB_VERSION;
 const LEGACY_STORE_NAME = 'snapshot';
 const TITLES_STORE_NAME = 'titles';
 const META_STORE_NAME = 'meta';
@@ -196,7 +197,13 @@ function metaOf(snapshot: CatalogSnapshotData): CatalogMetaRecord {
   };
 }
 
-function openDb(): Promise<IDBDatabase> {
+interface OpenedDb {
+  db: IDBDatabase;
+  /** База новее этой версии приложения: читаем, но не перезаписываем. */
+  readOnly: boolean;
+}
+
+function openDb(): Promise<OpenedDb> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
       reject(new Error('IndexedDB недоступна'));
@@ -225,8 +232,33 @@ function openDb(): Promise<IDBDatabase> {
         };
       }
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('IndexedDB open failed'));
+    request.onsuccess = () => {
+      const db = request.result;
+      // Другая вкладка с новой версией базы не должна висеть на blocked:
+      // закрываем соединение по её запросу апгрейда.
+      db.onversionchange = () => db.close();
+      resolve({ db, readOnly: false });
+    };
+    request.onerror = () => {
+      // Downgrade после rollback: база уже новее DB_VERSION, открыть её
+      // с понижением версии нельзя (VersionError) и затирать нельзя.
+      // Открываем существующую версию как есть и читаем копию, если
+      // store-ы на месте; записи такой базы эта версия не трогает.
+      if (request.error?.name === 'VersionError') {
+        const existing = indexedDB.open(DB_NAME);
+        existing.onsuccess = () => {
+          const db = existing.result;
+          db.onversionchange = () => db.close();
+          resolve({ db, readOnly: true });
+        };
+        existing.onerror = () => reject(
+          existing.error ?? new Error('IndexedDB open failed'),
+        );
+        existing.onblocked = () => reject(new Error('IndexedDB blocked'));
+        return;
+      }
+      reject(request.error ?? new Error('IndexedDB open failed'));
+    };
     request.onblocked = () => reject(new Error('IndexedDB blocked'));
   });
 }
@@ -261,7 +293,7 @@ export function createIndexedDbCatalogStore(): CatalogSnapshotStore {
     async read() {
       if (memory) return memory;
       try {
-        const db = await openDb();
+        const { db } = await openDb();
         try {
           const tx = db.transaction([TITLES_STORE_NAME, META_STORE_NAME], 'readonly');
           const [meta, titles] = await Promise.all([
@@ -284,7 +316,11 @@ export function createIndexedDbCatalogStore(): CatalogSnapshotStore {
     async write(snapshot) {
       memory = snapshot;
       try {
-        const db = await openDb();
+        const { db, readOnly } = await openDb();
+        if (readOnly) {
+          db.close();
+          return;
+        }
         try {
           const tx = db.transaction([TITLES_STORE_NAME, META_STORE_NAME], 'readwrite');
           const titles = tx.objectStore(TITLES_STORE_NAME);
@@ -302,7 +338,11 @@ export function createIndexedDbCatalogStore(): CatalogSnapshotStore {
     async writeDelta(snapshot, delta) {
       memory = snapshot;
       try {
-        const db = await openDb();
+        const { db, readOnly } = await openDb();
+        if (readOnly) {
+          db.close();
+          return;
+        }
         try {
           const tx = db.transaction([TITLES_STORE_NAME, META_STORE_NAME], 'readwrite');
           const titles = tx.objectStore(TITLES_STORE_NAME);

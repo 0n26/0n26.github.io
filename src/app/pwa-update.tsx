@@ -23,6 +23,7 @@ import {
   type TabLockRecord,
 } from './pwa-core';
 import { SW_UPDATE_TIMER_MS, shouldCheckSwUpdate } from './sw-update';
+import { STORAGE_KEYS } from './schemas';
 import { APP_VERSION } from './version';
 import {
   CLIENT_POLICY_EVENT, clientIdentity, normalizeClientIdentity,
@@ -55,9 +56,9 @@ export interface PwaSwState {
   lastCheckedAt: number;
 }
 
-const DISMISSED_KEY = 'anhub.pwa.dismissed';
-const LAST_CHECK_KEY = 'anhub.pwa.lastCheckAt';
-const FORCE_DISMISSED_KEY = 'anhub.pwa.forceDismissed';
+const DISMISSED_KEY = STORAGE_KEYS.updateDismissed;
+const LAST_CHECK_KEY = STORAGE_KEYS.lastCheckAt;
+const FORCE_DISMISSED_KEY = STORAGE_KEYS.forceDismissed;
 
 type EditableField = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 const fieldBaselines = new WeakMap<EditableField, string>();

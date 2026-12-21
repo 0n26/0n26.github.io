@@ -11,6 +11,8 @@
 // предыдущая генерации (+ готовая pending до применения); каталог
 // (IndexedDB + anhub-catalog-v1) и постеры поколениями не трогаются.
 
+import { STORAGE_KEYS } from './schemas';
+
 export const PWA_META_CACHE = 'anhub-pwa-meta-v1';
 export const PWA_GENERATION_CACHE_PREFIX = 'anhub-gen-';
 export const PWA_POINTER_PATH = '/__anhub/pwa-pointer.json';
@@ -200,12 +202,24 @@ export function emptyPointer(): PwaPointer {
   };
 }
 
+const POINTER_KNOWN_KEYS = new Set([
+  'channel', 'active', 'previous', 'pending', 'failedBuildId', 'boot',
+  'optionalReady', 'lastCheckedAt', 'available', 'lastError',
+]);
+
 export function normalizePointer(raw: unknown): PwaPointer {
   const base = emptyPointer();
   if (!raw || typeof raw !== 'object') return base;
   const p = raw as Partial<PwaPointer>;
   const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
+  // Downgrade: неизвестные поля указателя новой версии сохраняются при
+  // перезаписи старой, переходы указателя их пробрасывают spread-ом.
+  const preserved = Object.fromEntries(
+    Object.entries(raw as Record<string, unknown>)
+      .filter(([key]) => !POINTER_KNOWN_KEYS.has(key)),
+  );
   return {
+    ...preserved,
     channel: p.channel === 'stable' || p.channel === 'beta' ? p.channel : null,
     active: str(p.active),
     previous: str(p.previous),
@@ -231,7 +245,7 @@ export function normalizePointer(raw: unknown): PwaPointer {
       }
       : null,
     lastError: str(p.lastError),
-  };
+  } as PwaPointer;
 }
 
 /** Staging проверен: pending готов к применению, активная не тронута. */
@@ -374,7 +388,7 @@ export function canAcquireTabLock(
   return current.expiresAt <= now;
 }
 
-export const PWA_TAB_LOCK_KEY = 'anhub.pwa.lock';
+export const PWA_TAB_LOCK_KEY = STORAGE_KEYS.tabLock;
 export const PWA_TAB_LOCK_TTL_MS = 30_000;
 
 /** Человеческий размер дельты для prompt: КБ/МБ, без ложной точности. */

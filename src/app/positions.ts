@@ -6,6 +6,10 @@
 // (shikimoriId+source+sourceId+episode) мигрируют при первом чтении:
 // озвучка у них неизвестна, плеер возьмёт первую, серия и секунда сохранятся.
 
+import {
+  LEGACY_POSITION_PREFIX, POSITION_PREFIX, unknownRecordFields,
+} from './schemas';
+
 export interface WatchPosition {
   shikimoriId: number;
   /** Выбранная озвучка; null у мигрированных записей этапа 3. */
@@ -21,8 +25,8 @@ export interface WatchPosition {
   episodeSeconds: Record<string, number>;
 }
 
-const PREFIX = 'anhub.watch.';
-const LEGACY_PREFIX = 'anhub.position.';
+const PREFIX = POSITION_PREFIX;
+const LEGACY_PREFIX = LEGACY_POSITION_PREFIX;
 /** Не копим мусор бесконечно: держим последние тайтлы. */
 const MAX_ENTRIES = 200;
 /** Ближе к концу серии позиция не нужна — серия считается досмотренной. */
@@ -182,7 +186,16 @@ function allPositions(store: Storage): WatchPosition[] {
 }
 
 function write(store: Storage, position: WatchPosition): void {
-  store.setItem(positionKey(position.shikimoriId), JSON.stringify(position));
+  // Downgrade: неизвестные поля записи новой версии сохраняются как есть.
+  const preserved = unknownRecordFields(
+    store.getItem(positionKey(position.shikimoriId)),
+    ['shikimoriId', 'voiceId', 'episode', 'seconds', 'duration', 'title',
+      'posterUrl', 'updatedAt', 'episodeSeconds'],
+  );
+  store.setItem(
+    positionKey(position.shikimoriId),
+    JSON.stringify({ ...preserved, ...position }),
+  );
   const positions = allPositions(store);
   for (const stale of positions.slice(MAX_ENTRIES)) {
     store.removeItem(positionKey(stale.shikimoriId));

@@ -12,6 +12,8 @@
 // глубже середины, длина сегмента разумная. Нет таймингов или API лёг —
 // честный откат: кнопки просто нет, плеер работает как раньше.
 
+import { STORAGE_KEYS } from '../../app/schemas';
+
 export type SkipKind = 'op' | 'ed' | 'mixed-op' | 'mixed-ed' | 'recap';
 
 export interface SkipSegment {
@@ -31,7 +33,7 @@ export const SKIP_LABELS: Record<SkipKind, string> = {
 };
 
 const SKIP_KINDS: readonly string[] = ['op', 'ed', 'mixed-op', 'mixed-ed', 'recap'];
-const CACHE_KEY = 'anhub.aniskip.v1';
+const CACHE_KEY = STORAGE_KEYS.aniskip;
 /** Тайминги серии почти не меняются; пустой ответ может устареть быстрее. */
 export const SKIP_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const SKIP_EMPTY_TTL_MS = 24 * 60 * 60 * 1000;

@@ -7,8 +7,9 @@
 // sessionStorage с меткой времени и протухает через 15 минут: устаревшее
 // число хуже отсутствующего бейджа.
 import type { AdminProblemBadges, AdminSectionId } from './admin';
+import { STORAGE_KEYS } from './schemas';
 
-const STORAGE_KEY = 'anhub.admin-badges';
+const STORAGE_KEY = STORAGE_KEYS.adminBadges;
 export const ADMIN_BADGES_TTL_MS = 15 * 60 * 1000;
 
 interface StoredBadges {

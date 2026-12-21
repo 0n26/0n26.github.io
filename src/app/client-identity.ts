@@ -38,12 +38,23 @@ export function compareSemver(a: string, b: string): number {
   return 0;
 }
 
+/**
+ * Схемы forward-compatible: идентичность предыдущей генерации может не
+ * знать ключей, добавленных позже (отсутствующие — честный 0), а более
+ * новая может нести лишние (игнорируются). Иначе rollback запрещённой
+ * сборки терялся бы на нормализации. Битое значение известного ключа
+ * по-прежнему отклоняет идентичность целиком.
+ */
 export function normalizeSchemas(raw: unknown): ClientSchemas | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const record = raw as Record<string, unknown>;
   const out = {} as ClientSchemas;
   for (const key of CLIENT_SCHEMA_KEYS) {
     const value = record[key];
+    if (value === undefined) {
+      out[key] = 0;
+      continue;
+    }
     if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 1000) {
       return null;
     }
