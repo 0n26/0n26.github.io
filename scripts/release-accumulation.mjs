@@ -50,10 +50,15 @@ export function decideAccumulation({ baseVersion, changes, now, stageReady = fal
   const firstUserAt = user[0]?.mergedAt ?? null;
   const ageMs = user.length ? Math.max(0, nowMs - user[0].mergedMs) : 0;
 
-  const triggers = [];
-  if (user.length && stageReady) triggers.push('stage');
-  if (user.length >= COUNT_TRIGGER) triggers.push('count');
-  if (user.length && ageMs >= AGE_TRIGGER_MS) triggers.push('age');
+  // Основной триггер — самый ранний по времени срабатывания: этап
+  // готов сейчас, счётчик сработал на пятом PR, срок — через 7 дней
+  // после первого изменения.
+  const fired = [];
+  if (user.length && stageReady) fired.push(['stage', nowMs]);
+  if (user.length >= COUNT_TRIGGER) fired.push(['count', user[COUNT_TRIGGER - 1].mergedMs]);
+  if (user.length && ageMs >= AGE_TRIGGER_MS) fired.push(['age', user[0].mergedMs + AGE_TRIGGER_MS]);
+  fired.sort((a, b) => a[1] - b[1]);
+  const triggers = fired.map(([name]) => name);
 
   const wouldRelease = triggers.length > 0;
   return {

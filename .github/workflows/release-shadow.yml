@@ -38,5 +38,9 @@ jobs:
           SHADOW_PR_TITLE: ${{ github.event.pull_request.title }}
           SHADOW_PR_BODY: ${{ github.event.pull_request.body }}
           SHADOW_PR_NUMBER: ${{ github.event.pull_request.number }}
+          # На PR накопление считается от базы, а сам PR добавляется
+          # симуляцией: merge-коммит checkout в историю не входит.
+          SHADOW_HEAD: ${{ github.event.pull_request.base.sha || github.sha }}
         run: |
-          node scripts/release-shadow.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+          set -o pipefail
+          node scripts/release-shadow.mjs --head "$SHADOW_HEAD" | tee -a "$GITHUB_STEP_SUMMARY"

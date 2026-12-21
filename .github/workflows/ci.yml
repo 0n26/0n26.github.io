@@ -123,12 +123,28 @@ jobs:
         with:
           persist-credentials: false
           submodules: false
+      # Классификатор берётся из базы PR, а не из его ветки: PR не должен
+      # ослаблять собственную проверку impact и trailer. Скрипта в базе
+      # ещё нет только у самого первого PR механизма — тогда из ветки.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .release-base
+          persist-credentials: false
+          submodules: false
+          sparse-checkout: scripts/release-impact.mjs
+          sparse-checkout-cone-mode: false
       - name: Check release impact (shadow, ADR 0025)
         id: impact
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
-        run: node scripts/release-impact.mjs check
+        run: |
+          if [[ -f .release-base/scripts/release-impact.mjs ]]; then
+            node .release-base/scripts/release-impact.mjs check
+          else
+            node scripts/release-impact.mjs check
+          fi
       - name: Validate workflow YAML
         if: needs.changes.outputs.workflows == 'true'
         run: |
