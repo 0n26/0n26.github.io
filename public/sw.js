@@ -1,4 +1,6 @@
-// AnHub service worker (этап 4): оболочка PWA + офлайн-каталог + постеры.
+// AnHub service worker: стабильный роутер полной PWA (ADR 0024, этап 2) +
+// офлайн-каталог + постеры. Список ассетов сборки роутер не несёт: версии
+// приложения живут поколениями по release-manifest.json (см. блок роутера).
 //
 // SYNC: константы и регулярки ниже продублированы из src/app/sw-rules.ts
 // (статический SW не может импортировать TS-модуль). Меняешь там — меняй
@@ -53,14 +55,6 @@ function shouldTrimPosterCache(entryCount, writesSinceTrim) {
   return entryCount > POSTER_MAX_ENTRIES || writesSinceTrim >= POSTER_TRIM_EVERY_WRITES;
 }
 
-const SHELL = [
-  '/',
-  '/manifest.webmanifest',
-  '/icon.svg',
-  '/icon-192.png',
-  '/icon-512.png',
-  '/icon-maskable-512.png',
-];
 const STATIC_RE = /\.(?:js|css|woff2?|png|svg|ico|webmanifest)$/;
 
 function isCatalogPath(pathname) {
@@ -302,53 +296,880 @@ async function posterFetch(request, url, registerBackground) {
   }
 }
 
-// Хешированные ассеты сборки (/assets/index-*.js|css и шрифты из CSS) при
-// первой загрузке идут мимо SW (он ещё не контроллер), поэтому install сам
-// достаёт их из HTML/CSS и кладёт в precache — иначе офлайн после первого
-// визита даёт пустую страницу (поймано проверкой этапа 4).
-async function precacheBuildAssets(cache) {
-  const html = await (await fetch('/', { cache: 'reload' })).text();
-  const assets = new Set([...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((m) => m[1]));
-  for (const asset of [...assets]) {
-    if (asset.endsWith('.css')) {
-      const css = await (await fetch(asset, { cache: 'reload' })).text();
-      for (const m of css.matchAll(/url\((\/assets\/[^)]+)\)/g)) assets.add(m[1]);
-    }
-  }
-  await cache.addAll([...assets].map((path) => new Request(path, { cache: 'reload' })));
+// ---------------------------------------------------------------------------
+// Стабильный SW-роутер и поколения приложения (ADR 0024, этап 2).
+//
+// SYNC: константы, валидация manifest, план staging и переходы указателя
+// продублированы из src/app/pwa-core.ts (статический SW не импортирует TS).
+// Меняешь там — меняй здесь; расхождение ловят tests/pwa-core.test.ts и
+// tests/sw-rules.test.ts.
+//
+// Модель: каждая сборка — генерация в своём кэше anhub-gen-<buildId> по
+// release-manifest.json. Новая версия качается в staging (неизменённые
+// ассеты переносятся по SHA-256 без сети, изменённые проверяются по
+// размеру и хэшу), битый staging активную генерацию не трогает.
+// Переключение — атомарная смена указателя в anhub-pwa-meta-v1; живут
+// активная+предыдущая (rollback), старше удаляются. Каталог
+// (anhub-catalog-v1 + IndexedDB) и постеры поколениями не трогаются.
+// Сам роутер меняется редко: обновление sw.js не переключает версию
+// приложения и не перезагружает вкладки (skipWaiting только при первой
+// установке или по явному сообщению страницы в безопасной точке).
+// ---------------------------------------------------------------------------
+const PWA_META_CACHE = 'anhub-pwa-meta-v1';
+const PWA_GENERATION_CACHE_PREFIX = 'anhub-gen-';
+const PWA_POINTER_PATH = '/__anhub/pwa-pointer.json';
+const PWA_MANIFEST_PATH = '/__anhub/release-manifest.json';
+const PWA_BOOT_MAX_ATTEMPTS = 2;
+const PWA_DOWNLOAD_CONCURRENCY = 4;
+const PWA_PACKAGES = ['core', 'routes', 'player', 'scene3d', 'fonts'];
+const PWA_REQUIRED_PACKAGES = ['core', 'routes', 'fonts'];
+const PWA_OPTIONAL_PACKAGES = ['player', 'scene3d'];
+const SHA256_RE = /^[0-9a-f]{64}$/;
+
+function generationCacheName(buildId) {
+  return PWA_GENERATION_CACHE_PREFIX + String(buildId).replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 80);
+}
+function isGenerationCache(name) {
+  return name.startsWith(PWA_GENERATION_CACHE_PREFIX);
 }
 
-self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(SHELL_CACHE)
-      // cache: 'reload' — оболочку берём из сети, а не из HTTP-кэша, иначе
-      // новая версия SW может закешировать старую оболочку.
-      .then(async (cache) => {
-        // По одному и без падения install целиком: одна недоступная иконка
-        // не должна оставлять людей на старом SW.
-        await Promise.allSettled(SHELL.map((path) =>
-          cache.add(new Request(path, { cache: 'reload' }))));
-        await precacheBuildAssets(cache).catch(() => { /* ассеты доберёт runtime-кэш */ });
-      })
-      .then(() => self.skipWaiting()),
+function validateReleaseManifest(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const m = raw;
+  if (typeof m.version !== 'string' || !m.version) return null;
+  if (typeof m.buildId !== 'string' || !m.buildId || m.buildId.length > 128) return null;
+  if (m.channel !== 'stable' && m.channel !== 'beta') return null;
+  if (typeof m.builtAt !== 'string' || !Number.isFinite(Date.parse(m.builtAt))) return null;
+  if (typeof m.apiContract !== 'number' || !Number.isInteger(m.apiContract)) return null;
+  if (!m.schemas || typeof m.schemas !== 'object' || Array.isArray(m.schemas)) return null;
+  for (const value of Object.values(m.schemas)) {
+    if (typeof value !== 'number' || !Number.isInteger(value)) return null;
+  }
+  if (!Array.isArray(m.assets) || m.assets.length === 0) return null;
+  const seen = new Set();
+  const assets = [];
+  for (const item of m.assets) {
+    if (!item || typeof item !== 'object') return null;
+    const a = item;
+    if (typeof a.path !== 'string' || !a.path.startsWith('/') || a.path.startsWith('//')) return null;
+    if (a.path.includes('..') || a.path.includes('?') || a.path.includes('#')
+      || a.path.includes('\\')) return null;
+    if (seen.has(a.path)) return null;
+    seen.add(a.path);
+    if (typeof a.sha256 !== 'string' || !SHA256_RE.test(a.sha256)) return null;
+    if (typeof a.size !== 'number' || !Number.isInteger(a.size) || a.size < 0) return null;
+    if (!PWA_PACKAGES.includes(a.package)) return null;
+    const required = PWA_REQUIRED_PACKAGES.includes(a.package);
+    if (a.required !== required) return null;
+    assets.push({ path: a.path, sha256: a.sha256, size: a.size, package: a.package, required });
+  }
+  const index = assets.find((a) => a.path === '/index.html');
+  if (!index || index.package !== 'core') return null;
+  if (!assets.some((a) => a.package === 'core') || !assets.some((a) => a.package === 'routes')) return null;
+  return {
+    version: m.version, buildId: m.buildId, channel: m.channel, builtAt: m.builtAt,
+    apiContract: m.apiContract, schemas: m.schemas, assets,
+  };
+}
+
+function planStaging(manifest, localHashes, packages) {
+  const transfer = [];
+  const download = [];
+  for (const asset of manifest.assets) {
+    if (!packages.includes(asset.package)) continue;
+    if (localHashes.has(asset.sha256)) transfer.push(asset);
+    else download.push(asset);
+  }
+  return {
+    transfer,
+    download,
+    deltaBytes: download.reduce((sum, a) => sum + a.size, 0),
+    totalBytes: transfer.concat(download).reduce((sum, a) => sum + a.size, 0),
+  };
+}
+
+function emptyPointer() {
+  return {
+    channel: null, active: null, previous: null, pending: null,
+    failedBuildId: null, boot: null, optionalReady: {}, lastCheckedAt: 0,
+    available: null, lastError: null,
+  };
+}
+
+function normalizePointer(raw) {
+  const base = emptyPointer();
+  if (!raw || typeof raw !== 'object') return base;
+  const p = raw;
+  const str = (v) => (typeof v === 'string' && v ? v : null);
+  return {
+    channel: p.channel === 'stable' || p.channel === 'beta' ? p.channel : null,
+    active: str(p.active),
+    previous: str(p.previous),
+    pending: str(p.pending),
+    failedBuildId: str(p.failedBuildId),
+    boot: p.boot && typeof p.boot === 'object' && str(p.boot.buildId)
+      ? {
+        buildId: p.boot.buildId,
+        attempts: Math.max(0, Math.floor(Number(p.boot.attempts) || 0)),
+        confirmed: p.boot.confirmed === true,
+      }
+      : null,
+    optionalReady: p.optionalReady && typeof p.optionalReady === 'object' ? p.optionalReady : {},
+    lastCheckedAt: Math.max(0, Number(p.lastCheckedAt) || 0),
+    available: p.available && typeof p.available === 'object' && str(p.available.buildId)
+      ? {
+        version: String(p.available.version ?? ''),
+        buildId: p.available.buildId,
+        deltaBytes: Math.max(0, Number(p.available.deltaBytes) || 0),
+        optionalDeltaBytes: Math.max(0, Number(p.available.optionalDeltaBytes) || 0),
+      }
+      : null,
+    lastError: str(p.lastError),
+  };
+}
+
+function markPendingReady(pointer, manifest, deltaBytes, optionalDeltaBytes) {
+  return {
+    ...pointer,
+    channel: manifest.channel,
+    pending: manifest.buildId,
+    available: {
+      version: manifest.version, buildId: manifest.buildId, deltaBytes, optionalDeltaBytes,
+    },
+    lastError: null,
+  };
+}
+
+function applyPending(pointer) {
+  if (!pointer.pending || pointer.pending === pointer.active) {
+    return { ...pointer, pending: null, available: null };
+  }
+  return {
+    ...pointer,
+    previous: pointer.active,
+    active: pointer.pending,
+    pending: null,
+    available: null,
+    boot: pointer.active ? { buildId: pointer.pending, attempts: 1, confirmed: false } : null,
+    lastError: null,
+  };
+}
+
+function confirmBoot(pointer) {
+  if (!pointer.boot || pointer.boot.buildId !== pointer.active) return pointer;
+  return { ...pointer, boot: { ...pointer.boot, confirmed: true }, failedBuildId: null };
+}
+
+function rollbackPointer(pointer) {
+  if (!pointer.previous) return pointer;
+  return {
+    ...pointer,
+    failedBuildId: pointer.active,
+    active: pointer.previous,
+    previous: null,
+    pending: null,
+    available: null,
+    boot: null,
+    lastError: 'Новая версия не запустилась, вернули предыдущую.',
+  };
+}
+
+function registerBootAttempt(pointer) {
+  if (!pointer.boot || pointer.boot.confirmed || pointer.boot.buildId !== pointer.active) {
+    return { pointer, rolledBack: false };
+  }
+  const attempts = pointer.boot.attempts + 1;
+  if (attempts <= PWA_BOOT_MAX_ATTEMPTS || !pointer.previous) {
+    return { pointer: { ...pointer, boot: { ...pointer.boot, attempts } }, rolledBack: false };
+  }
+  return { pointer: rollbackPointer(pointer), rolledBack: true };
+}
+
+function planGenerationCleanup(cacheNames, pointer, protectBuildId = null) {
+  const keep = new Set(
+    [pointer.active, pointer.previous, pointer.pending, protectBuildId]
+      .filter(Boolean)
+      .map(generationCacheName),
   );
+  return cacheNames.filter((name) => isGenerationCache(name) && !keep.has(name));
+}
+
+// --- Указатель и состояние -------------------------------------------------
+
+let pointerCache = null;
+let pointerWriteChain = Promise.resolve();
+let opChain = Promise.resolve();
+let stagingBuildId = null;
+let optionalTask = null;
+const runtimeState = {
+  status: 'idle', // idle|checking|downloading|ready|error
+  downloadedBytes: 0,
+  deltaBytes: 0,
+  optionalStatus: 'idle', // idle|downloading|ready|error|skipped
+  error: null,
+};
+
+function serialize(fn) {
+  const run = opChain.then(fn, fn);
+  opChain = run.catch(() => {});
+  return run;
+}
+
+async function readPointer() {
+  if (pointerCache) return pointerCache;
+  try {
+    const cache = await caches.open(PWA_META_CACHE);
+    const res = await cache.match(PWA_POINTER_PATH);
+    pointerCache = res ? normalizePointer(await res.json()) : emptyPointer();
+  } catch {
+    pointerCache = emptyPointer();
+  }
+  return pointerCache;
+}
+
+function writePointer(next) {
+  pointerCache = next;
+  pointerWriteChain = pointerWriteChain.then(async () => {
+    try {
+      const cache = await caches.open(PWA_META_CACHE);
+      await cache.put(PWA_POINTER_PATH, new Response(JSON.stringify(next), {
+        headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+      }));
+    } catch { /* указатель в памяти SW; следующая запись повторит */ }
+  });
+  return pointerWriteChain;
+}
+
+async function updatePointer(fn) {
+  const current = await readPointer();
+  const next = fn(current);
+  if (next !== current) await writePointer(next);
+  return next;
+}
+
+async function readGenerationManifest(buildId) {
+  if (!buildId) return null;
+  try {
+    const cache = await caches.open(generationCacheName(buildId));
+    const res = await cache.match(PWA_MANIFEST_PATH);
+    if (!res) return null;
+    const manifest = validateReleaseManifest(await res.json());
+    return manifest && manifest.buildId === buildId ? manifest : null;
+  } catch {
+    return null;
+  }
+}
+
+async function buildState() {
+  const pointer = await readPointer();
+  const activeManifest = await readGenerationManifest(pointer.active);
+  const pendingManifest = await readGenerationManifest(pointer.pending);
+  const status = runtimeState.status === 'idle' && pointer.pending ? 'ready' : runtimeState.status;
+  return {
+    status,
+    channel: pointer.channel,
+    current: activeManifest
+      ? { version: activeManifest.version, buildId: activeManifest.buildId }
+      : pointer.active ? { version: null, buildId: pointer.active } : null,
+    previousBuildId: pointer.previous,
+    available: pointer.available
+      ? { ...pointer.available, ready: Boolean(pointer.pending) }
+      : pendingManifest
+        ? {
+          version: pendingManifest.version, buildId: pendingManifest.buildId,
+          deltaBytes: 0, optionalDeltaBytes: 0, ready: true,
+        }
+        : null,
+    deltaBytes: runtimeState.deltaBytes || pointer.available?.deltaBytes || 0,
+    downloadedBytes: runtimeState.downloadedBytes,
+    optionalStatus: runtimeState.optionalStatus,
+    optionalReady: pointer.active ? (pointer.optionalReady[pointer.active] ?? {}) : {},
+    pendingOptionalReady: pointer.pending ? (pointer.optionalReady[pointer.pending] ?? {}) : {},
+    error: runtimeState.error || pointer.lastError,
+    failedBuildId: pointer.failedBuildId,
+    lastCheckedAt: pointer.lastCheckedAt,
+  };
+}
+
+async function broadcastState() {
+  try {
+    const state = await buildState();
+    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of clients) client.postMessage({ type: 'anhub-pwa-state', state });
+    return state;
+  } catch {
+    return null;
+  }
+}
+
+// --- Staging ----------------------------------------------------------------
+
+async function sha256Hex(buffer) {
+  const digest = await crypto.subtle.digest('SHA-256', buffer);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function verifyResponse(asset, res) {
+  const buffer = await res.clone().arrayBuffer();
+  if (buffer.byteLength !== asset.size) return null;
+  const hash = await sha256Hex(buffer);
+  return hash === asset.sha256 ? buffer : null;
+}
+
+async function putAsset(cache, asset, buffer, contentType) {
+  await cache.put(asset.path, new Response(buffer, {
+    headers: {
+      'content-type': contentType || 'application/octet-stream',
+      'cache-control': 'no-store',
+      'x-anhub-sha256': asset.sha256,
+    },
+  }));
+}
+
+/** Индекс локального содержимого по хэшу из активной+предыдущей генераций. */
+async function localHashIndex(pointer) {
+  const index = new Map();
+  for (const buildId of [pointer.active, pointer.previous]) {
+    const manifest = await readGenerationManifest(buildId);
+    if (!manifest) continue;
+    for (const asset of manifest.assets) {
+      if (!index.has(asset.sha256)) index.set(asset.sha256, { buildId, path: asset.path });
+    }
+  }
+  return index;
+}
+
+async function generationComplete(buildId, manifest, packages) {
+  if (!buildId || !manifest) return false;
+  try {
+    const cache = await caches.open(generationCacheName(buildId));
+    const keys = new Set((await cache.keys()).map((r) => new URL(r.url).pathname));
+    if (!keys.has(PWA_MANIFEST_PATH)) return false;
+    return manifest.assets
+      .filter((a) => packages.includes(a.package))
+      .every((a) => keys.has(a.path));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Один ассет в целевую генерацию: уже есть и проверен — пропуск;
+ * содержимое есть локально по хэшу — перенос без сети; legacy-оболочка по
+ * пути — перенос после проверки; иначе скачивание с проверкой размера и
+ * SHA-256. Возвращает 'cached'|'transferred'|'downloaded'.
+ */
+async function obtainAsset(asset, targetCache, hashIndex, onDownload) {
+  const existing = await targetCache.match(asset.path).catch(() => undefined);
+  if (existing) {
+    const buffer = await verifyResponse(asset, existing).catch(() => null);
+    if (buffer) return 'cached';
+    await targetCache.delete(asset.path).catch(() => {});
+  }
+  const source = hashIndex.get(asset.sha256);
+  if (source) {
+    try {
+      const sourceCache = await caches.open(generationCacheName(source.buildId));
+      const res = await sourceCache.match(source.path);
+      if (res) {
+        const buffer = await verifyResponse(asset, res);
+        if (buffer) {
+          await putAsset(targetCache, asset, buffer, res.headers.get('content-type'));
+          return 'transferred';
+        }
+      }
+    } catch { /* локальная копия битая/нет — качаем ниже */ }
+  }
+  // Legacy-оболочка до поколений: тот же путь, содержимое проверяем хэшем.
+  try {
+    const legacy = (await caches.has(SHELL_CACHE)) ? await caches.open(SHELL_CACHE) : null;
+    const res = legacy ? await legacy.match(asset.path, { ignoreVary: true }) : undefined;
+    if (res) {
+      const buffer = await verifyResponse(asset, res);
+      if (buffer) {
+        await putAsset(targetCache, asset, buffer, res.headers.get('content-type'));
+        return 'transferred';
+      }
+    }
+  } catch { /* нет legacy — качаем */ }
+
+  let res;
+  try {
+    res = await fetch(asset.path, {
+      // Хешированные ассеты неизменяемы — HTTP-кэш допустим, целостность
+      // всё равно проверяется хэшем. Нехешированные берём свежими.
+      cache: asset.path.startsWith('/assets/') ? 'force-cache' : 'no-store',
+      credentials: 'same-origin',
+    });
+  } catch {
+    throw new Error('Сеть пропала во время скачивания обновления.');
+  }
+  if (!res.ok) throw new Error(`Не удалось скачать ${asset.path} (HTTP ${res.status}).`);
+  const buffer = await res.arrayBuffer();
+  if (buffer.byteLength !== asset.size || (await sha256Hex(buffer)) !== asset.sha256) {
+    throw new Error(`Файл ${asset.path} не прошёл проверку целостности.`);
+  }
+  await putAsset(targetCache, asset, buffer, res.headers.get('content-type'));
+  if (onDownload) onDownload(asset.size);
+  return 'downloaded';
+}
+
+async function obtainAssets(assets, targetCache, hashIndex, onProgress) {
+  let cursor = 0;
+  let lastBroadcast = 0;
+  const worker = async () => {
+    while (cursor < assets.length) {
+      const asset = assets[cursor];
+      cursor += 1;
+      const how = await obtainAsset(asset, targetCache, hashIndex, (size) => {
+        runtimeState.downloadedBytes += size;
+      });
+      if (how === 'downloaded' && onProgress) {
+        const now = Date.now();
+        if (now - lastBroadcast >= 150) {
+          lastBroadcast = now;
+          onProgress();
+        }
+      }
+    }
+  };
+  const workers = Array.from(
+    { length: Math.min(PWA_DOWNLOAD_CONCURRENCY, assets.length) },
+    () => worker(),
+  );
+  await Promise.all(workers);
+}
+
+async function storeGenerationManifest(cache, manifest) {
+  await cache.put(PWA_MANIFEST_PATH, new Response(JSON.stringify(manifest), {
+    headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+  }));
+}
+
+async function cleanupGenerations() {
+  const pointer = await readPointer();
+  try {
+    const names = await caches.keys();
+    await Promise.allSettled(
+      planGenerationCleanup(names, pointer, stagingBuildId).map((n) => caches.delete(n)),
+    );
+    // Legacy-оболочку сносим, только когда есть предыдущая генерация:
+    // до этого старые вкладки ещё могут жить на ней.
+    if (pointer.previous) await caches.delete(SHELL_CACHE).catch(() => {});
+  } catch { /* очистка не должна ломать приложение */ }
+}
+
+/**
+ * Фоновая догрузка player/scene3d после обязательной готовности. Ошибка
+ * необязательных пакетов готовность не отменяет: разделы честно
+ * деградируют, догрузка повторится при следующей проверке. Save-Data и
+ * медленная сеть фон пропускают — пакеты придут по первому использованию.
+ */
+function scheduleOptional(manifest, hints = {}) {
+  if (optionalTask) return optionalTask;
+  if (hints.saveData || hints.effectiveType === 'slow-2g' || hints.effectiveType === '2g') {
+    runtimeState.optionalStatus = 'skipped';
+    return Promise.resolve();
+  }
+  optionalTask = (async () => {
+    const pointer = await readPointer();
+    const hashIndex = await localHashIndex(pointer);
+    for (const asset of manifest.assets) {
+      if (!hashIndex.has(asset.sha256)) {
+        hashIndex.set(asset.sha256, { buildId: manifest.buildId, path: asset.path });
+      }
+    }
+    const plan = planStaging(manifest, new Set(hashIndex.keys()), PWA_OPTIONAL_PACKAGES);
+    const cache = await caches.open(generationCacheName(manifest.buildId));
+    const already = await generationComplete(manifest.buildId, manifest, PWA_OPTIONAL_PACKAGES);
+    if (already) {
+      runtimeState.optionalStatus = 'ready';
+    } else {
+      runtimeState.optionalStatus = 'downloading';
+      await obtainAssets(plan.transfer.concat(plan.download), cache, hashIndex, null);
+      runtimeState.optionalStatus = 'ready';
+    }
+    const ready = {};
+    for (const pkg of PWA_OPTIONAL_PACKAGES) {
+      ready[pkg] = await generationComplete(manifest.buildId, manifest, [pkg]);
+    }
+    await updatePointer((p) => ({
+      ...p,
+      optionalReady: { ...p.optionalReady, [manifest.buildId]: ready },
+    }));
+    await broadcastState();
+  })().catch(async () => {
+    runtimeState.optionalStatus = 'error';
+    await broadcastState().catch(() => {});
+  }).finally(() => { optionalTask = null; });
+  return optionalTask;
+}
+
+async function fetchReleaseManifest() {
+  let res;
+  try {
+    res = await fetch('/release-manifest.json', { cache: 'no-store', credentials: 'same-origin' });
+  } catch {
+    // Нет сети на проверке — не ошибка обновления: молча ждём online,
+    // prompt с «Failed to fetch» офлайн не показываем.
+    const silent = new Error('offline');
+    silent.silent = true;
+    throw silent;
+  }
+  if (!res.ok) throw new Error(`Не удалось проверить обновление (HTTP ${res.status}).`);
+  const manifest = validateReleaseManifest(await res.json().catch(() => null));
+  if (!manifest) throw new Error('Сервер отдал некорректный манифест релиза.');
+  return manifest;
+}
+
+/**
+ * Проверка и staging обновления. Активная генерация не трогается до
+ * атомарного применения; ошибка staging оставляет её рабочей и даёт
+ * retry/repair. repair — перекачать обязательные пакеты (каталог и
+ * сессия не трогаются), в том числе сборку, помеченную failed.
+ */
+async function checkForUpdate({ repair = false, hints = {}, firstInstall = false } = {}) {
+  runtimeState.status = 'checking';
+  runtimeState.error = null;
+  runtimeState.downloadedBytes = 0;
+  await broadcastState();
+  try {
+    const manifest = await fetchReleaseManifest();
+    let pointer = await readPointer();
+    if (pointer.channel && manifest.channel !== pointer.channel) {
+      throw new Error('Манифест другого канала обновления, пропускаем.');
+    }
+    pointer = await updatePointer((p) => ({
+      ...p,
+      channel: manifest.channel,
+      lastCheckedAt: Date.now(),
+      failedBuildId: repair && p.failedBuildId === manifest.buildId ? null : p.failedBuildId,
+    }));
+
+    if (manifest.buildId === pointer.failedBuildId && !repair) {
+      runtimeState.status = 'error';
+      runtimeState.error = pointer.lastError || 'Эта версия не запустилась на устройстве.';
+      return broadcastState();
+    }
+
+    const hashIndex = await localHashIndex(pointer);
+    const localHashes = new Set(hashIndex.keys());
+    const requiredPlan = planStaging(manifest, localHashes, PWA_REQUIRED_PACKAGES);
+    const optionalPlan = planStaging(manifest, localHashes, PWA_OPTIONAL_PACKAGES);
+    runtimeState.deltaBytes = requiredPlan.deltaBytes;
+
+    if (manifest.buildId !== pointer.active && manifest.buildId !== pointer.pending) {
+      await updatePointer((p) => ({
+        ...p,
+        available: {
+          version: manifest.version, buildId: manifest.buildId,
+          deltaBytes: requiredPlan.deltaBytes, optionalDeltaBytes: optionalPlan.deltaBytes,
+        },
+      }));
+    }
+    const isActive = manifest.buildId === pointer.active;
+    const isPending = manifest.buildId === pointer.pending;
+    if ((isActive || isPending) && !repair
+      && await generationComplete(manifest.buildId, manifest, PWA_REQUIRED_PACKAGES)) {
+      runtimeState.status = isPending ? 'ready' : 'idle';
+      runtimeState.error = null;
+      await updatePointer((p) => ({ ...p, lastError: null }));
+      scheduleOptional(manifest, hints);
+      return broadcastState();
+    }
+
+    // Staging: отдельная генерация, активная продолжает обслуживать всё.
+    stagingBuildId = manifest.buildId;
+    runtimeState.status = 'downloading';
+    await broadcastState();
+    const targetCache = await caches.open(generationCacheName(manifest.buildId));
+    const assets = requiredPlan.transfer.concat(requiredPlan.download);
+    await obtainAssets(assets, targetCache, hashIndex, () => { broadcastState(); });
+    await storeGenerationManifest(targetCache, manifest);
+    stagingBuildId = null;
+
+    if (isActive && !firstInstall) {
+      // Ремонт активной оболочки на месте: недостающие/битые ассеты
+      // докачаны и проверены, каталог и сессия не тронуты.
+      runtimeState.status = 'idle';
+      await updatePointer((p) => ({ ...p, lastError: null, available: null }));
+    } else if (firstInstall || !pointer.active) {
+      await updatePointer((p) => ({
+        ...p, channel: manifest.channel, active: manifest.buildId,
+        pending: null, available: null, boot: null, lastError: null,
+      }));
+      runtimeState.status = 'idle';
+    } else {
+      await updatePointer((p) => markPendingReady(
+        p, manifest, requiredPlan.deltaBytes, optionalPlan.deltaBytes,
+      ));
+      runtimeState.status = 'ready';
+    }
+    runtimeState.error = null;
+    await cleanupGenerations();
+    scheduleOptional(manifest, hints);
+    return broadcastState();
+  } catch (error) {
+    stagingBuildId = null;
+    if (error && error.silent) {
+      const pointer = await readPointer();
+      runtimeState.status = pointer.pending ? 'ready' : 'idle';
+      runtimeState.error = null;
+      return broadcastState();
+    }
+    runtimeState.status = 'error';
+    runtimeState.error = error instanceof Error ? error.message : 'Не удалось скачать обновление.';
+    await updatePointer((p) => ({ ...p, lastError: runtimeState.error })).catch(() => {});
+    return broadcastState();
+  }
+}
+
+async function applyUpdate() {
+  const pointer = await readPointer();
+  if (!pointer.pending) return buildState();
+  await updatePointer((p) => applyPending(p));
+  runtimeState.status = 'idle';
+  runtimeState.downloadedBytes = 0;
+  runtimeState.deltaBytes = 0;
+  return broadcastState();
+}
+
+self.addEventListener('message', (event) => {
+  const data = event.data;
+  if (!data || data.type !== 'anhub-pwa') return;
+  const reply = (state) => {
+    if (event.ports && event.ports[0]) event.ports[0].postMessage({ type: 'anhub-pwa-state', state });
+  };
+  const hints = data.hints && typeof data.hints === 'object' ? data.hints : {};
+  if (data.action === 'get-state') {
+    event.waitUntil(buildState().then(reply));
+  } else if (data.action === 'check') {
+    event.waitUntil(serialize(() => checkForUpdate({ hints })).then(reply));
+  } else if (data.action === 'repair') {
+    event.waitUntil(serialize(() => checkForUpdate({ repair: true, hints })).then(reply));
+  } else if (data.action === 'apply') {
+    event.waitUntil(serialize(applyUpdate).then(reply));
+  } else if (data.action === 'rollback') {
+    event.waitUntil(serialize(async () => {
+      await updatePointer((p) => rollbackPointer(p));
+      runtimeState.status = 'idle';
+      runtimeState.error = null;
+      return broadcastState();
+    }).then(reply));
+  } else if (data.action === 'boot-ok') {
+    event.waitUntil((async () => {
+      await updatePointer((p) => confirmBoot(p));
+      await cleanupGenerations();
+      reply(await broadcastState());
+    })());
+  } else if (data.action === 'skip-waiting') {
+    // Страница подтвердила безопасную точку для нового роутера.
+    self.skipWaiting();
+    reply(null);
+  }
+});
+
+self.addEventListener('install', (event) => {
+  const isRouterUpdate = Boolean(self.registration.active);
+  event.waitUntil((async () => {
+    // Первая установка: обязательные пакеты текущей сборки становятся
+    // активной генерацией. Обновление роутера: staging новой версии
+    // фоном, но без skipWaiting — старый роутер продолжает обслуживать
+    // открытые вкладки, новый активируется при следующем запуске или по
+    // кнопке в безопасной точке. Ошибка staging install не ломает:
+    // каталог/постеры работают, менеджер предложит ремонт.
+    await serialize(() => checkForUpdate({ firstInstall: !isRouterUpdate })).catch(() => {});
+    if (!isRouterUpdate) await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys()
-      // Сносим только старые версии оболочки и постеров. Кэш каталога (без
-      // срока и без очистки при выходе — решение Никиты) и чужие кэши
-      // origin-а живут. Постеры заодно подрезаем под текущие лимиты.
-      .then((keys) => Promise.allSettled(
-        keys.filter((k) => isStaleShellCache(k) || isStalePosterCache(k))
-          .map((k) => caches.delete(k)),
-      ))
-      .then(() => caches.open(POSTER_CACHE))
-      .then((cache) => queuePosterWrite(() => trimPosterCache(cache)))
-      .then(() => self.clients.claim()),
-  );
+  event.waitUntil((async () => {
+    try {
+      const names = await caches.keys();
+      await Promise.allSettled(
+        names.filter((k) => isStalePosterCache(k)).map((k) => caches.delete(k)),
+      );
+    } catch { /* старые кэши постеров подрежет следующий activate */ }
+    await cleanupGenerations();
+    try {
+      const cache = await caches.open(POSTER_CACHE);
+      await queuePosterWrite(() => trimPosterCache(cache));
+    } catch { /* постеры не блокируют активацию */ }
+    await self.clients.claim();
+    await broadcastState();
+  })());
 });
+
+// --- Маршрутизация запросов --------------------------------------------------
+
+function offlineShellResponse() {
+  return new Response(
+    '<!doctype html><html lang="ru"><meta charset="utf-8">'
+    + '<title>AnHub офлайн</title><body style="font-family:system-ui;padding:24px">'
+    + '<h1>Нет сети</h1><p>AnHub ещё не сохранён в этом браузере. '
+    + 'Подключитесь к сети и откройте каталог один раз — дальше он будет доступен офлайн.</p>',
+    { status: 503, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } },
+  );
+}
+
+async function generationIndexResponse(buildId) {
+  if (!buildId) return null;
+  try {
+    const cache = await caches.open(generationCacheName(buildId));
+    const res = await cache.match('/index.html');
+    if (!res) return null;
+    const body = await res.clone().arrayBuffer();
+    return new Response(body, {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Навигация: HTML network-first, но без смешивания версий. Сетевой HTML
+ * отдаём, только если его хэш совпадает с index активной генерации (или
+ * генерации ещё нет); чужой HTML означает новую сборку — отдаём оболочку
+ * активной генерации и фоном проверяем обновление. Офлайн — активная
+ * генерация для любого чистого маршрута. Pending применяется при
+ * следующем запуске: навигация, когда других вкладок нет.
+ */
+async function navigationFetch(request, event) {
+  let pointer = await readPointer();
+  if (pointer.pending) {
+    const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+      .catch(() => []);
+    // Следующий запуск — когда других вкладок нет: сама навигирующаяся
+    // вкладка (reload) в списке есть под event.clientId, а открытие
+    // второй вкладки при живой первой применением не считается.
+    const others = clients.filter((client) => client.id !== event.clientId);
+    if (others.length === 0) {
+      pointer = await updatePointer((p) => applyPending(p));
+      runtimeState.status = 'idle';
+    }
+  }
+  if (pointer.boot && !pointer.boot.confirmed) {
+    const result = registerBootAttempt(pointer);
+    if (result.pointer !== pointer) pointer = await updatePointer(() => result.pointer);
+  }
+  const activeManifest = await readGenerationManifest(pointer.active);
+  const activeIndex = activeManifest?.assets.find((a) => a.path === '/index.html');
+
+  let networkResponse = null;
+  try {
+    networkResponse = await fetch(request.url, {
+      cache: 'no-store',
+      credentials: 'same-origin',
+      redirect: 'follow',
+    });
+  } catch {
+    networkResponse = null;
+  }
+  if (networkResponse && (networkResponse.ok || networkResponse.status === 404)) {
+    const contentType = networkResponse.headers.get('content-type') ?? '';
+    if (contentType.includes('text/html')) {
+      const body = await networkResponse.clone().arrayBuffer().catch(() => null);
+      if (body) {
+        if (!activeIndex) {
+          // Генерации ещё нет (первый визит/ремонт): сетевой HTML как есть,
+          // staging догонит фоном.
+          if (runtimeState.status === 'idle') {
+            event.waitUntil(serialize(() => checkForUpdate({})).catch(() => {}));
+          }
+          return new Response(body, {
+            status: 200,
+            headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+          });
+        }
+        const hash = await sha256Hex(body);
+        if (hash === activeIndex.sha256 && body.byteLength === activeIndex.size) {
+          return new Response(body, {
+            status: 200,
+            headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+          });
+        }
+        // На сервере новая сборка: не смешиваем её HTML с ассетами
+        // активной генерации, проверяем обновление фоном.
+        if (runtimeState.status !== 'downloading' && runtimeState.status !== 'checking'
+          && Date.now() - pointer.lastCheckedAt > 60_000) {
+          event.waitUntil(serialize(() => checkForUpdate({})).catch(() => {}));
+        }
+        const cached = await generationIndexResponse(pointer.active);
+        if (cached) return cached;
+        return new Response(body, {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+        });
+      }
+    }
+  }
+  if (networkResponse && networkResponse.ok) return networkResponse;
+  const cached = await generationIndexResponse(pointer.active);
+  if (cached) return cached;
+  try {
+    const legacy = await caches.match('/', { ignoreVary: true });
+    if (legacy) return legacy;
+  } catch { /* нет legacy-оболочки */ }
+  return offlineShellResponse();
+}
+
+/**
+ * Ассеты приложения: cache-first из активной, затем предыдущей и pending
+ * генераций (старая вкладка после применения в соседней продолжает жить
+ * на своих ассетах), затем legacy-оболочка. Промах — сеть; в активную
+ * генерацию кладём только ассет из её manifest после проверки хэша.
+ */
+async function assetFetch(request, url, event) {
+  const pointer = await readPointer();
+  for (const buildId of [pointer.active, pointer.previous, pointer.pending]) {
+    if (!buildId) continue;
+    try {
+      const cache = await caches.open(generationCacheName(buildId));
+      const hit = await cache.match(url.pathname);
+      if (hit) return hit;
+    } catch { /* следующий источник */ }
+  }
+  try {
+    const legacy = (await caches.has(SHELL_CACHE)) ? await caches.open(SHELL_CACHE) : null;
+    const hit = legacy ? await legacy.match(url.pathname, { ignoreVary: true }) : undefined;
+    if (hit) return hit;
+  } catch { /* нет legacy */ }
+
+  let res;
+  try {
+    res = await fetch(request);
+  } catch {
+    return new Response(null, { status: 504, headers: { 'x-anhub-cache': 'miss-offline' } });
+  }
+  if (res.ok && pointer.active) {
+    const manifest = await readGenerationManifest(pointer.active);
+    const asset = manifest?.assets.find((a) => a.path === url.pathname);
+    if (asset) {
+      const buffer = await verifyResponse(asset, res).catch(() => null);
+      if (buffer) {
+        event.waitUntil((async () => {
+          try {
+            const cache = await caches.open(generationCacheName(pointer.active));
+            await putAsset(cache, asset, buffer, res.headers.get('content-type'));
+          } catch { /* квота: ответ уже отдан */ }
+        })());
+        return new Response(buffer, {
+          status: 200,
+          headers: { 'content-type': res.headers.get('content-type') || 'application/octet-stream' },
+        });
+      }
+      // Сервер отдаёт другое содержимое по пути активной генерации:
+      // новая сборка, проверяем обновление фоном, ответ не кэшируем.
+      if (runtimeState.status === 'idle' && Date.now() - pointer.lastCheckedAt > 60_000) {
+        event.waitUntil(serialize(() => checkForUpdate({})).catch(() => {}));
+      }
+    }
+  }
+  return res;
+}
 
 /**
  * Синтетический ответ вместо упавшего fetch. respondWith никогда не должен
@@ -454,15 +1275,17 @@ self.addEventListener('fetch', (event) => {
 
   // Офлайн-каталог: cross-origin gateway (или same-origin, если gateway
   // когда-нибудь проксируют через свой домен), только allowlist путей.
+  // Приватное (auth/admin/me/invites/members/friends), stream/эпизоды и
+  // видео в allowlist не попадают и идут network-only мимо SW.
   if (isCatalogRequest(request, url)) {
     // Последний рубеж: respondWith не отклоняется никогда (Load failed).
     event.respondWith(catalogFetch(request, url).catch(() => offlineJsonResponse()));
     return;
   }
 
-  // Постеры каталога: cross-origin картинки с allowlist-хостов, SWR.
-  // Фоновую ревалидацию/запись держим через waitUntil, чтобы SW не убили
-  // до обновления кэша.
+  // Постеры каталога: cross-origin картинки с allowlist-хостов, SWR с
+  // лимитами. Фоновую ревалидацию/запись держим через waitUntil, чтобы
+  // SW не убили до обновления кэша.
   if (isPosterRequest(request, url)) {
     let background = Promise.resolve();
     const response = posterFetch(request, url, (promise) => { background = promise; })
@@ -473,72 +1296,20 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (url.origin !== self.location.origin) return;
-  // Никогда не трогаем API/авторизацию/видео на своём origin.
+  // Никогда не кэшируем API/авторизацию/видео на своём origin; манифест
+  // релиза и сам роутер всегда свежие из сети (их контролирует браузер и
+  // менеджер версий, а не кэш поколений).
   if (/^\/(api|auth)(\/|$)/.test(url.pathname) || VIDEO_PATH_RE.test(url.pathname)) return;
+  if (url.pathname === '/release-manifest.json' || url.pathname === '/sw.js') return;
+  if (FORBIDDEN_SEGMENT_RE.test(url.pathname)) return;
 
   if (request.mode === 'navigate') {
-    // Навигация: HTML network-first, чтобы новая оболочка не залипала;
-    // офлайн — кэшированная оболочка (SPA сама разберёт маршрут).
-    event.respondWith(
-      fetch(request)
-        .then((res) => {
-          if (res.ok) {
-            const copy = res.clone();
-            caches.open(SHELL_CACHE).then((cache) => cache.put('/', copy)).catch(() => {});
-          }
-          return res;
-        })
-        .catch(async () => {
-          const shell = await caches.match('/', { ignoreVary: true }).catch(() => undefined);
-          if (shell) return shell;
-          // Оболочки в кэше нет и сети нет: честная офлайн-страница, а не
-          // отклонённый respondWith (Load failed в консоли и пустой экран).
-          return new Response(
-            '<!doctype html><html lang="ru"><meta charset="utf-8">'
-            + '<title>AnHub офлайн</title><body style="font-family:system-ui;padding:24px">'
-            + '<h1>Нет сети</h1><p>AnHub ещё не сохранён в этом браузере. '
-            + 'Подключитесь к сети и откройте каталог один раз — дальше он будет доступен офлайн.</p>',
-            { status: 503, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } },
-          );
-        }),
-    );
+    event.respondWith(navigationFetch(request, event).catch(() => offlineShellResponse()));
     return;
   }
 
-  if (STATIC_RE.test(url.pathname)) {
-    if (url.pathname.startsWith('/assets/')) {
-      // Хешированные ассеты сборки неизменяемы: cache-first.
-      event.respondWith(
-        caches.match(request, { ignoreVary: true })
-          .catch(() => undefined)
-          .then((cached) => cached ?? fetch(request).then((res) => {
-            if (res.ok) {
-              const copy = res.clone();
-              caches.open(SHELL_CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
-            }
-            return res;
-          }))
-          .catch(() => new Response(null, { status: 504, headers: { 'x-anhub-cache': 'miss-offline' } })),
-      );
-      return;
-    }
-    // Нехешированная статика (иконки, манифест): stale-while-revalidate,
-    // чтобы обновление иконки/манифеста не ждало смены версии оболочки.
-    event.respondWith(
-      caches.open(SHELL_CACHE).then(async (cache) => {
-        const cached = await cache.match(request, { ignoreVary: true });
-        const network = fetch(request).then(async (res) => {
-          if (res.ok) {
-            try { await cache.put(request, res.clone()); } catch { /* квота */ }
-          }
-          return res;
-        });
-        if (cached) {
-          network.catch(() => {});
-          return cached;
-        }
-        return network;
-      }).catch(() => new Response(null, { status: 504, headers: { 'x-anhub-cache': 'miss-offline' } })),
-    );
+  if (STATIC_RE.test(url.pathname) || url.pathname === '/index.html') {
+    event.respondWith(assetFetch(request, url, event)
+      .catch(() => new Response(null, { status: 504, headers: { 'x-anhub-cache': 'miss-offline' } })));
   }
 });

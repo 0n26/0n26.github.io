@@ -299,8 +299,10 @@ describe('public/sw.js синхронизирован с sw-rules.ts', () => {
   });
 
   it('не удаляет кэш каталога, respondWith не отклоняется, 401 не подменяется', () => {
-    // Единственное удаление кэшей — через фильтр старых оболочек/постеров.
-    expect(sw).toContain('isStaleShellCache(k) || isStalePosterCache(k)');
+    // Удаление кэшей — только старые постеры и старые генерации по плану
+    // очистки указателя (активная/предыдущая/pending защищены).
+    expect(sw).toContain('isStalePosterCache(k)');
+    expect(sw).toContain('planGenerationCleanup(names, pointer, stagingBuildId)');
     expect(sw).not.toMatch(/caches\.delete\(CATALOG_CACHE\)/);
     // В кэш каталога пишется только 200.
     expect(sw).toContain('res.status === 200');
@@ -311,8 +313,9 @@ describe('public/sw.js синхронизирован с sw-rules.ts', () => {
     expect(sw).toContain('staleCatalogResponse(cached)');
     expect(sw).not.toContain('Response.error()');
     expect(sw).not.toContain('if (!cached) return network;');
-    // skipWaiting/clients.claim на месте, навигация network-first.
-    expect(sw).toContain('self.skipWaiting()');
+    // skipWaiting только первая установка/явное сообщение, clients.claim
+    // на месте, навигация network-first без смешивания версий.
+    expect(sw).toContain('if (!isRouterUpdate) await self.skipWaiting()');
     expect(sw).toContain('self.clients.claim()');
     expect(sw).toContain("request.mode === 'navigate'");
     // Постеры: только image, SWR с фоновой ревалидацией и вытеснением.
