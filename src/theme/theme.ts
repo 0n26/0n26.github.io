@@ -1,5 +1,7 @@
+import { STORAGE_KEYS } from '../app/schemas';
+
 export type ThemeChoice = 'light' | 'dark' | 'system';
-export const THEME_KEY = 'anhub-theme';
+export const THEME_KEY = STORAGE_KEYS.theme;
 
 export function parseThemeChoice(value: string | null): ThemeChoice {
   return value === 'light' || value === 'dark' ? value : 'system';

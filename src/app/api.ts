@@ -5,10 +5,11 @@
 // на backend), чистится при выходе и при 401. Кук нет, токен — Bearer.
 
 import { CLIENT_POLICY_EVENT, clientIdentityHeaders } from './client-identity';
+import { STORAGE_KEYS, unknownRecordFields } from './schemas';
 
-export const SESSION_KEY = 'anhub.session';
+export const SESSION_KEY = STORAGE_KEYS.session;
 export const SESSION_EVENT = 'anhub:session';
-const SHIKIMORI_RETURN_KEY = 'anhub.shikimoriReturnTo';
+const SHIKIMORI_RETURN_KEY = STORAGE_KEYS.returnTo;
 
 const DEFAULT_GATEWAY_URL = 'https://anhub-gateway.0n26.workers.dev';
 
@@ -175,7 +176,12 @@ export function getSession(): Session | null {
 }
 
 export function saveSession(session: Session): void {
-  storage()?.setItem(SESSION_KEY, JSON.stringify(session));
+  // Downgrade: неизвестные поля записи сессии новой версии не затираются.
+  const preserved = unknownRecordFields(
+    storage()?.getItem(SESSION_KEY) ?? legacyStorage()?.getItem(SESSION_KEY) ?? null,
+    ['sessionToken', 'user'],
+  );
+  storage()?.setItem(SESSION_KEY, JSON.stringify({ ...preserved, ...session }));
   legacyStorage()?.removeItem(SESSION_KEY);
   emitSessionChange();
 }

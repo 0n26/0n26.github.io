@@ -396,12 +396,22 @@ function emptyPointer() {
   };
 }
 
+const POINTER_KNOWN_KEYS = new Set([
+  'channel', 'active', 'previous', 'pending', 'failedBuildId', 'boot',
+  'optionalReady', 'lastCheckedAt', 'available', 'lastError',
+]);
+
 function normalizePointer(raw) {
   const base = emptyPointer();
   if (!raw || typeof raw !== 'object') return base;
   const p = raw;
   const str = (v) => (typeof v === 'string' && v ? v : null);
+  // Downgrade: неизвестные поля указателя новой версии сохраняются.
+  const preserved = Object.fromEntries(
+    Object.entries(raw).filter(([key]) => !POINTER_KNOWN_KEYS.has(key)),
+  );
   return {
+    ...preserved,
     channel: p.channel === 'stable' || p.channel === 'beta' ? p.channel : null,
     active: str(p.active),
     previous: str(p.previous),

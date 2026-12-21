@@ -4,8 +4,10 @@
 // переход в системный браузер там, где установить из текущего нельзя.
 // Компонент — src/ui/InstallPrompt.tsx (ленивый чанк, главный не несёт).
 
+import { STORAGE_KEYS } from './schemas';
+
 /** Ключ отказа от предложения установки (localStorage, epoch ms). */
-export const INSTALL_DISMISSED_KEY = 'anhub.installDismissed';
+export const INSTALL_DISMISSED_KEY = STORAGE_KEYS.installDismissed;
 /** Повторное предложение не раньше чем через 30 дней после отказа. */
 export const INSTALL_REOFFER_MS = 30 * 24 * 60 * 60 * 1000;
 

@@ -3,6 +3,7 @@
 // отчёты ошибок обновления и клиент админского раздела версий.
 // Модуль ленивый (менеджер обновлений и админка), в главный чанк не входит.
 import { apiRequest, gatewayUrl } from './api';
+import { STORAGE_KEYS } from './schemas';
 import {
   clientIdentity, clientIdentityHeaders, clientMirror, compareSemver, isSemver,
   normalizeClientIdentity, normalizeSchemas,
@@ -246,7 +247,7 @@ export function criticalityLabel(criticality: ClientPolicyCriticality | null): s
   return 'не задана';
 }
 
-const OBSERVATION_KEY = 'anhub.pwa.policyObservation';
+const OBSERVATION_KEY = STORAGE_KEYS.policyObservation;
 
 /**
  * Наблюдение для распределения версий — не чаще раза в сутки на
@@ -320,7 +321,7 @@ export function updateErrorCode(message: string | null | undefined): ClientUpdat
   return 'unknown';
 }
 
-const REPORTED_KEY = 'anhub.pwa.updateEventReported';
+const REPORTED_KEY = STORAGE_KEYS.updateEvents;
 
 /**
  * Агрегированный отчёт ошибки обновления: только enum-тип и enum-код плюс
