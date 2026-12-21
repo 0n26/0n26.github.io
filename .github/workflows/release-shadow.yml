@@ -16,7 +16,6 @@ on:
   workflow_run:
     workflows: [Pull request CI]
     types: [completed]
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -28,6 +27,7 @@ concurrency:
 
 jobs:
   shadow:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

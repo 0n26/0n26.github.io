@@ -69,6 +69,30 @@ export function renderLedger(ledger) {
   return `${lines.join('\n')}\n`;
 }
 
+/**
+ * Прогон shadow по истории: для каждого прошлого релиза накопление от
+ * предыдущего тега и решение на момент последнего изменения набора.
+ * Кандидат сверяется с фактически выпущенным номером.
+ */
+export function replayHistory(releases) {
+  return releases.map(({ tag, baseTag, changes }) => {
+    const evaluatedAt = changes.at(-1)?.mergedAt ?? null;
+    const decision = evaluatedAt
+      ? decideAccumulation({ baseVersion: baseTag.replace(/^v/, ''), changes, now: evaluatedAt })
+      : null;
+    return {
+      tag,
+      baseTag,
+      userCount: decision?.userCount ?? 0,
+      noneCount: decision?.noneCount ?? 0,
+      candidate: decision?.candidate ?? null,
+      wouldRelease: decision?.wouldRelease ?? false,
+      trigger: decision?.trigger ?? null,
+      matchesActual: decision?.candidate === tag.replace(/^v/, ''),
+    };
+  });
+}
+
 function git(...args) {
   return execFileSync('git', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }).trimEnd();
 }
@@ -99,8 +123,35 @@ export function collectChanges(baseSource, head) {
   }).filter(Boolean);
 }
 
+function tagSource(tag) {
+  const subject = git('show', '-s', '--format=%s', `refs/tags/${tag}`);
+  const source = subject === `Release snapshot: ${tag}` ? `refs/tags/${tag}^` : `refs/tags/${tag}`;
+  return git('rev-parse', source);
+}
+
 if (import.meta.main) {
   const args = process.argv.slice(2);
+  if (args[0] === 'history') {
+    const limit = Number(args[args.indexOf('--limit') + 1]) || 20;
+    const tags = git('tag', '--list', 'v[0-9]*.[0-9]*.[0-9]*', '--sort=v:refname')
+      .split('\n').filter(Boolean).slice(-(limit + 1));
+    const releases = tags.slice(1).map((tag, index) => ({
+      tag,
+      baseTag: tags[index],
+      changes: collectChanges(tagSource(tags[index]), tagSource(tag)),
+    }));
+    const rows = replayHistory(releases);
+    for (const row of rows) {
+      console.log(
+        `${row.baseTag} -> ${row.tag}: пользовательских ${row.userCount}, none ${row.noneCount}, ` +
+        `кандидат ${row.candidate ?? 'нет'}, выпустил бы: ${row.wouldRelease ? `да (${row.trigger})` : 'нет'}, ` +
+        `номер совпал: ${row.matchesActual ? 'да' : 'НЕТ'}`,
+      );
+    }
+    const mismatches = rows.filter((row) => !row.matchesActual).length;
+    console.log(`Итого релизов: ${rows.length}, расхождений номера: ${mismatches}`);
+    process.exit(mismatches ? 1 : 0);
+  }
   const option = (name, fallback) => {
     const index = args.indexOf(name);
     return index === -1 ? fallback : args[index + 1];
