@@ -4,7 +4,7 @@ import preact from '@preact/preset-vite';
 import { normalizePath } from 'vite';
 import { defineConfig } from 'vitest/config';
 import { releaseManifestPlugin } from './scripts/release-manifest.mjs';
-import { API_CONTRACT, SCHEMA_VERSIONS } from './src/app/schemas.ts';
+import { API_CONTRACT, SCHEMA_VERSIONS } from './src/app/schemas';
 
 // Зеркальная сборка: dist содержит _redirects для Cloudflare Pages и 404.html
 // (копию index.html) для GitHub Pages. Важно: на Cloudflare 404.html деплоить нельзя,
