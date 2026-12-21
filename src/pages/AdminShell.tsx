@@ -1,6 +1,8 @@
-// Оболочка админки: проверка роли, навигация по видимым разделам, отказ
-// для member и редирект moderator из запрещённых разделов в очередь.
-// Backend проверяет роль на каждой ручке повторно; здесь только UI-матрица.
+// Оболочка админки: проверка роли, плотная навигация по видимым разделам
+// с бейджами реальных проблем, отказ для member и редирект moderator из
+// запрещённых разделов в очередь. Backend проверяет роль на каждой ручке
+// повторно; здесь только UI-матрица. Бейджи публикует страница, уже
+// загрузившая данные (app/admin-badges), оболочка лишних запросов не делает.
 import { useEffect, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import { getSession, me, type User } from '../app/api';
@@ -9,6 +11,8 @@ import {
   visibleAdminSections, type AdminSectionId,
 } from '../app/admin';
 import { navigate } from '../app/router';
+import { adminBadges, subscribeAdminBadges } from '../app/admin-badges';
+import type { AdminProblemBadges } from '../app/admin';
 import { LoginRequired } from '../ui/States';
 
 export function useCurrentUser(): { user: User | null; checking: boolean } {
@@ -25,6 +29,12 @@ export function useCurrentUser(): { user: User | null; checking: boolean } {
   return { user, checking };
 }
 
+function useAdminBadges(): AdminProblemBadges {
+  const [badges, setBadges] = useState<AdminProblemBadges>(() => adminBadges());
+  useEffect(() => subscribeAdminBadges(setBadges), []);
+  return badges;
+}
+
 interface Props {
   section: AdminSectionId;
   /** Контент; render-prop получает пользователя и монтируется только при доступе. */
@@ -33,6 +43,7 @@ interface Props {
 
 export function AdminShell({ section, children }: Props) {
   const { user, checking } = useCurrentUser();
+  const badges = useAdminBadges();
   const meta = adminSection(section);
   const role = user ? normalizeRole(user.role) : null;
   const allowed = role !== null && canAccessAdminSection(role, section);
@@ -81,25 +92,34 @@ export function AdminShell({ section, children }: Props) {
   return (
     <main className="container page admin-page">
       <div className="admin-head">
-        <div className="admin-head-main">
-          <p className="admin-eyebrow">Админка · {roleLabel(role)}</p>
-          <h1 className="page-title">{meta.label}</h1>
-          <p className="muted admin-description">{meta.description}</p>
-        </div>
+        <h1 className="admin-title">{meta.label}</h1>
+        <p className="muted admin-description">
+          Админка · {roleLabel(role)} · {meta.description}
+        </p>
       </div>
 
       <nav className="admin-nav" aria-label="Разделы админки" data-testid="admin-nav">
-        {sections.map((item) => (
-          <a
-            key={item.id}
-            href={item.path}
-            className={item.id === section ? 'admin-nav-link active' : 'admin-nav-link'}
-            aria-current={item.id === section ? 'page' : undefined}
-            data-testid={`admin-nav-${item.id}`}
-          >
-            {item.label}
-          </a>
-        ))}
+        {sections.map((item) => {
+          const badge = badges[item.id];
+          return (
+            <a
+              key={item.id}
+              href={item.path}
+              className={item.id === section ? 'admin-nav-link active' : 'admin-nav-link'}
+              aria-current={item.id === section ? 'page' : undefined}
+              aria-label={badge ? `${item.label}: ${badge.label}` : undefined}
+              data-testid={`admin-nav-${item.id}`}
+            >
+              <span>{item.label}</span>
+              {badge ? (
+                <span className="admin-nav-badge" aria-hidden="true"
+                  data-testid={`admin-nav-badge-${item.id}`}>
+                  {badge.count.toLocaleString('ru-RU')}
+                </span>
+              ) : null}
+            </a>
+          );
+        })}
       </nav>
 
       {moderatorForbidden ? (

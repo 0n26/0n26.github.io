@@ -1,15 +1,22 @@
 // Типы и форматирование админ-агрегатов. Раньше это был единый ответ
 // GET /api/admin/analytics; теперь те же блоки разделены по разделам
 // админки (overview/catalog/system), клиент и нормализация — в admin.ts.
+//
+// Счётчики здесь — number | null: null значит «backend поле не отдал»
+// (старая версия, битый блок), а настоящий 0 остаётся нулём. UI обязан
+// показывать null прочерком/«нет данных», а не выдуманным нулём.
+
+/** Счётчик админки: null — данных нет, 0 — честный ноль. */
+export type Count = number | null;
 
 /** Прогресс полного курсорного перечисления источника по фазам пересборки. */
 export interface SourceRebuildProgress {
-  cursor: number;
-  cycle: number;
+  cursor: Count;
+  cycle: Count;
   exhausted: boolean;
-  seen: number;
+  seen: Count;
   total: number | null;
-  updatedAt: string;
+  updatedAt: string | null;
   cycleCompletedAt?: string | null;
   fullCycleDueAt?: string | null;
   deltaCheckedAt?: string | null;
@@ -22,25 +29,25 @@ export interface SourceRebuildProgress {
  */
 export interface CatalogCompleteness {
   verdict: 'complete' | 'enumerating' | 'degraded' | 'no-snapshot';
-  sourcesActive: number;
-  sourcesFullCycleDone: number;
+  sourcesActive: Count;
+  sourcesFullCycleDone: Count;
   enumerating: string[];
   degraded: string[];
   disabled: string[];
-  cards: number;
-  releases: number;
+  cards: Count;
+  releases: Count;
   uniqueTitles: number | null;
   metadataGap: number | null;
   missingMeta: number | null;
   matched: number | null;
   unmatched: number | null;
-  backlog: number;
-  queuePending: number;
-  titlesWithoutReleases: number;
+  backlog: Count;
+  queuePending: Count;
+  titlesWithoutReleases: Count;
   perSource: {
     source: string;
-    releases: number;
-    titles: number;
+    releases: Count;
+    titles: Count;
     seen: number | null;
     total: number | null;
     coveragePercent: number | null;
@@ -49,8 +56,8 @@ export interface CatalogCompleteness {
     fullCycleDone: boolean;
     degraded: boolean;
     disabled: boolean;
-    queuePending: number;
-    links: number;
+    queuePending: Count;
+    links: Count;
   }[];
 }
 
@@ -63,9 +70,9 @@ export const COMPLETENESS_LABELS: Record<CatalogCompleteness['verdict'], string>
 
 export interface AnalyticsSourceRow {
   source: string;
-  releases: number;
-  titles: number;
-  voices: number;
+  releases: Count;
+  titles: Count;
+  voices: Count;
   inSnapshot: boolean;
   degraded: boolean;
   /** Источник отключён из пересборки (AnimeGO): не деградация. */
@@ -77,17 +84,17 @@ export interface AnalyticsSourceRow {
 export interface AnalyticsVoiceRow {
   id: string;
   name: string;
-  titles: number;
-  releases: number;
+  titles: Count;
+  releases: Count;
   sources: string[];
 }
 
 export interface AnalyticsProviderRow {
   provider: string;
-  attempts: number;
-  successes: number;
-  failures: number;
-  cacheHits: number;
+  attempts: Count;
+  successes: Count;
+  failures: Count;
+  cacheHits: Count;
   lastSuccessAt: string | null;
   lastFailureAt: string | null;
   lastCode: string | null;
@@ -95,18 +102,18 @@ export interface AnalyticsProviderRow {
 }
 
 export interface MatchingQuality {
-  knownReleases: number;
+  knownReleases: Count;
   linkedPercent: number | null;
   autoPercent: number | null;
   manualPercent: number | null;
-  lowConfidence: number;
+  lowConfidence: Count;
   lowConfidencePercent: number | null;
-  confidenceBuckets: { key: string; count: number }[];
+  confidenceBuckets: { key: string; count: Count }[];
   queueResolutionPercent: number | null;
   pendingPercent: number | null;
   oldestPendingAt: string | null;
-  pendingOlderThan7Days: number;
-  pendingOlderThan30Days: number;
+  pendingOlderThan7Days: Count;
+  pendingOlderThan30Days: Count;
   titlesWithReleasesPercent: number | null;
 }
 
@@ -116,34 +123,34 @@ export interface CatalogAnalytics {
     version: number | null;
     builtAt: string | null;
     ageSeconds: number | null;
-    titles: number;
-    releases: number;
-    titlesWithoutReleases: number;
+    titles: Count;
+    releases: Count;
+    titlesWithoutReleases: Count;
     sources: string[];
     degraded: string[];
     stats: {
-      releases: number; matched: number; queued: number; unmatched: number;
-      uniqueTitles?: number; missingMeta?: number;
-      backlog?: number; backlogSource?: string | null;
+      releases: Count; matched: Count; queued: Count; unmatched: Count;
+      uniqueTitles?: Count; missingMeta?: Count;
+      backlog?: Count; backlogSource?: string | null;
     } | null;
-    byStatus: { key: string; count: number }[];
-    byType: { key: string; count: number }[];
+    byStatus: { key: string; count: Count }[];
+    byType: { key: string; count: Count }[];
   };
   sources: AnalyticsSourceRow[];
   /** null — backend ещё не отдаёт блок полноты (старая версия). */
   completeness: CatalogCompleteness | null;
-  voices: { distinct: number; releasesWithVoice: number; top: AnalyticsVoiceRow[] };
+  voices: { distinct: Count; releasesWithVoice: Count; top: AnalyticsVoiceRow[] };
   matching: {
     queue: {
-      total: number; pending: number; resolved: number; rejected: number;
-      bySource: { source: string; total: number; pending: number; resolved: number; rejected: number }[];
+      total: Count; pending: Count; resolved: Count; rejected: Count;
+      bySource: { source: string; total: Count; pending: Count; resolved: Count; rejected: Count }[];
     };
     links: {
-      total: number; auto: number; manual: number; distinctTitles: number;
+      total: Count; auto: Count; manual: Count; distinctTitles: Count;
       avgConfidence: number | null;
       bySource: {
-        source: string; total: number; auto: number; manual: number; titles: number;
-        avgConfidence?: number | null; lowConfidence?: number;
+        source: string; total: Count; auto: Count; manual: Count; titles: Count;
+        avgConfidence?: number | null; lowConfidence?: Count;
         linkedPercent?: number | null;
       }[];
     };
@@ -158,16 +165,16 @@ export interface AdminAnalytics {
   generatedAt: string;
   catalog: CatalogAnalytics | null;
   users: {
-    total: number; developers?: number; admins: number; moderators?: number;
-    members: number; shikimoriLinked: number;
+    total: Count; developers?: Count; admins: Count; moderators?: Count;
+    members: Count; shikimoriLinked: Count;
   } | null;
   sessions: {
-    total: number; active: number; expired: number;
-    usersWithActiveSessions: number; expiringWithin7Days: number;
+    total: Count; active: Count; expired: Count;
+    usersWithActiveSessions: Count; expiringWithin7Days: Count;
   } | null;
   invites: {
-    total: number; active: number; used: number; revoked: number; expired: number;
-    developers?: number; admins: number; moderators?: number; members: number;
+    total: Count; active: Count; used: Count; revoked: Count; expired: Count;
+    developers?: Count; admins: Count; moderators?: Count; members: Count;
   } | null;
   unavailableBlocks: string[];
   gaps: string[];
@@ -187,7 +194,7 @@ export function providerLabel(provider: string): string {
 
 /** Доля успехов провайдера в процентах; null — попыток ещё не было. */
 export function successRate(row: Pick<AnalyticsProviderRow, 'attempts' | 'successes'>): number | null {
-  if (!row.attempts) return null;
+  if (!row.attempts || row.successes === null) return null;
   return Math.round((row.successes / row.attempts) * 100);
 }
 
@@ -211,7 +218,8 @@ export function formatDateTime(value: string | null | undefined): string {
   });
 }
 
-export function formatCount(value: number): string {
+export function formatCount(value: Count | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '—';
   return value.toLocaleString('ru-RU');
 }
 
@@ -231,7 +239,7 @@ export function formatBytes(bytes: number | null | undefined): string {
 }
 
 /** Доля от лимита процентами; null, если лимит неизвестен. */
-export function percentOfLimit(used: number | null | undefined, limit: number): string | null {
+export function percentOfLimit(used: number | null | undefined, limit: Count | undefined): string | null {
   if (used === null || used === undefined || !limit) return null;
   const percent = (used / limit) * 100;
   return `${percent.toLocaleString('ru-RU', { maximumFractionDigits: percent >= 10 ? 0 : 2 })}% лимита`;

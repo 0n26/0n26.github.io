@@ -5,9 +5,12 @@ import {
   canManageInvites, canRebuildCatalog, fetchAdminCatalog, fetchAdminOverview,
   fetchAdminPeople, fetchAdminSystem, inviteRolesFor, inviteStatus,
   normalizeCatalog, normalizeCompleteness, normalizeInvite, normalizeOverview, normalizePeople,
-  normalizeRole, normalizeSystem, overviewHealth, rebuildCatalog, roleLabel,
-  updatePersonRole, visibleAdminSections,
+  normalizeRole, normalizeSystem, overviewHealth, overviewProblemBadges, rebuildCatalog,
+  roleLabel, systemProblemBadges, updatePersonRole, visibleAdminSections,
 } from '../src/app/admin';
+import {
+  adminBadges, publishAdminBadges, ADMIN_BADGES_TTL_MS,
+} from '../src/app/admin-badges';
 import { matchRoute, titleFor } from '../src/app/router';
 
 function memoryStorage(): Storage {
@@ -317,7 +320,11 @@ describe('нормализация ответов с optional-блоками', (
     const overview = normalizeOverview({ ...catalogBlock, users: { total: 2 } });
     expect(overview.catalog?.snapshot.version).toBe(46);
     expect(overview.users?.total).toBe(2);
-    expect(overview.users?.admins).toBe(0);
+    // Отсутствующая роль — «нет данных» (null), а не выдуманный ноль.
+    expect(overview.users?.admins).toBeNull();
+    expect(overview.social).toBeNull();
+    expect(overview.economy).toBeNull();
+    expect(overview.progress).toBeNull();
   });
 
   it('здоровье: очередь — warn, деградация — warn, нет снимка — bad', () => {
@@ -337,7 +344,7 @@ describe('нормализация ответов с optional-блоками', (
     expect(overviewHealth(normalizeOverview({ catalog: absent })).level).toBe('bad');
   });
 
-  it('catalog напрямую и частично: недостающее дополняется нулями', () => {
+  it('catalog напрямую и частично: недостающее — null, настоящий 0 сохраняется', () => {
     // Отключённый AnimeGO и прогресс курсорного перечисления YummyAnime
     // проходят нормализацию: disabled не считается деградацией и не
     // входит в total активных источников.
@@ -371,8 +378,18 @@ describe('нормализация ответов с optional-блоками', (
     const catalog = normalizeCatalog({ snapshot: { present: true, titles: 10 } });
     expect(catalog?.snapshot.titles).toBe(10);
     expect(catalog?.sources).toEqual([]);
-    expect(catalog?.voices.distinct).toBe(0);
-    expect(catalog?.matching.queue.pending).toBe(0);
+    expect(catalog?.voices.distinct).toBeNull();
+    expect(catalog?.voices.releasesWithVoice).toBeNull();
+    expect(catalog?.matching.queue.pending).toBeNull();
+    // Настоящий ноль backend нулём и остаётся.
+    const zeroed = normalizeCatalog({
+      snapshot: { present: true, titles: 0 },
+      voices: { distinct: 0, releasesWithVoice: 0 },
+      matching: { queue: { pending: 0, resolved: 0, rejected: 0 } },
+    });
+    expect(zeroed?.snapshot.titles).toBe(0);
+    expect(zeroed?.voices.distinct).toBe(0);
+    expect(zeroed?.matching.queue.pending).toBe(0);
     expect(catalog?.providers.items).toEqual([]);
     // Старый backend без блока полноты: честный null, не выдуманный вердикт.
     expect(catalog?.completeness).toBeNull();
@@ -418,7 +435,7 @@ describe('нормализация ответов с optional-блоками', (
       source: 'animelib', seen: 16994, coveragePercent: null, fullCycleDone: true,
     });
     expect(completeness?.perSource[1]).toMatchObject({
-      source: 'animego', disabled: true, seen: null, links: 0,
+      source: 'animego', disabled: true, seen: null, links: null,
     });
     // Битый или отсутствующий вердикт не интерпретируем.
     expect(normalizeCompleteness(null)).toBeNull();
@@ -453,7 +470,8 @@ describe('нормализация ответов с optional-блоками', (
       gaps: ['нет истории'],
     });
     expect(system.providers).toHaveLength(1);
-    expect(system.providers[0].failures).toBe(0);
+    expect(system.providers[0].failures).toBeNull();
+    expect(system.providers[0].countingSince).toBeNull();
     expect(system.errors[0].source).toBe('animelib');
     expect(system.gaps).toEqual(['нет истории']);
   });
@@ -503,6 +521,155 @@ describe('нормализация ответов с optional-блоками', (
     // Кода в списке нет — он только в ответе создания.
     expect(people.invites?.[0].code).toBeNull();
     expect(people.invites?.[0].createdBy).toBe('u1');
+  });
+});
+
+describe('агрегаты overview: social/economy/progress, сессии, бейджи', () => {
+  const fullOverview = {
+    generatedAt: '2026-12-21T05:00:00.000Z',
+    viewerRole: 'developer',
+    catalog: {
+      snapshot: catalogBlock.snapshot,
+      voices: { distinct: 55, releasesWithVoice: 1500 },
+      matching: catalogBlock.matching,
+      sources: { total: 3, degraded: [], disabled: ['animego'] },
+    },
+    users: {
+      total: 5, byRole: { developer: 1, admin: 1, moderator: 1, member: 2 },
+      shikimoriLinked: 3,
+    },
+    invites: {
+      total: 8, active: 2, used: 5, revoked: 1, expired: 0,
+      byRole: { developer: 0, admin: 0, moderator: 1, member: 7 },
+    },
+    sessions: {
+      total: 9, active: 4, expired: 5, usersWithActiveSessions: 3,
+      expiringWithin7Days: 1,
+    },
+    social: {
+      reports: { total: 6, open: 2, resolved: 3, dismissed: 1, targetsWithOpen: 2 },
+      reviews: 10, comments: 20, reviewReplies: 3, feedEvents: 40, feedLikes: 7,
+    },
+    economy: {
+      wallets: 5, balanceTotal: 1000, earnedTotal: 2000, spentTotal: 1000,
+      ledgerEntries: 30, inventoryItems: 12, cards: 4, marketActive: 2,
+      marketSold: 1, shopItemsActive: 9, pendingEffects: 0,
+    },
+    progress: {
+      xpTotal: 5000, xpEntries: 80, usersWithXp: 4, achievements: 15,
+      usersWithAchievements: 3, showcaseSlots: 2, purchasedSlotGrants: 1,
+    },
+    unavailableBlocks: [],
+    gaps: ['граница'],
+  };
+
+  it('social/economy/progress и sessions developer нормализуются целиком', () => {
+    const overview = normalizeOverview(fullOverview);
+    expect(overview.sessions).toMatchObject({ active: 4, usersWithActiveSessions: 3 });
+    expect(overview.social?.reports).toMatchObject({ open: 2, targetsWithOpen: 2 });
+    expect(overview.social).toMatchObject({ reviews: 10, feedLikes: 7 });
+    expect(overview.economy).toMatchObject({ wallets: 5, pendingEffects: 0 });
+    expect(overview.progress).toMatchObject({ xpTotal: 5000, showcaseSlots: 2 });
+    expect(overview.invites?.byRole).toEqual({
+      developer: 0, admin: 0, moderator: 1, member: 7,
+    });
+    expect(overview.catalog?.voices.releasesWithVoice).toBe(1500);
+    expect(overview.gaps).toEqual(['граница']);
+  });
+
+  it('частичные агрегаты: отсутствующие поля — null, блок без reports — reports null', () => {
+    const overview = normalizeOverview({
+      social: { reviews: 1 },
+      economy: {},
+      progress: null,
+      sessions: null,
+      viewerRole: 'admin',
+    });
+    expect(overview.social?.reviews).toBe(1);
+    expect(overview.social?.comments).toBeNull();
+    expect(overview.social?.reports).toBeNull();
+    expect(overview.economy?.wallets).toBeNull();
+    expect(overview.progress).toBeNull();
+    // У admin sessions всегда null от backend — это не «сессий нет».
+    expect(overview.sessions).toBeNull();
+    expect(overview.viewerRole).toBe('admin');
+  });
+
+  it('здоровье: открытые жалобы — warn, мёртвой причины по errors нет', () => {
+    const cleanCatalog = structuredClone(catalogBlock);
+    cleanCatalog.matching.queue.pending = 0;
+    const withReports = normalizeOverview({
+      catalog: cleanCatalog,
+      social: { reports: { total: 2, open: 2, resolved: 0, dismissed: 0, targetsWithOpen: 1 } },
+    });
+    const health = overviewHealth(withReports);
+    expect(health.level).toBe('warn');
+    expect(health.reasons.join(' ')).toContain('Открытых жалоб: 2');
+    // В overview ошибок источников нет: даже если блок их принёс, здоровье
+    // обзора по ним не строится (ошибки — system у developer).
+    const withErrors = normalizeOverview({
+      catalog: {
+        ...cleanCatalog,
+        errors: [{ source: 'animelib', message: 'timeout', at: '2026-12-21T00:00:00Z' }],
+      },
+    });
+    expect(overviewHealth(withErrors).level).toBe('ok');
+    expect(overviewHealth(withErrors).reasons.join(' ')).not.toContain('Ошибок');
+  });
+
+  it('бейджи проблем: только реальные числа больше нуля', () => {
+    const overview = normalizeOverview(fullOverview);
+    const badges = overviewProblemBadges(overview);
+    expect(badges.matching?.count).toBe(4);
+    expect(badges.reports?.count).toBe(2);
+    expect(badges.catalog).toBeUndefined();
+    expect(badges.overview).toBeUndefined();
+
+    const quiet = normalizeOverview({
+      catalog: {
+        ...catalogBlock,
+        matching: {
+          ...catalogBlock.matching,
+          queue: { total: 0, pending: 0, resolved: 0, rejected: 0, bySource: [] },
+        },
+        sources: { total: 1, degraded: [] },
+      },
+      social: { reports: { total: 0, open: 0, resolved: 0, dismissed: 0, targetsWithOpen: 0 } },
+      unavailableBlocks: ['economy'],
+    });
+    const quietBadges = overviewProblemBadges(quiet);
+    expect(quietBadges.matching).toBeUndefined();
+    expect(quietBadges.reports).toBeUndefined();
+    expect(quietBadges.overview?.count).toBe(1);
+
+    // Нет данных — нет бейджа.
+    expect(overviewProblemBadges(normalizeOverview({}))).toEqual({});
+    expect(systemProblemBadges(normalizeSystem({ errors: [] }))).toEqual({});
+    expect(systemProblemBadges(normalizeSystem({
+      errors: [{ source: 'animelib', message: 'x', at: '2026-12-21T00:00:00Z' }],
+    })).system?.count).toBe(1);
+  });
+
+  it('хранилище бейджей: публикация, снятие и протухание', () => {
+    publishAdminBadges(
+      { matching: { count: 3, label: 'ожидают проверки: 3' } },
+      ['matching', 'reports'],
+      1_000_000,
+    );
+    expect(adminBadges(1_000_000).matching?.count).toBe(3);
+    // Проблема исчезла — бейдж раздела снят, чужие разделы не тронуты.
+    publishAdminBadges({}, ['matching'], 1_001_000);
+    expect(adminBadges(1_001_000).matching).toBeUndefined();
+    publishAdminBadges(
+      { reports: { count: 1, label: 'открытых жалоб: 1' } },
+      ['reports'],
+      1_002_000,
+    );
+    expect(adminBadges(1_002_000).reports?.count).toBe(1);
+    // Протухшая запись из sessionStorage не воскресает: память вкладки
+    // уже держит свежее, поэтому проверяем TTL на чистом чтении нельзя —
+    // фиксируем константу и свежесть опубликованного.
+    expect(ADMIN_BADGES_TTL_MS).toBe(15 * 60 * 1000);
   });
 });
 

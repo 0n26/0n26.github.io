@@ -1,17 +1,23 @@
-// Разделы админки AnHub: обзор, каталог, люди, система.
+// Разделы админки AnHub: обзор, каталог (+ хранилище), люди, система.
 // Очередь матчинга — AdminMatching.tsx, оболочка и матрица ролей —
-// AdminShell.tsx + app/admin.ts. Данные: /api/admin/overview|catalog|people|system.
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+// AdminShell.tsx + app/admin.ts. Данные: /api/admin/overview|catalog|
+// people|system|storage.
+//
+// Плотный dashboard без hero: сразу рабочее пространство. Отсутствующее
+// поле backend (null) показывается прочерком и словами «нет данных»,
+// настоящий 0 — нулём; недоступный блок отличается от пустого.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import type { Role, User } from '../app/api';
 import {
   ROLES, adminErrorMessage, canChangeRoles, canManageInvites, canRebuildCatalog,
   fetchAdminCatalog, fetchAdminOverview, fetchAdminPeople, fetchAdminStorage,
-  fetchAdminSystem,
-  normalizeRole, overviewHealth, rebuildCatalog, roleLabel, updatePersonRole,
+  fetchAdminSystem, normalizeRole, overviewHealth, overviewProblemBadges,
+  rebuildCatalog, roleLabel, systemProblemBadges, updatePersonRole,
   type AdminCatalog, type AdminOverview, type AdminPeople, type AdminPerson,
-  type AdminStorage, type AdminSystem,
+  type AdminStorage, type AdminSystem, type Count,
 } from '../app/admin';
+import { publishAdminBadges } from '../app/admin-badges';
 import {
   COMPLETENESS_LABELS,
   formatAge, formatBytes, formatCount, formatDateTime, formatPercent, percentOfLimit,
@@ -50,73 +56,228 @@ function useLoader<T>(fetcher: () => Promise<T>) {
   return { data, setData, error, loading, reload };
 }
 
-function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
+type StatusLevel = 'ok' | 'warn' | 'error' | 'loading' | 'unknown';
+
+/**
+ * Строка состояния раздела: когда данные собраны, всё ли спокойно и
+ * обновление. Ошибка обновления при живых данных не прячет данные.
+ */
+function StatusBar({ generatedAt, loading, error, hasData, level, levelText, onRefresh, testId }: {
+  generatedAt: string | null;
+  loading: boolean;
+  error: unknown;
+  hasData: boolean;
+  level?: StatusLevel;
+  levelText?: string;
+  onRefresh: () => void;
+  testId: string;
+}) {
+  const state: StatusLevel = error && hasData ? 'error'
+    : loading && !hasData ? 'loading'
+      : level ?? (hasData ? 'ok' : 'unknown');
+  const text = error && hasData
+    ? `Не удалось обновить: ${adminErrorMessage(error)} Показаны прежние данные.`
+    : loading && hasData
+      ? 'Обновляем…'
+      : levelText ?? (hasData ? 'Данные актуальны' : 'Нет данных');
+  return (
+    <div className="admin-statusbar" data-testid={`${testId}-status`}>
+      <p className="admin-status-text" role="status">
+        <span className={`admin-status-dot admin-status-${state}`} aria-hidden="true" />
+        <span>
+          {generatedAt ? <>Обновлено {formatDateTime(generatedAt)} · </> : null}
+          {text}
+        </span>
+      </p>
+      <button type="button" className="btn btn-ghost admin-refresh" disabled={loading}
+        data-testid={testId} onClick={onRefresh}>
+        {loading ? 'Обновляем…' : 'Обновить'}
+      </button>
+    </div>
+  );
+}
+
+function Stat({ label, value, hint, tone }: {
+  label: string; value: string; hint?: string; tone?: 'warn' | 'bad';
+}) {
   return (
     <div className="analytics-stat">
-      <span className="analytics-stat-value">{value}</span>
-      <span className="muted small">{label}</span>
+      <span className={`analytics-stat-value${tone ? ` analytics-${tone === 'bad' ? 'bad' : 'warn'}` : ''}`}>
+        {value}
+      </span>
+      <span className="analytics-stat-label">{label}</span>
       {hint ? <span className="hint">{hint}</span> : null}
     </div>
   );
 }
 
-function Block({ title, children, testId }: {
-  title: string; children: ComponentChildren; testId: string;
+function Block({ title, hint, wide, action, children, testId }: {
+  title: string;
+  hint?: string;
+  wide?: boolean;
+  action?: ComponentChildren;
+  children: ComponentChildren;
+  testId: string;
 }) {
   return (
-    <section className="card analytics-block" data-testid={testId}>
-      <h2 className="card-title">{title}</h2>
+    <section className={`card analytics-block${wide ? ' analytics-block-wide' : ''}`}
+      data-testid={testId}>
+      <div className="analytics-block-head">
+        <div>
+          <h2 className="card-title">{title}</h2>
+          {hint ? <p className="hint analytics-block-hint">{hint}</p> : null}
+        </div>
+        {action}
+      </div>
       {children}
     </section>
   );
 }
 
+/** Блок не ответил: это не «пусто» и не «ноль». */
 function Unavailable({ what }: { what: string }) {
-  return <p className="muted" role="status">Блок «{what}» временно недоступен: сервис не ответил.</p>;
-}
-
-function RefreshButton({ loading, onClick, testId }: {
-  loading: boolean; onClick: () => void; testId: string;
-}) {
   return (
-    <button type="button" className="btn btn-ghost" disabled={loading}
-      data-testid={testId} onClick={onClick}>
-      {loading ? 'Обновляем…' : 'Обновить'}
-    </button>
+    <p className="muted" role="status">
+      Блок «{what}» недоступен: сервис не ответил. Остальные данные актуальны.
+    </p>
   );
 }
 
-function UpdatedAt({ value }: { value: string | null }) {
-  return value ? <p className="muted small">Обновлено: {formatDateTime(value)}.</p> : null;
+/** Блока в ответе нет вовсе (старый backend или роль без доступа). */
+function NoData({ what }: { what: string }) {
+  return <p className="muted" role="status">Нет данных: {what}.</p>;
 }
 
-function Boundaries({ unavailableBlocks, gaps }: { unavailableBlocks: string[]; gaps: string[] }) {
-  if (unavailableBlocks.length === 0 && gaps.length === 0) return null;
+function Loading({ what }: { what: string }) {
   return (
-    <Block title="Границы данных" testId="admin-gaps">
+    <div className="admin-loading" role="status" aria-busy="true">
+      <p className="muted">Загружаем {what}…</p>
+      <div className="admin-skeleton" aria-hidden="true">
+        <span /><span /><span />
+      </div>
+    </div>
+  );
+}
+
+function Boundaries({ unavailableBlocks, gaps, extra }: {
+  unavailableBlocks: string[]; gaps: string[]; extra?: string[];
+}) {
+  const notes = [...gaps, ...(extra ?? [])];
+  if (unavailableBlocks.length === 0 && notes.length === 0) return null;
+  return (
+    <Block title="Границы данных" testId="admin-gaps" wide>
       {unavailableBlocks.length > 0 ? (
         <p className="alert" role="status">
-          Не ответили блоки: {unavailableBlocks.join(', ')}. Остальные данные актуальны.
+          Не ответили блоки: {unavailableBlocks.join(', ')}. Их цифры не показаны,
+          а не заменены нулями.
         </p>
       ) : null}
-      {gaps.length > 0 ? (
+      {notes.length > 0 ? (
         <ul className="analytics-list muted small">
-          {gaps.map((gap) => <li key={gap}>{gap}</li>)}
+          {notes.map((gap) => <li key={gap}>{gap}</li>)}
         </ul>
       ) : null}
     </Block>
   );
 }
 
+// --- таблицы: поиск и сортировка ---
+
+type SortValue = string | number | null;
+
+function useTableControls<T>(
+  rows: readonly T[],
+  searchText: (row: T) => string,
+  getters: Record<string, (row: T) => SortValue>,
+  initialKey: string,
+  initialDir: 1 | -1 = 1,
+) {
+  const [query, setQuery] = useState('');
+  const [sortKey, setSortKey] = useState(initialKey);
+  const [sortDir, setSortDir] = useState<1 | -1>(initialDir);
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const filtered = q
+      ? rows.filter((row) => searchText(row).toLowerCase().includes(q))
+      : [...rows];
+    const get = getters[sortKey];
+    if (!get) return filtered;
+    return filtered.sort((a, b) => {
+      const va = get(a);
+      const vb = get(b);
+      // Нет данных всегда в конце, в обе стороны сортировки.
+      if (va === null && vb === null) return 0;
+      if (va === null) return 1;
+      if (vb === null) return -1;
+      const cmp = typeof va === 'number' && typeof vb === 'number'
+        ? va - vb
+        : String(va).localeCompare(String(vb), 'ru');
+      return cmp * sortDir;
+    });
+    // getters/searchText — литералы вызывающего, пересчёт по строкам и состоянию.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, query, sortKey, sortDir]);
+  const toggle = useCallback((key: string) => {
+    if (key === sortKey) setSortDir((dir) => (dir === 1 ? -1 : 1));
+    else { setSortKey(key); setSortDir(1); }
+  }, [sortKey]);
+  return { query, setQuery, visible, sortKey, sortDir, toggle };
+}
+
+function TableSearch({ label, value, onInput, testId }: {
+  label: string; value: string; onInput: (value: string) => void; testId: string;
+}) {
+  return (
+    <label className="field admin-table-search">
+      <span className="field-label">{label}</span>
+      <input className="input" type="search" value={value} data-testid={testId}
+        placeholder="Фильтр по названию"
+        onInput={(e) => onInput((e.target as HTMLInputElement).value)} />
+    </label>
+  );
+}
+
+function SortTh({ label, sortKey, activeKey, dir, onToggle, numeric }: {
+  label: string;
+  sortKey: string;
+  activeKey: string;
+  dir: 1 | -1;
+  onToggle: (key: string) => void;
+  numeric?: boolean;
+}) {
+  const active = sortKey === activeKey;
+  return (
+    <th scope="col" className={numeric ? 'num' : undefined}
+      aria-sort={active ? (dir === 1 ? 'ascending' : 'descending') : undefined}>
+      <button type="button" className={`admin-sort-btn${active ? ' active' : ''}`}
+        onClick={() => onToggle(sortKey)}
+        aria-label={`Сортировать по столбцу «${label}»${active ? (dir === 1 ? ', сейчас по возрастанию' : ', сейчас по убыванию') : ''}`}>
+        {label}
+        <span aria-hidden="true">{active ? (dir === 1 ? ' ↑' : ' ↓') : ''}</span>
+      </button>
+    </th>
+  );
+}
+
+function confidence(value: number | null | undefined): string {
+  return value === null || value === undefined || !Number.isFinite(value)
+    ? '—'
+    : `${Math.round(value * 100)}%`;
+}
+
+function byRoleHint(byRole: Record<Role, Count>): string {
+  return ROLES.map((role) => `${roleLabel(role).toLowerCase()}: ${formatCount(byRole[role])}`)
+    .join(' · ');
+}
+
+// --- снимок и матчинг (общие для обзора и каталога) ---
+
 function SnapshotStats({ catalog }: { catalog: CatalogAnalytics }) {
   const snapshot = catalog.snapshot;
   if (!snapshot.present) {
-    return (
-      <p className="muted" role="status">
-        Снимка каталога ещё нет: каталог не собран.
-      </p>
-    );
+    return <p className="muted" role="status">Снимка каталога ещё нет: каталог не собран.</p>;
   }
+  const stats = snapshot.stats;
   return (
     <>
       <div className="analytics-stats">
@@ -126,51 +287,415 @@ function SnapshotStats({ catalog }: { catalog: CatalogAnalytics }) {
         <Stat label="Собран" value={formatAge(snapshot.ageSeconds)}
           hint={formatDateTime(snapshot.builtAt)} />
         <Stat label="Карточек без релизов" value={formatCount(snapshot.titlesWithoutReleases)} />
-        <Stat label="Деградировавших источников" value={formatCount(snapshot.degraded.length)}
+        <Stat label="Деградировавших источников"
+          value={formatCount(snapshot.degraded.length)}
+          tone={snapshot.degraded.length > 0 ? 'bad' : undefined}
           hint={snapshot.degraded.map(sourceLabel).join(', ') || undefined} />
       </div>
-      {snapshot.stats ? (
-        <p className="muted small">
-          Последняя фаза: релизов {formatCount(snapshot.stats.releases)},
-          связано {formatCount(snapshot.stats.matched)},
-          в очереди {formatCount(snapshot.stats.queued)},
-          не связано {formatCount(snapshot.stats.unmatched)}
-          {snapshot.stats.uniqueTitles !== undefined
-            ? `, уникальных тайтлов ${formatCount(snapshot.stats.uniqueTitles)}` : ''}
-          {snapshot.stats.backlog
-            ? `, backlog ${formatCount(snapshot.stats.backlog)} (${sourceLabel(snapshot.stats.backlogSource ?? '')})`
-            : ''}.
+      <dl className="admin-defs">
+        <div>
+          <dt>Источники снимка</dt>
+          <dd>{snapshot.sources.length > 0
+            ? snapshot.sources.map(sourceLabel).join(', ')
+            : 'нет данных'}</dd>
+        </div>
+        {stats ? (
+          <>
+            <div>
+              <dt>Последняя фаза пересборки</dt>
+              <dd>
+                релизов {formatCount(stats.releases)}, связано {formatCount(stats.matched)},
+                в очереди {formatCount(stats.queued)}, не связано {formatCount(stats.unmatched)}
+              </dd>
+            </div>
+            <div>
+              <dt>Уникальных тайтлов</dt>
+              <dd>{formatCount(stats.uniqueTitles)}</dd>
+            </div>
+            <div>
+              <dt>Без метаданных Shikimori</dt>
+              <dd>{formatCount(stats.missingMeta)}</dd>
+            </div>
+            <div>
+              <dt>Backlog матчинга</dt>
+              <dd>
+                {formatCount(stats.backlog)}
+                {stats.backlogSource ? ` · ${sourceLabel(stats.backlogSource)}` : ''}
+              </dd>
+            </div>
+          </>
+        ) : (
+          <div>
+            <dt>Статистика фазы пересборки</dt>
+            <dd>нет данных</dd>
+          </div>
+        )}
+        <div>
+          <dt>По статусам</dt>
+          <dd>{snapshot.byStatus.length > 0
+            ? snapshot.byStatus
+              .map((r) => `${statusLabel(r.key) ?? r.key} — ${formatCount(r.count)}`).join(' · ')
+            : 'нет данных'}</dd>
+        </div>
+        <div>
+          <dt>По типам</dt>
+          <dd>{snapshot.byType.length > 0
+            ? snapshot.byType
+              .map((r) => `${typeLabel(r.key) ?? r.key} — ${formatCount(r.count)}`).join(' · ')
+            : 'нет данных'}</dd>
+        </div>
+      </dl>
+    </>
+  );
+}
+
+function MatchingSummary({ catalog }: { catalog: CatalogAnalytics }) {
+  const { queue, links, quality } = catalog.matching;
+  return (
+    <>
+      <div className="analytics-stats">
+        <Stat label="Ожидают проверки" value={formatCount(queue.pending)}
+          tone={(queue.pending ?? 0) > 0 ? 'warn' : undefined}
+          hint={`всего в очереди ${formatCount(queue.total)}`} />
+        <Stat label="Решено в связку" value={formatCount(queue.resolved)} />
+        <Stat label="Отклонено" value={formatCount(queue.rejected)} />
+        <Stat label="Связок всего" value={formatCount(links.total)}
+          hint={`авто ${formatCount(links.auto)} · вручную ${formatCount(links.manual)}`} />
+        <Stat label="Тайтлов со связками" value={formatCount(links.distinctTitles)} />
+        <Stat label="Средняя уверенность" value={confidence(links.avgConfidence)} />
+        {quality ? (
+          <>
+            <Stat label="Связано из известных релизов" value={formatPercent(quality.linkedPercent)}
+              hint={`известных ${formatCount(quality.knownReleases)} · ожидают ${formatPercent(quality.pendingPercent)}`} />
+            <Stat label="Авто / вручную"
+              value={`${formatPercent(quality.autoPercent)} / ${formatPercent(quality.manualPercent)}`} />
+            <Stat label="Низкая уверенность авто" value={formatCount(quality.lowConfidence)}
+              hint={`${formatPercent(quality.lowConfidencePercent)} авто-связок ниже 92%`} />
+            <Stat label="Очередь решена в связку"
+              value={formatPercent(quality.queueResolutionPercent)}
+              hint="из решённых записей очереди" />
+            <Stat label="Карточек с релизами"
+              value={formatPercent(quality.titlesWithReleasesPercent)} />
+            <Stat label="Старейшая запись очереди"
+              value={quality.oldestPendingAt ? formatDateTime(quality.oldestPendingAt) : '—'}
+              hint={`старше 7 дней: ${formatCount(quality.pendingOlderThan7Days)} · старше 30 дней: ${formatCount(quality.pendingOlderThan30Days)}`} />
+          </>
+        ) : null}
+      </div>
+      {quality && quality.confidenceBuckets.length > 0 ? (
+        <p className="muted small" data-testid="admin-matching-quality">
+          Уверенность связок: {quality.confidenceBuckets
+            .map((b) => `${b.key} — ${formatCount(b.count)}`).join(' · ')}
         </p>
       ) : null}
-      <p className="muted small">
-        По статусам: {snapshot.byStatus.map((r) => `${statusLabel(r.key) ?? r.key} — ${formatCount(r.count)}`).join(' · ') || '—'}
-        <br />
-        По типам: {snapshot.byType.map((r) => `${typeLabel(r.key) ?? r.key} — ${formatCount(r.count)}`).join(' · ') || '—'}
+      <p className="admin-block-link">
+        <a className="btn btn-ghost" href="/admin/matching">Открыть очередь матчинга</a>
       </p>
     </>
   );
 }
 
+// --- обзор ---
+
+function OverviewContent() {
+  const { data, error, loading, reload } = useLoader<AdminOverview>(fetchAdminOverview);
+  useEffect(() => {
+    if (data) {
+      publishAdminBadges(overviewProblemBadges(data),
+        ['overview', 'catalog', 'matching', 'reports']);
+    }
+  }, [data]);
+  const health = data ? overviewHealth(data) : null;
+  return (
+    <>
+      <StatusBar
+        generatedAt={data?.generatedAt ?? null}
+        loading={loading}
+        error={error}
+        hasData={data !== null}
+        level={health
+          ? (health.level === 'ok' ? 'ok' : health.level === 'unknown' ? 'unknown' : 'warn')
+          : undefined}
+        levelText={health ? health.label : undefined}
+        onRefresh={() => void reload()}
+        testId="admin-overview-refresh"
+      />
+      {error && !data ? (
+        <ErrorState error={error} onRetry={() => void reload()} />
+      ) : !data ? (
+        <Loading what="обзор" />
+      ) : (
+        <OverviewBody data={data} />
+      )}
+    </>
+  );
+}
+
+function SessionsStats({ data }: { data: AdminOverview }) {
+  if (data.sessions) {
+    return (
+      <div className="analytics-stats">
+        <Stat label="Активных сессий" value={formatCount(data.sessions.active)}
+          hint={`всего ${formatCount(data.sessions.total)} · истекло ${formatCount(data.sessions.expired)}`} />
+        <Stat label="Людей с активной сессией"
+          value={formatCount(data.sessions.usersWithActiveSessions)} />
+        <Stat label="Сессий истекает за 7 дней"
+          value={formatCount(data.sessions.expiringWithin7Days)} />
+      </div>
+    );
+  }
+  if (data.viewerRole === 'admin') {
+    return <NoData what="сессии видит только разработчик, администратору блок не отдаётся" />;
+  }
+  if (data.unavailableBlocks.includes('sessions')) return <Unavailable what="Сессии" />;
+  return <NoData what="блок сессий в ответе отсутствует" />;
+}
+
+function OverviewBody({ data }: { data: AdminOverview }) {
+  const health = overviewHealth(data);
+  const catalog = data.catalog;
+  const snapshot = catalog?.snapshot ?? null;
+  const unavailable = (block: string) => data.unavailableBlocks.includes(block);
+  return (
+    <div className="analytics-grid">
+      <section className={`card analytics-block analytics-block-wide admin-health admin-health-${health.level}`}
+        data-testid="admin-health">
+        <div className="admin-health-main">
+          <span className="admin-health-dot" aria-hidden="true" />
+          <div>
+            <h2 className="card-title">{health.label}</h2>
+            <ul className="analytics-list muted small">
+              {health.reasons.map((reason) => <li key={reason}>{reason}</li>)}
+            </ul>
+          </div>
+        </div>
+        <div className="admin-health-links">
+          <a className="btn btn-ghost" href="/admin/catalog">Каталог</a>
+          <a className="btn btn-ghost" href="/admin/matching">Очередь</a>
+          <a className="btn btn-ghost" href="/admin/reports">Жалобы</a>
+          <a className="btn btn-ghost" href="/admin/people">Люди</a>
+        </div>
+      </section>
+
+      <Block title="Ключевые цифры" testId="admin-overview-stats" wide>
+        <div className="analytics-stats">
+          <Stat label="Карточек в каталоге"
+            value={snapshot?.present ? formatCount(snapshot.titles) : '—'}
+            hint={snapshot?.present
+              ? `снимок v${snapshot.version ?? '—'} · ${formatAge(snapshot.ageSeconds)}`
+              : catalog ? 'снимка нет' : 'нет данных каталога'} />
+          <Stat label="Релизов"
+            value={snapshot?.present ? formatCount(snapshot.releases) : '—'} />
+          {catalog?.completeness ? (
+            <Stat label="Полнота каталога"
+              value={COMPLETENESS_LABELS[catalog.completeness.verdict]}
+              hint={`полный цикл: ${formatCount(catalog.completeness.sourcesFullCycleDone)} из ${formatCount(catalog.completeness.sourcesActive)} источников`} />
+          ) : (
+            <Stat label="Полнота каталога" value="—" hint="нет данных проверки полноты" />
+          )}
+          <Stat label="Ожидают в очереди"
+            value={catalog ? formatCount(catalog.matching.queue.pending) : '—'}
+            tone={(catalog?.matching.queue.pending ?? 0) > 0 ? 'warn' : undefined} />
+          <Stat label="Озвучек"
+            value={catalog ? formatCount(catalog.voices.distinct) : '—'}
+            hint={catalog
+              ? `релизов с озвучкой ${formatCount(catalog.voices.releasesWithVoice)}`
+              : undefined} />
+          {catalog?.sourcesSummary ? (
+            <Stat label="Активных источников" value={formatCount(catalog.sourcesSummary.total)}
+              hint={[
+                catalog.sourcesSummary.degraded.length > 0
+                  ? `деградация: ${catalog.sourcesSummary.degraded.map(sourceLabel).join(', ')}`
+                  : 'без деградаций',
+                ...(catalog.sourcesSummary.disabled.length > 0
+                  ? [`отключено: ${catalog.sourcesSummary.disabled.map(sourceLabel).join(', ')}`]
+                  : []),
+              ].join(' · ')} />
+          ) : (
+            <Stat label="Активных источников" value="—" hint="нет данных" />
+          )}
+          <Stat label="Людей" value={data.users ? formatCount(data.users.total) : '—'}
+            hint={data.users ? byRoleHint(data.users.byRole) : 'нет данных'} />
+          <Stat label="Активных приглашений"
+            value={data.invites ? formatCount(data.invites.active) : '—'}
+            hint={data.invites
+              ? `всего ${formatCount(data.invites.total)} · использовано ${formatCount(data.invites.used)}`
+              : 'нет данных'} />
+          <Stat label="Открытых жалоб"
+            value={data.social?.reports ? formatCount(data.social.reports.open) : '—'}
+            tone={(data.social?.reports?.open ?? 0) > 0 ? 'warn' : undefined}
+            hint={data.social?.reports
+              ? `целей с жалобами ${formatCount(data.social.reports.targetsWithOpen)}`
+              : 'нет данных'} />
+        </div>
+      </Block>
+
+      <Block title="Снимок каталога" testId="admin-overview-snapshot">
+        {!catalog
+          ? (unavailable('catalog') ? <Unavailable what="Каталог" /> : <NoData what="блок каталога отсутствует" />)
+          : <SnapshotStats catalog={catalog} />}
+      </Block>
+
+      <Block title="Матчинг" testId="admin-overview-matching">
+        {!catalog
+          ? (unavailable('catalog') ? <Unavailable what="Каталог" /> : <NoData what="блок каталога отсутствует" />)
+          : <MatchingSummary catalog={catalog} />}
+      </Block>
+
+      <Block title="Сообщество" testId="admin-overview-social"
+        hint="Жалобы, отзывы, комментарии и лента суммарно, без текстов и людей.">
+        {!data.social
+          ? (unavailable('social') ? <Unavailable what="Сообщество" /> : <NoData what="агрегаты сообщества отсутствуют" />)
+          : (
+            <>
+              <div className="analytics-stats">
+                {data.social.reports ? (
+                  <>
+                    <Stat label="Жалоб открыто" value={formatCount(data.social.reports.open)}
+                      tone={(data.social.reports.open ?? 0) > 0 ? 'warn' : undefined}
+                      hint={`всего ${formatCount(data.social.reports.total)} · целей ${formatCount(data.social.reports.targetsWithOpen)}`} />
+                    <Stat label="Жалоб решено удалением"
+                      value={formatCount(data.social.reports.resolved)} />
+                    <Stat label="Жалоб отклонено"
+                      value={formatCount(data.social.reports.dismissed)} />
+                  </>
+                ) : (
+                  <Stat label="Жалобы" value="—" hint="нет данных" />
+                )}
+                <Stat label="Отзывов" value={formatCount(data.social.reviews)} />
+                <Stat label="Комментариев" value={formatCount(data.social.comments)}
+                  hint={`ответов к отзывам ${formatCount(data.social.reviewReplies)}`} />
+                <Stat label="Событий ленты" value={formatCount(data.social.feedEvents)}
+                  hint={`лайков ${formatCount(data.social.feedLikes)}`} />
+              </div>
+              <p className="admin-block-link">
+                <a className="btn btn-ghost" href="/admin/reports">Открыть жалобы</a>
+              </p>
+            </>
+          )}
+      </Block>
+
+      <Block title="Экономика" testId="admin-overview-economy"
+        hint="Обороты и счётчики суммарно, без кошельков отдельных людей.">
+        {!data.economy
+          ? (unavailable('economy') ? <Unavailable what="Экономика" /> : <NoData what="агрегаты экономики отсутствуют" />)
+          : (
+            <div className="analytics-stats">
+              <Stat label="Кошельков" value={formatCount(data.economy.wallets)}
+                hint={`баланс суммарно ${formatCount(data.economy.balanceTotal)}`} />
+              <Stat label="Заработано / потрачено"
+                value={`${formatCount(data.economy.earnedTotal)} / ${formatCount(data.economy.spentTotal)}`} />
+              <Stat label="Записей леджера" value={formatCount(data.economy.ledgerEntries)} />
+              <Stat label="Предметов в инвентарях"
+                value={formatCount(data.economy.inventoryItems)}
+                hint={`карточек ${formatCount(data.economy.cards)}`} />
+              <Stat label="Лотов на рынке"
+                value={formatCount(data.economy.marketActive)}
+                hint={`продано ${formatCount(data.economy.marketSold)}`} />
+              <Stat label="Товаров в магазине"
+                value={formatCount(data.economy.shopItemsActive)} />
+              <Stat label="Ожидающих эффектов"
+                value={formatCount(data.economy.pendingEffects)} />
+            </div>
+          )}
+      </Block>
+
+      <Block title="Прогресс" testId="admin-overview-progress"
+        hint="XP и достижения суммарно по всем участникам.">
+        {!data.progress
+          ? (unavailable('progress') ? <Unavailable what="Прогресс" /> : <NoData what="агрегаты прогресса отсутствуют" />)
+          : (
+            <div className="analytics-stats">
+              <Stat label="XP суммарно" value={formatCount(data.progress.xpTotal)}
+                hint={`начислений ${formatCount(data.progress.xpEntries)}`} />
+              <Stat label="Людей с XP" value={formatCount(data.progress.usersWithXp)} />
+              <Stat label="Достижений выдано"
+                value={formatCount(data.progress.achievements)}
+                hint={`людей с достижениями ${formatCount(data.progress.usersWithAchievements)}`} />
+              <Stat label="Слотов витрины" value={formatCount(data.progress.showcaseSlots)}
+                hint={`куплено грантов ${formatCount(data.progress.purchasedSlotGrants)}`} />
+            </div>
+          )}
+      </Block>
+
+      <Block title="Люди, приглашения, сессии" testId="admin-overview-people">
+        <div className="analytics-stats">
+          {data.users ? (
+            <>
+              <Stat label="Всего людей" value={formatCount(data.users.total)}
+                hint={byRoleHint(data.users.byRole)} />
+              <Stat label="С привязкой Shikimori"
+                value={formatCount(data.users.shikimoriLinked)} />
+            </>
+          ) : (
+            <Stat label="Люди" value="—"
+              hint={unavailable('users') ? 'блок не ответил' : 'нет данных'} />
+          )}
+          {data.invites ? (
+            <>
+              <Stat label="Приглашений всего" value={formatCount(data.invites.total)}
+                hint={`активно ${formatCount(data.invites.active)} · использовано ${formatCount(data.invites.used)}`} />
+              <Stat label="Приглашений отозвано / просрочено"
+                value={`${formatCount(data.invites.revoked)} / ${formatCount(data.invites.expired)}`} />
+              <Stat label="Приглашения по ролям" value={formatCount(data.invites.total)}
+                hint={byRoleHint(data.invites.byRole)} />
+            </>
+          ) : (
+            <Stat label="Приглашения" value="—"
+              hint={unavailable('invites') ? 'блок не ответил' : 'нет данных'} />
+          )}
+        </div>
+        <h3 className="admin-subhead">Сессии</h3>
+        <SessionsStats data={data} />
+        <p className="admin-block-link">
+          <a className="btn btn-ghost" href="/admin/people">Открыть раздел «Люди»</a>
+        </p>
+      </Block>
+
+      <Boundaries unavailableBlocks={data.unavailableBlocks} gaps={data.gaps} />
+    </div>
+  );
+}
+
+export function AdminOverviewPage() {
+  return (
+    <AdminShell section="overview">
+      {() => <OverviewContent />}
+    </AdminShell>
+  );
+}
+
+// --- каталог ---
+
 /**
  * Проверка полноты: вердикт backend и сверка цифр, из которых он
- * складывается, — карточки/релизы по источникам, покрытие цикла
- * перечисления, разрыв метаданных. Старый backend блок не отдаёт:
- * тогда честная подпись вместо выдуманного вердикта.
+ * складывается. Старый backend блок не отдаёт: честная подпись вместо
+ * выдуманного вердикта.
  */
 function CompletenessBlock({ catalog }: { catalog: CatalogAnalytics }) {
   const completeness = catalog.completeness;
+  const table = useTableControls(
+    completeness?.perSource ?? [],
+    (row) => sourceLabel(row.source),
+    {
+      source: (r) => sourceLabel(r.source),
+      releases: (r) => r.releases,
+      titles: (r) => r.titles,
+      seen: (r) => r.seen,
+      coverage: (r) => r.coveragePercent,
+      links: (r) => r.links,
+      pending: (r) => r.queuePending,
+    },
+    'source',
+  );
   if (!completeness) {
-    return (
-      <p className="muted" role="status">
-        Проверка полноты недоступна: backend ещё не отдаёт этот блок.
-      </p>
-    );
+    return <NoData what="проверка полноты недоступна, backend этот блок не отдаёт" />;
   }
   const verdictClass = completeness.verdict === 'complete'
     ? 'analytics-ok'
     : completeness.verdict === 'degraded' || completeness.verdict === 'no-snapshot'
       ? 'analytics-bad'
-      : '';
+      : 'analytics-warn';
   return (
     <>
       <p>
@@ -192,320 +717,633 @@ function CompletenessBlock({ catalog }: { catalog: CatalogAnalytics }) {
         <Stat label="Карточек" value={formatCount(completeness.cards)} />
         <Stat label="Релизов в снимке" value={formatCount(completeness.releases)} />
         <Stat label="Уникальных связанных тайтлов"
-          value={completeness.uniqueTitles === null ? '—' : formatCount(completeness.uniqueTitles)} />
+          value={formatCount(completeness.uniqueTitles)} />
         <Stat label="Разрыв метаданных"
-          value={completeness.metadataGap === null ? '—' : formatCount(completeness.metadataGap)}
-          hint={completeness.missingMeta === null
-            ? undefined
-            : `известных отсутствующих: ${formatCount(completeness.missingMeta)}`} />
-        <Stat label="Связано релизов"
-          value={completeness.matched === null ? '—' : formatCount(completeness.matched)}
-          hint={completeness.unmatched === null
-            ? undefined
-            : `не связано: ${formatCount(completeness.unmatched)}`} />
+          value={formatCount(completeness.metadataGap)}
+          hint={`известных отсутствующих: ${formatCount(completeness.missingMeta)}`} />
+        <Stat label="Связано релизов" value={formatCount(completeness.matched)}
+          hint={`не связано: ${formatCount(completeness.unmatched)}`} />
         <Stat label="Backlog матчинга" value={formatCount(completeness.backlog)} />
-        <Stat label="Ожидают в очереди" value={formatCount(completeness.queuePending)} />
-        <Stat label="Карточек без релизов" value={formatCount(completeness.titlesWithoutReleases)} />
+        <Stat label="Ожидают в очереди" value={formatCount(completeness.queuePending)}
+          tone={(completeness.queuePending ?? 0) > 0 ? 'warn' : undefined} />
+        <Stat label="Карточек без релизов"
+          value={formatCount(completeness.titlesWithoutReleases)} />
       </div>
       {completeness.perSource.length > 0 ? (
-        <div className="analytics-table-wrap">
-          <table className="analytics-table">
-            <thead>
-              <tr>
-                <th scope="col">Источник</th><th scope="col">Релизов в снимке</th>
-                <th scope="col">Карточек</th><th scope="col">Видено в цикле</th>
-                <th scope="col">Всего у источника</th><th scope="col">Покрытие</th>
-                <th scope="col">Полный цикл</th><th scope="col">Связок</th>
-                <th scope="col">Ожидают</th>
-              </tr>
-            </thead>
-            <tbody>
-              {completeness.perSource.map((row) => (
-                <tr key={row.source}>
-                  <td>{sourceLabel(row.source)}</td>
-                  <td>{formatCount(row.releases)}</td>
-                  <td>{formatCount(row.titles)}</td>
-                  <td>{row.seen === null ? '—' : formatCount(row.seen)}</td>
-                  <td>{row.total === null ? '—' : formatCount(row.total)}</td>
-                  <td>{row.coveragePercent === null ? '—' : `${row.coveragePercent}%`}</td>
-                  <td>
-                    {row.disabled
-                      ? <span className="muted">отключён</span>
-                      : row.degraded
-                        ? <span className="analytics-bad">деградация</span>
-                        : row.fullCycleDone
-                          ? <span className="analytics-ok">
-                            завершён{row.cycle !== null ? ` · цикл ${row.cycle}` : ''}
-                          </span>
-                          : `идёт${row.cycle !== null ? ` · цикл ${row.cycle}` : ''}`}
-                  </td>
-                  <td>{formatCount(row.links)}</td>
-                  <td>{formatCount(row.queuePending)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
-    </>
-  );
-}
-
-function MatchingSummary({ catalog }: { catalog: CatalogAnalytics }) {
-  const { queue, links, quality } = catalog.matching;
-  return (
-    <>
-      <div className="analytics-stats">
-        <Stat label="Ожидают проверки" value={formatCount(queue.pending)} />
-        <Stat label="Связано вручную (очередь)" value={formatCount(queue.resolved)} />
-        <Stat label="Отклонено" value={formatCount(queue.rejected)} />
-        <Stat label="Связок всего" value={formatCount(links.total)}
-          hint={`авто ${formatCount(links.auto)} · вручную ${formatCount(links.manual)}`} />
-        <Stat label="Тайтлов со связками" value={formatCount(links.distinctTitles)} />
-        <Stat label="Средняя уверенность"
-          value={links.avgConfidence === null ? '—' : `${Math.round(links.avgConfidence * 100)}%`} />
-        {quality ? (
-          <>
-            <Stat label="Связано из известных релизов" value={formatPercent(quality.linkedPercent)}
-              hint={`известных ${formatCount(quality.knownReleases)} · ожидают ${formatPercent(quality.pendingPercent)}`} />
-            <Stat label="Авто / вручную"
-              value={`${formatPercent(quality.autoPercent)} / ${formatPercent(quality.manualPercent)}`} />
-            <Stat label="Низкая уверенность авто" value={formatCount(quality.lowConfidence)}
-              hint={`${formatPercent(quality.lowConfidencePercent)} авто-связок ниже 92%`} />
-            <Stat label="Очередь решена в связку" value={formatPercent(quality.queueResolutionPercent)}
-              hint="из решённых записей очереди" />
-            <Stat label="Карточек с релизами" value={formatPercent(quality.titlesWithReleasesPercent)} />
-            <Stat label="Старейшая запись очереди"
-              value={quality.oldestPendingAt ? formatDateTime(quality.oldestPendingAt) : '—'}
-              hint={`старше 7 дней: ${formatCount(quality.pendingOlderThan7Days)} · старше 30 дней: ${formatCount(quality.pendingOlderThan30Days)}`} />
-          </>
-        ) : null}
-      </div>
-      {quality && quality.confidenceBuckets.length > 0 ? (
-        <p className="muted small" data-testid="admin-matching-quality">
-          Уверенность связок: {quality.confidenceBuckets
-            .map((b) => `${b.key} — ${formatCount(b.count)}`).join(' · ')}
-        </p>
-      ) : null}
-      <p>
-        <a className="btn btn-ghost" href="/admin/matching">Открыть очередь матчинга</a>
-      </p>
-    </>
-  );
-}
-
-// --- обзор ---
-
-function OverviewContent() {
-  const { data, error, loading, reload } = useLoader<AdminOverview>(fetchAdminOverview);
-  return (
-    <>
-      <div className="admin-toolbar">
-        <UpdatedAt value={data?.generatedAt ?? null} />
-        <RefreshButton loading={loading} onClick={() => void reload()} testId="admin-overview-refresh" />
-      </div>
-      {error && data ? (
-        <p className="alert" role="alert">Не удалось обновить: {adminErrorMessage(error)}</p>
-      ) : null}
-      {error && !data ? (
-        <ErrorState error={error} onRetry={() => void reload()} />
-      ) : !data ? (
-        <p className="muted" role="status">Загружаем обзор…</p>
-      ) : (
-        <OverviewBody data={data} />
-      )}
-    </>
-  );
-}
-
-function OverviewBody({ data }: { data: AdminOverview }) {
-  const health = overviewHealth(data);
-  const catalog = data.catalog;
-  const snapshot = catalog?.snapshot ?? null;
-  return (
-    <div className="analytics-grid">
-      <section className={`card admin-health admin-health-${health.level}`} data-testid="admin-health">
-        <div className="admin-health-main">
-          <span className="admin-health-dot" aria-hidden="true" />
-          <div>
-            <h2 className="card-title">{health.label}</h2>
-            <ul className="analytics-list muted small">
-              {health.reasons.map((reason) => <li key={reason}>{reason}</li>)}
-            </ul>
-          </div>
-        </div>
-        <div className="admin-health-links">
-          <a className="btn btn-ghost" href="/admin/catalog">Каталог</a>
-          <a className="btn btn-ghost" href="/admin/matching">Очередь</a>
-          <a className="btn btn-ghost" href="/admin/people">Люди</a>
-        </div>
-      </section>
-
-      <Block title="Ключевые цифры" testId="admin-overview-stats">
-        <div className="analytics-stats">
-          <Stat label="Карточек в каталоге"
-            value={snapshot?.present ? formatCount(snapshot.titles) : '—'}
-            hint={snapshot?.present ? `снимок v${snapshot.version ?? '—'} · ${formatAge(snapshot.ageSeconds)}` : 'снимка нет'} />
-          <Stat label="Релизов"
-            value={snapshot?.present ? formatCount(snapshot.releases) : '—'} />
-          {catalog?.completeness ? (
-            <Stat label="Полнота каталога"
-              value={COMPLETENESS_LABELS[catalog.completeness.verdict]}
-              hint={`полный цикл: ${formatCount(catalog.completeness.sourcesFullCycleDone)} из ${formatCount(catalog.completeness.sourcesActive)} источников`} />
-          ) : null}
-          <Stat label="Ожидают в очереди"
-            value={catalog ? formatCount(catalog.matching.queue.pending) : '—'} />
-          <Stat label="Озвучек"
-            value={catalog ? formatCount(catalog.voices.distinct) : '—'} />
-          {catalog?.sourcesSummary ? (
-            <Stat label="Источников" value={formatCount(catalog.sourcesSummary.total)}
-              hint={[
-                catalog.sourcesSummary.degraded.length > 0
-                  ? `деградация: ${catalog.sourcesSummary.degraded.map(sourceLabel).join(', ')}`
-                  : 'без деградаций',
-                ...(catalog.sourcesSummary.disabled.length > 0
-                  ? [`отключено: ${catalog.sourcesSummary.disabled.map(sourceLabel).join(', ')}`]
-                  : []),
-              ].join(' · ')} />
-          ) : null}
-          {data.users ? (
-            <Stat label="Людей" value={formatCount(data.users.total)}
-              hint={[
-                `разработчиков ${formatCount(data.users.byRole.developer)}`,
-                `админов ${formatCount(data.users.byRole.admin)}`,
-                `модераторов ${formatCount(data.users.byRole.moderator)}`,
-                `участников ${formatCount(data.users.byRole.member)}`,
-              ].join(' · ')} />
-          ) : null}
-          {data.sessions ? (
-            <Stat label="Активных сессий" value={formatCount(data.sessions.active)}
-              hint={`людей с сессией ${formatCount(data.sessions.usersWithActiveSessions)}`} />
-          ) : null}
-          {data.invites ? (
-            <Stat label="Активных приглашений" value={formatCount(data.invites.active)}
-              hint={`всего ${formatCount(data.invites.total)} · использовано ${formatCount(data.invites.used)}`} />
-          ) : null}
-          {data.users ? (
-            <Stat label="С привязкой Shikimori" value={formatCount(data.users.shikimoriLinked)} />
-          ) : null}
-        </div>
-      </Block>
-
-      <Block title="Снимок каталога" testId="admin-overview-snapshot">
-        {!catalog ? <Unavailable what="Каталог" /> : <SnapshotStats catalog={catalog} />}
-      </Block>
-
-      <Block title="Матчинг" testId="admin-overview-matching">
-        {!catalog ? <Unavailable what="Каталог" /> : <MatchingSummary catalog={catalog} />}
-      </Block>
-
-      {(data.users || data.sessions || data.invites) ? (
-        <Block title="Люди, сессии, приглашения" testId="admin-overview-people">
-          <div className="analytics-stats">
-            {data.sessions ? (
-              <>
-                <Stat label="Сессий всего" value={formatCount(data.sessions.total)}
-                  hint={`истекло ${formatCount(data.sessions.expired)}`} />
-                <Stat label="Сессий истекает за 7 дней"
-                  value={formatCount(data.sessions.expiringWithin7Days)} />
-              </>
-            ) : null}
-            {data.invites ? (
-              <Stat label="Приглашений отозвано / просрочено"
-                value={`${formatCount(data.invites.revoked)} / ${formatCount(data.invites.expired)}`} />
-            ) : null}
-          </div>
-          <p><a className="btn btn-ghost" href="/admin/people">Открыть раздел «Люди»</a></p>
-        </Block>
-      ) : null}
-
-      <Boundaries unavailableBlocks={data.unavailableBlocks} gaps={data.gaps} />
-    </div>
-  );
-}
-
-export function AdminOverviewPage() {
-  return (
-    <AdminShell section="overview">
-      {() => <OverviewContent />}
-    </AdminShell>
-  );
-}
-
-// --- каталог ---
-
-// --- free-лимиты Cloudflare (developer/admin, /api/admin/storage) ---
-
-function StorageBlock() {
-  const { data, error, loading } = useLoader<AdminStorage>(fetchAdminStorage);
-  return (
-    <Block title="Хранилище и free-лимиты Cloudflare" testId="admin-catalog-storage">
-      {error && !data ? (
-        <p className="muted">Не удалось загрузить лимиты: {adminErrorMessage(error)}</p>
-      ) : !data ? (
-        <p className="muted" role="status">{loading ? 'Загружаем лимиты…' : 'Нет данных.'}</p>
-      ) : (
         <>
-          <div className="analytics-stats">
-            <Stat
-              label="KV: известные размеры ключей"
-              value={formatBytes(data.kv.knownBytes)}
-              hint={[percentOfLimit(data.kv.knownBytes, data.kv.limits.storageBytes),
-                `${formatCount(data.kv.keys)} ключей`,
-                data.kv.unknownSizeKeys ? `размер неизвестен у ${formatCount(data.kv.unknownSizeKeys)}` : null,
-              ].filter(Boolean).join(' · ')}
-            />
-            <Stat
-              label="D1 anhub-identity"
-              value={formatBytes(data.d1.sizeBytes)}
-              hint={[percentOfLimit(data.d1.sizeBytes, data.d1.limits.databaseBytes),
-                `описаний ${formatCount(data.d1.rows.titleDescriptions)}`,
-                `связок ${formatCount(data.d1.rows.matchLinks)}`,
-              ].filter(Boolean).join(' · ')}
-            />
-            <Stat
-              label="R2"
-              value={data.r2.enabled ? 'включён' : 'не включён'}
-              hint={data.r2.note ?? undefined}
-            />
-            <Stat
-              label="Workers: запросы и CPU"
-              value={data.workers.available ? 'доступно' : 'не видно изнутри'}
-              hint={`лимит ${formatCount(data.workers.limits.requestsPerDay)} запросов/день, ${data.workers.limits.cpuMsPerRequest} мс CPU`}
-            />
-          </div>
-          {data.kv.snapshotKeys.length > 0 ? (
+          <TableSearch label="Поиск по источникам полноты" value={table.query}
+            onInput={table.setQuery} testId="admin-completeness-search" />
+          {table.visible.length === 0 ? (
+            <p className="muted" role="status">Источников по фильтру нет.</p>
+          ) : (
             <div className="analytics-table-wrap">
               <table className="analytics-table">
                 <thead>
-                  <tr><th scope="col">Ключ KV</th><th scope="col">Размер значения</th><th scope="col">Доля лимита значения</th></tr>
+                  <tr>
+                    <SortTh label="Источник" sortKey="source" activeKey={table.sortKey}
+                      dir={table.sortDir} onToggle={table.toggle} />
+                    <SortTh label="Релизов" sortKey="releases" numeric
+                      activeKey={table.sortKey} dir={table.sortDir} onToggle={table.toggle} />
+                    <SortTh label="Карточек" sortKey="titles" numeric
+                      activeKey={table.sortKey} dir={table.sortDir} onToggle={table.toggle} />
+                    <SortTh label="Видено в цикле" sortKey="seen" numeric
+                      activeKey={table.sortKey} dir={table.sortDir} onToggle={table.toggle} />
+                    <th scope="col" className="num">Всего у источника</th>
+                    <SortTh label="Покрытие" sortKey="coverage" numeric
+                      activeKey={table.sortKey} dir={table.sortDir} onToggle={table.toggle} />
+                    <th scope="col">Полный цикл</th>
+                    <SortTh label="Связок" sortKey="links" numeric
+                      activeKey={table.sortKey} dir={table.sortDir} onToggle={table.toggle} />
+                    <SortTh label="Ожидают" sortKey="pending" numeric
+                      activeKey={table.sortKey} dir={table.sortDir} onToggle={table.toggle} />
+                  </tr>
                 </thead>
                 <tbody>
-                  {data.kv.snapshotKeys.map((row) => (
-                    <tr key={row.key}>
-                      <td>{row.key}</td>
-                      <td>{row.bytes === null ? 'неизвестен изнутри' : formatBytes(row.bytes)}</td>
-                      <td>{percentOfLimit(row.bytes, data.kv.limits.valueBytes) ?? '—'}</td>
+                  {table.visible.map((row) => (
+                    <tr key={row.source}>
+                      <td>{sourceLabel(row.source)}</td>
+                      <td className="num">{formatCount(row.releases)}</td>
+                      <td className="num">{formatCount(row.titles)}</td>
+                      <td className="num">{formatCount(row.seen)}</td>
+                      <td className="num">{formatCount(row.total)}</td>
+                      <td className="num">{formatPercent(row.coveragePercent)}</td>
+                      <td>
+                        {row.disabled
+                          ? <span className="muted">отключён</span>
+                          : row.degraded
+                            ? <span className="analytics-bad">деградация</span>
+                            : row.fullCycleDone
+                              ? <span className="analytics-ok">
+                                завершён{row.cycle !== null ? ` · цикл ${row.cycle}` : ''}
+                              </span>
+                              : `идёт${row.cycle !== null ? ` · цикл ${row.cycle}` : ''}`}
+                      </td>
+                      <td className="num">{formatCount(row.links)}</td>
+                      <td className="num">{formatCount(row.queuePending)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-          ) : null}
-          <p className="hint">
-            Лимиты free: KV {formatBytes(data.kv.limits.storageBytes)} хранения, значение до{' '}
-            {formatBytes(data.kv.limits.valueBytes)}, {formatCount(data.kv.limits.writesPerDay)} writes/день;
-            D1 {formatBytes(data.d1.limits.databaseBytes)} на базу,{' '}
-            {formatCount(data.d1.limits.rowsReadPerDay)} строк чтения/день.
-          </p>
-          {data.workers.note ? <p className="hint">{data.workers.note}</p> : null}
-          {data.gaps.map((gap) => <p key={gap} className="hint">{gap}</p>)}
+          )}
         </>
+      ) : (
+        <p className="muted" role="status">Строк по источникам в блоке полноты нет.</p>
+      )}
+    </>
+  );
+}
+
+function SourcesBlock({ catalog }: { catalog: CatalogAnalytics }) {
+  const table = useTableControls(
+    catalog.sources,
+    (row) => sourceLabel(row.source),
+    {
+      source: (r) => sourceLabel(r.source),
+      releases: (r) => r.releases,
+      titles: (r) => r.titles,
+      voices: (r) => r.voices,
+      updated: (r) => r.rebuild?.updatedAt ?? null,
+    },
+    'source',
+  );
+  if (catalog.sources.length === 0) {
+    return <p className="muted" role="status">Источников в снимке нет.</p>;
+  }
+  return (
+    <>
+      <TableSearch label="Поиск по источникам" value={table.query}
+        onInput={table.setQuery} testId="admin-sources-search" />
+      {table.visible.length === 0 ? (
+        <p className="muted" role="status">Источников по фильтру нет.</p>
+      ) : (
+        <div className="analytics-table-wrap">
+          <table className="analytics-table">
+            <thead>
+              <tr>
+                <SortTh label="Источник" sortKey="source" activeKey={table.sortKey}
+                  dir={table.sortDir} onToggle={table.toggle} />
+                <SortTh label="Релизов" sortKey="releases" numeric
+                  activeKey={table.sortKey} dir={table.sortDir} onToggle={table.toggle} />
+                <SortTh label="Карточек" sortKey="titles" numeric
+                  activeKey={table.sortKey} dir={table.sortDir} onToggle={table.toggle} />
+                <SortTh label="Озвучек" sortKey="voices" numeric
+                  activeKey={table.sortKey} dir={table.sortDir} onToggle={table.toggle} />
+                <th scope="col">Состояние</th>
+                <SortTh label="Пересборка" sortKey="updated" activeKey={table.sortKey}
+                  dir={table.sortDir} onToggle={table.toggle} />
+              </tr>
+            </thead>
+            <tbody>
+              {table.visible.map((row) => (
+                <tr key={row.source}>
+                  <td>{sourceLabel(row.source)}</td>
+                  <td className="num">{formatCount(row.releases)}</td>
+                  <td className="num">{formatCount(row.titles)}</td>
+                  <td className="num">{formatCount(row.voices)}</td>
+                  <td>
+                    {row.disabled
+                      ? <span className="muted">отключён</span>
+                      : row.degraded
+                        ? <span className="analytics-bad">деградация</span>
+                        : row.inSnapshot
+                          ? <span className="analytics-ok">в снимке</span>
+                          : 'нет в снимке'}
+                    {row.lastError ? (
+                      <span className="hint analytics-error-text">
+                        {row.lastError.message} · {formatDateTime(row.lastError.at)}
+                      </span>
+                    ) : null}
+                  </td>
+                  <td className="admin-cell-lines">
+                    {row.rebuild ? (
+                      <>
+                        <span>
+                          {row.rebuild.exhausted
+                            ? `полный цикл ${formatCount(row.rebuild.cycle)} завершён`
+                            : `цикл ${formatCount(row.rebuild.cycle)} идёт`}
+                          {` · видено ${formatCount(row.rebuild.seen)}`}
+                          {row.rebuild.total !== null
+                            ? ` из ${formatCount(row.rebuild.total)}` : ''}
+                          {` · курсор ${formatCount(row.rebuild.cursor)}`}
+                        </span>
+                        <span className="hint">
+                          обновлено {formatDateTime(row.rebuild.updatedAt)}
+                        </span>
+                        <span className="hint">
+                          цикл завершён {formatDateTime(row.rebuild.cycleCompletedAt)}
+                        </span>
+                        <span className="hint">
+                          дельта проверена {formatDateTime(row.rebuild.deltaCheckedAt)}
+                        </span>
+                        <span className="hint">
+                          полный цикл нужен {formatDateTime(row.rebuild.fullCycleDueAt)}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="muted">
+                        {row.disabled ? 'пересборка отключена' : 'нет данных пересборки'}
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  );
+}
+
+function VoicesBlock({ catalog }: { catalog: CatalogAnalytics }) {
+  const table = useTableControls(
+    catalog.voices.top,
+    (voice) => voice.name,
+    {
+      name: (v) => v.name,
+      titles: (v) => v.titles,
+      releases: (v) => v.releases,
+    },
+    'releases', -1,
+  );
+  return (
+    <>
+      <div className="analytics-stats">
+        <Stat label="Различных озвучек в снимке" value={formatCount(catalog.voices.distinct)} />
+        <Stat label="Релизов с озвучкой" value={formatCount(catalog.voices.releasesWithVoice)} />
+      </div>
+      {catalog.voices.top.length === 0 ? (
+        <p className="muted" role="status">
+          {catalog.voices.distinct === null
+            ? 'Нет данных об озвучках в этом ответе.'
+            : catalog.voices.distinct > 0
+              ? 'Топ озвучек в этом разделе не отдаётся, только счётчики выше.'
+              : 'Озвучек в снимке нет.'}
+        </p>
+      ) : (
+        <>
+          <TableSearch label="Поиск по озвучкам" value={table.query}
+            onInput={table.setQuery} testId="admin-voices-search" />
+          {table.visible.length === 0 ? (
+            <p className="muted" role="status">Озвучек по фильтру нет.</p>
+          ) : (
+            <div className="analytics-table-wrap">
+              <table className="analytics-table">
+                <thead>
+                  <tr>
+                    <SortTh label="Озвучка" sortKey="name" activeKey={table.sortKey}
+                      dir={table.sortDir} onToggle={table.toggle} />
+                    <SortTh label="Карточек" sortKey="titles" numeric
+                      activeKey={table.sortKey} dir={table.sortDir} onToggle={table.toggle} />
+                    <SortTh label="Релизов" sortKey="releases" numeric
+                      activeKey={table.sortKey} dir={table.sortDir} onToggle={table.toggle} />
+                    <th scope="col">Источники</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {table.visible.map((voice) => (
+                    <tr key={voice.id}>
+                      <td>{voice.name}</td>
+                      <td className="num">{formatCount(voice.titles)}</td>
+                      <td className="num">{formatCount(voice.releases)}</td>
+                      <td>{voice.sources.map(sourceLabel).join(', ') || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+interface MatchingSourceRow {
+  source: string;
+  queueTotal: Count; queuePending: Count; queueResolved: Count; queueRejected: Count;
+  linksTotal: Count; linksAuto: Count; linksManual: Count; linksTitles: Count;
+  avgConfidence: number | null; linkedPercent: number | null; lowConfidence: Count;
+}
+
+function MatchingSourcesTable({ catalog }: { catalog: CatalogAnalytics }) {
+  const rows = useMemo<MatchingSourceRow[]>(() => {
+    const sources = new Set<string>([
+      ...catalog.sources.map((r) => r.source),
+      ...catalog.matching.queue.bySource.map((r) => r.source),
+      ...catalog.matching.links.bySource.map((r) => r.source),
+    ]);
+    return [...sources].map((source) => {
+      const queue = catalog.matching.queue.bySource.find((q) => q.source === source);
+      const links = catalog.matching.links.bySource.find((l) => l.source === source);
+      return {
+        source,
+        queueTotal: queue?.total ?? null,
+        queuePending: queue?.pending ?? null,
+        queueResolved: queue?.resolved ?? null,
+        queueRejected: queue?.rejected ?? null,
+        linksTotal: links?.total ?? null,
+        linksAuto: links?.auto ?? null,
+        linksManual: links?.manual ?? null,
+        linksTitles: links?.titles ?? null,
+        avgConfidence: links?.avgConfidence ?? null,
+        linkedPercent: links?.linkedPercent ?? null,
+        lowConfidence: links?.lowConfidence ?? null,
+      };
+    });
+  }, [catalog]);
+  const table = useTableControls(
+    rows,
+    (row) => sourceLabel(row.source),
+    {
+      source: (r) => sourceLabel(r.source),
+      pending: (r) => r.queuePending,
+      resolved: (r) => r.queueResolved,
+      rejected: (r) => r.queueRejected,
+      links: (r) => r.linksTotal,
+      confidence: (r) => r.avgConfidence,
+      linked: (r) => r.linkedPercent,
+    },
+    'source',
+  );
+  if (rows.length === 0) {
+    return <p className="muted" role="status">Строк матчинга по источникам нет.</p>;
+  }
+  return (
+    <>
+      <TableSearch label="Поиск по источникам матчинга" value={table.query}
+        onInput={table.setQuery} testId="admin-matching-sources-search" />
+      {table.visible.length === 0 ? (
+        <p className="muted" role="status">Источников по фильтру нет.</p>
+      ) : (
+        <div className="analytics-table-wrap">
+          <table className="analytics-table">
+            <thead>
+              <tr>
+                <SortTh label="Источник" sortKey="source" activeKey={table.sortKey}
+                  dir={table.sortDir} onToggle={table.toggle} />
+                <th scope="col" className="num">В очереди</th>
+                <SortTh label="Ожидают" sortKey="pending" numeric
+                  activeKey={table.sortKey} dir={table.sortDir} onToggle={table.toggle} />
+                <SortTh label="Решено" sortKey="resolved" numeric
+                  activeKey={table.sortKey} dir={table.sortDir} onToggle={table.toggle} />
+                <SortTh label="Отклонено" sortKey="rejected" numeric
+                  activeKey={table.sortKey} dir={table.sortDir} onToggle={table.toggle} />
+                <SortTh label="Связок" sortKey="links" numeric
+                  activeKey={table.sortKey} dir={table.sortDir} onToggle={table.toggle} />
+                <th scope="col" className="num">Авто</th>
+                <th scope="col" className="num">Вручную</th>
+                <th scope="col" className="num">Тайтлов</th>
+                <SortTh label="Средняя уверенность" sortKey="confidence" numeric
+                  activeKey={table.sortKey} dir={table.sortDir} onToggle={table.toggle} />
+                <SortTh label="Связано" sortKey="linked" numeric
+                  activeKey={table.sortKey} dir={table.sortDir} onToggle={table.toggle} />
+                <th scope="col" className="num">Низкая уверенность</th>
+              </tr>
+            </thead>
+            <tbody>
+              {table.visible.map((row) => (
+                <tr key={row.source}>
+                  <td>{sourceLabel(row.source)}</td>
+                  <td className="num">{formatCount(row.queueTotal)}</td>
+                  <td className="num">{formatCount(row.queuePending)}</td>
+                  <td className="num">{formatCount(row.queueResolved)}</td>
+                  <td className="num">{formatCount(row.queueRejected)}</td>
+                  <td className="num">{formatCount(row.linksTotal)}</td>
+                  <td className="num">{formatCount(row.linksAuto)}</td>
+                  <td className="num">{formatCount(row.linksManual)}</td>
+                  <td className="num">{formatCount(row.linksTitles)}</td>
+                  <td className="num">{confidence(row.avgConfidence)}</td>
+                  <td className="num">{formatPercent(row.linkedPercent)}</td>
+                  <td className="num">{formatCount(row.lowConfidence)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="hint">
+        Прочерк значит, что строки источника в очереди или связках нет, а не ноль.
+      </p>
+    </>
+  );
+}
+
+// --- хранилище и free-лимиты Cloudflare (developer/admin) ---
+
+function LimitRow({ name, limit, usage }: {
+  name: string; limit: string; usage?: string;
+}) {
+  return (
+    <tr>
+      <td>{name}</td>
+      <td className="num">{limit}</td>
+      <td>{usage ?? 'изнутри не видно'}</td>
+    </tr>
+  );
+}
+
+function StorageBody({ data }: { data: AdminStorage }) {
+  const groups = useTableControls(
+    data.kv.groups,
+    (group) => group.prefix,
+    {
+      prefix: (g) => g.prefix,
+      keys: (g) => g.keys,
+      bytes: (g) => g.knownBytes,
+      unknown: (g) => g.unknownSizeKeys,
+    },
+    'bytes', -1,
+  );
+  const snapshotKeys = useTableControls(
+    data.kv.snapshotKeys,
+    (row) => row.key,
+    { key: (r) => r.key, bytes: (r) => r.bytes },
+    'bytes', -1,
+  );
+  const kv = data.kv;
+  const d1 = data.d1;
+  return (
+    <>
+      <div className="analytics-stats">
+        <Stat
+          label="KV: ключей в namespace каталога"
+          value={kv.truncated ? `≥ ${formatCount(kv.keys)}` : formatCount(kv.keys)}
+          tone={kv.truncated ? 'warn' : undefined}
+          hint={kv.truncated === true
+            ? 'список ключей обрезан лимитом страниц: ключей не меньше показанного, группы и суммы неполные'
+            : kv.truncated === null
+              ? 'полнота списка ключей неизвестна: флаг truncated не отдан'
+              : 'список ключей полный'}
+        />
+        <Stat
+          label="KV: известные размеры ключей"
+          value={formatBytes(kv.knownBytes)}
+          hint={[
+            percentOfLimit(kv.knownBytes, kv.limits.storageBytes),
+            kv.unknownSizeKeys !== null && kv.unknownSizeKeys > 0
+              ? `размер неизвестен у ${formatCount(kv.unknownSizeKeys)} ключей`
+              : kv.unknownSizeKeys === 0
+                ? 'размеры известны у всех ключей'
+                : 'число ключей без размера неизвестно',
+          ].filter(Boolean).join(' · ')}
+        />
+        <Stat
+          label="D1 anhub-identity"
+          value={formatBytes(d1.sizeBytes)}
+          hint={[
+            percentOfLimit(d1.sizeBytes, d1.limits.databaseBytes),
+            d1.sizeBytes === null ? 'размер базы не отдан' : null,
+          ].filter(Boolean).join(' · ') || undefined}
+        />
+        <Stat
+          label="R2"
+          value={data.r2.enabled === null ? '—' : data.r2.enabled ? 'включён' : 'не включён'}
+          hint={data.r2.enabled === null ? 'состояние не отдано' : data.r2.note ?? undefined}
+        />
+        <Stat
+          label="Workers: запросы и CPU"
+          value={data.workers.available === null
+            ? '—'
+            : data.workers.available ? 'доступно' : 'не видно изнутри'}
+          hint={data.workers.available === null
+            ? 'доступность телеметрии не отдана'
+            : `лимит ${formatCount(data.workers.limits.requestsPerDay)} запросов/день, ${formatCount(data.workers.limits.cpuMsPerRequest)} мс CPU`}
+        />
+      </div>
+
+      <h3 className="admin-subhead">KV по группам ключей</h3>
+      {data.kv.groups.length === 0 ? (
+        <p className="muted" role="status">Групп ключей в ответе нет.</p>
+      ) : (
+        <>
+          <TableSearch label="Поиск по группам KV" value={groups.query}
+            onInput={groups.setQuery} testId="admin-storage-groups-search" />
+          {groups.visible.length === 0 ? (
+            <p className="muted" role="status">Групп по фильтру нет.</p>
+          ) : (
+            <div className="analytics-table-wrap">
+              <table className="analytics-table">
+                <thead>
+                  <tr>
+                    <SortTh label="Префикс" sortKey="prefix" activeKey={groups.sortKey}
+                      dir={groups.sortDir} onToggle={groups.toggle} />
+                    <SortTh label="Ключей" sortKey="keys" numeric
+                      activeKey={groups.sortKey} dir={groups.sortDir} onToggle={groups.toggle} />
+                    <SortTh label="Известный размер" sortKey="bytes" numeric
+                      activeKey={groups.sortKey} dir={groups.sortDir} onToggle={groups.toggle} />
+                    <SortTh label="Без размера" sortKey="unknown" numeric
+                      activeKey={groups.sortKey} dir={groups.sortDir} onToggle={groups.toggle} />
+                  </tr>
+                </thead>
+                <tbody>
+                  {groups.visible.map((group) => (
+                    <tr key={group.prefix}>
+                      <td>{group.prefix}</td>
+                      <td className="num">{formatCount(group.keys)}</td>
+                      <td className="num">{formatBytes(group.knownBytes)}</td>
+                      <td className="num">{formatCount(group.unknownSizeKeys)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+
+      <h3 className="admin-subhead">Крупные ключи снимка</h3>
+      {data.kv.snapshotKeys.length === 0 ? (
+        <p className="muted" role="status">Поимённых ключей снимка в ответе нет.</p>
+      ) : (
+        <>
+          <TableSearch label="Поиск по ключам снимка" value={snapshotKeys.query}
+            onInput={snapshotKeys.setQuery} testId="admin-storage-keys-search" />
+          {snapshotKeys.visible.length === 0 ? (
+            <p className="muted" role="status">Ключей по фильтру нет.</p>
+          ) : (
+            <div className="analytics-table-wrap">
+              <table className="analytics-table">
+                <thead>
+                  <tr>
+                    <SortTh label="Ключ KV" sortKey="key" activeKey={snapshotKeys.sortKey}
+                      dir={snapshotKeys.sortDir} onToggle={snapshotKeys.toggle} />
+                    <SortTh label="Размер значения" sortKey="bytes" numeric
+                      activeKey={snapshotKeys.sortKey} dir={snapshotKeys.sortDir}
+                      onToggle={snapshotKeys.toggle} />
+                    <th scope="col" className="num">Доля лимита значения</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {snapshotKeys.visible.map((row) => (
+                    <tr key={row.key}>
+                      <td>{row.key}</td>
+                      <td className="num">
+                        {row.bytes === null ? 'неизвестен изнутри' : formatBytes(row.bytes)}
+                      </td>
+                      <td className="num">
+                        {percentOfLimit(row.bytes, kv.limits.valueBytes) ?? '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+
+      <h3 className="admin-subhead">Строки D1</h3>
+      <div className="analytics-stats">
+        <Stat label="Связок матчинга" value={formatCount(d1.rows.matchLinks)} />
+        <Stat label="Записей очереди матчинга" value={formatCount(d1.rows.matchQueue)} />
+        <Stat label="Описаний тайтлов" value={formatCount(d1.rows.titleDescriptions)}
+          hint={`с текстом ${formatCount(d1.rows.descriptionsWithText)}`} />
+        <Stat label="Описаний с текстом" value={formatCount(d1.rows.descriptionsWithText)} />
+      </div>
+
+      <h3 className="admin-subhead">Лимиты free-плана</h3>
+      <p className="hint">
+        Лимиты — справочные границы плана. Дневное потребление операций изнутри
+        воркера не видно, поэтому в колонке использования честно указано, где
+        цифры нет, а не подставлен ноль.
+      </p>
+      <div className="analytics-table-wrap">
+        <table className="analytics-table">
+          <thead>
+            <tr>
+              <th scope="col">Лимит</th>
+              <th scope="col" className="num">Граница</th>
+              <th scope="col">Использование</th>
+            </tr>
+          </thead>
+          <tbody>
+            <LimitRow name="KV: хранение"
+              limit={formatBytes(kv.limits.storageBytes)}
+              usage={percentOfLimit(kv.knownBytes, kv.limits.storageBytes)
+                ? `${formatBytes(kv.knownBytes)} известных размеров · ${percentOfLimit(kv.knownBytes, kv.limits.storageBytes)}`
+                : undefined} />
+            <LimitRow name="KV: размер значения" limit={formatBytes(kv.limits.valueBytes)}
+              usage="по ключам снимка выше" />
+            <LimitRow name="KV: чтения в день" limit={formatCount(kv.limits.readsPerDay)} />
+            <LimitRow name="KV: записи в день" limit={formatCount(kv.limits.writesPerDay)} />
+            <LimitRow name="KV: удаления в день" limit={formatCount(kv.limits.deletesPerDay)} />
+            <LimitRow name="KV: списки в день" limit={formatCount(kv.limits.listsPerDay)} />
+            <LimitRow name="D1: размер базы" limit={formatBytes(d1.limits.databaseBytes)}
+              usage={d1.sizeBytes !== null
+                ? `${formatBytes(d1.sizeBytes)} · ${percentOfLimit(d1.sizeBytes, d1.limits.databaseBytes) ?? 'доля неизвестна'}`
+                : undefined} />
+            <LimitRow name="D1: размер по аккаунту" limit={formatBytes(d1.limits.accountBytes)} />
+            <LimitRow name="D1: строк чтения в день"
+              limit={formatCount(d1.limits.rowsReadPerDay)} />
+            <LimitRow name="D1: строк записи в день"
+              limit={formatCount(d1.limits.rowsWrittenPerDay)} />
+            <LimitRow name="R2: хранение в месяц"
+              limit={formatBytes(data.r2.limits.storageBytesMonth)}
+              usage={data.r2.enabled === false ? 'R2 не включён' : undefined} />
+            <LimitRow name="R2: операции класса A в месяц"
+              limit={formatCount(data.r2.limits.classAPerMonth)}
+              usage={data.r2.enabled === false ? 'R2 не включён' : undefined} />
+            <LimitRow name="R2: операции класса B в месяц"
+              limit={formatCount(data.r2.limits.classBPerMonth)}
+              usage={data.r2.enabled === false ? 'R2 не включён' : undefined} />
+            <LimitRow name="Workers: запросы в день"
+              limit={formatCount(data.workers.limits.requestsPerDay)} />
+            <LimitRow name="Workers: CPU на запрос, мс"
+              limit={formatCount(data.workers.limits.cpuMsPerRequest)} />
+          </tbody>
+        </table>
+      </div>
+
+      {data.r2.note ? <p className="hint">{data.r2.note}</p> : null}
+      {data.workers.note ? <p className="hint">{data.workers.note}</p> : null}
+      {data.gaps.length > 0 ? (
+        <>
+          <h3 className="admin-subhead">Границы данных хранилища</h3>
+          <ul className="analytics-list muted small">
+            {data.gaps.map((gap) => <li key={gap}>{gap}</li>)}
+          </ul>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+function StorageBlock() {
+  const { data, error, loading, reload } = useLoader<AdminStorage>(fetchAdminStorage);
+  return (
+    <Block title="Хранилище и free-лимиты Cloudflare" testId="admin-catalog-storage" wide
+      hint="Только то, что видно изнутри воркера: размеры, группы ключей и границы плана.">
+      <StatusBar
+        generatedAt={data?.generatedAt ?? null}
+        loading={loading}
+        error={error}
+        hasData={data !== null}
+        level={data?.kv.truncated ? 'warn' : undefined}
+        levelText={data?.kv.truncated
+          ? 'Список ключей KV обрезан: суммы неполные'
+          : data ? 'Данные хранилища актуальны' : undefined}
+        onRefresh={() => void reload()}
+        testId="admin-storage-refresh"
+      />
+      {error && !data ? (
+        <div className="empty-state" role="alert">
+          <strong>Не удалось загрузить хранилище.</strong>
+          <span>{adminErrorMessage(error)}</span>
+          <button type="button" className="btn btn-primary"
+            data-testid="admin-storage-retry" onClick={() => void reload()}>
+            Повторить
+          </button>
+        </div>
+      ) : !data ? (
+        <Loading what="хранилище" />
+      ) : (
+        <StorageBody data={data} />
       )}
     </Block>
   );
 }
-
 
 function CatalogContent({ user }: { user: User }) {
   const { data, error, loading, reload } = useLoader<AdminCatalog>(fetchAdminCatalog);
@@ -533,33 +1371,45 @@ function CatalogContent({ user }: { user: User }) {
   };
 
   const catalog = data?.catalog ?? null;
+  const degraded = catalog?.snapshot.degraded.length ?? 0;
 
   return (
     <>
-      <div className="admin-toolbar">
-        <UpdatedAt value={data?.generatedAt ?? null} />
-        <span className="admin-toolbar-actions">
-          <RefreshButton loading={loading} onClick={() => void reload()} testId="admin-catalog-refresh" />
-          {mayRebuild ? (
-            <button type="button" className="btn btn-primary" disabled={rebuilding}
-              data-testid="admin-catalog-rebuild" onClick={() => setConfirmRebuild(true)}>
-              {rebuilding ? 'Пересобираем…' : 'Пересобрать каталог'}
-            </button>
-          ) : null}
-        </span>
-      </div>
+      <StatusBar
+        generatedAt={data?.generatedAt ?? null}
+        loading={loading}
+        error={error}
+        hasData={data !== null}
+        level={data && !catalog ? 'error' : degraded > 0 ? 'warn' : undefined}
+        levelText={data && !catalog
+          ? 'Блок каталога недоступен'
+          : degraded > 0
+            ? `Деградировавших источников: ${degraded}`
+            : data ? 'Данные каталога актуальны' : undefined}
+        onRefresh={() => void reload()}
+        testId="admin-catalog-refresh"
+      />
+      {mayRebuild ? (
+        <div className="admin-action-row">
+          <button type="button" className="btn btn-primary" disabled={rebuilding}
+            data-testid="admin-catalog-rebuild" onClick={() => setConfirmRebuild(true)}>
+            {rebuilding ? 'Пересобираем…' : 'Пересобрать каталог'}
+          </button>
+        </div>
+      ) : null}
       {notice ? <p className="alert admin-notice" role="status">{notice}</p> : null}
       {actionError ? <p className="alert" role="alert">{actionError}</p> : null}
-      {error && data ? (
-        <p className="alert" role="alert">Не удалось обновить: {adminErrorMessage(error)}</p>
-      ) : null}
 
       {error && !data ? (
         <ErrorState error={error} onRetry={() => void reload()} />
       ) : !data ? (
-        <p className="muted" role="status">Загружаем каталог…</p>
+        <Loading what="каталог" />
       ) : !catalog ? (
-        <Unavailable what="Каталог" />
+        <>
+          <Unavailable what="Каталог" />
+          <StorageBlock />
+          <Boundaries unavailableBlocks={data.unavailableBlocks} gaps={data.gaps} />
+        </>
       ) : (
         <div className="analytics-grid">
           <Block title="Снимок каталога" testId="admin-catalog-snapshot">
@@ -569,117 +1419,23 @@ function CatalogContent({ user }: { user: User }) {
             ) : null}
           </Block>
 
-          <Block title="Проверка полноты" testId="admin-catalog-completeness">
+          <Block title="Озвучки" testId="admin-catalog-voices">
+            <VoicesBlock catalog={catalog} />
+          </Block>
+
+          <Block title="Проверка полноты" testId="admin-catalog-completeness" wide>
             <CompletenessBlock catalog={catalog} />
           </Block>
 
-          <Block title="Источники и релизы" testId="admin-catalog-sources">
-            {catalog.sources.length === 0 ? (
-              <p className="muted">Источников в снимке нет.</p>
-            ) : (
-              <div className="analytics-table-wrap">
-                <table className="analytics-table">
-                  <thead>
-                    <tr><th scope="col">Источник</th><th scope="col">Релизов</th><th scope="col">Карточек</th><th scope="col">Озвучек</th><th scope="col">Состояние</th></tr>
-                  </thead>
-                  <tbody>
-                    {catalog.sources.map((row) => (
-                      <tr key={row.source}>
-                        <td>{sourceLabel(row.source)}</td>
-                        <td>{formatCount(row.releases)}</td>
-                        <td>{formatCount(row.titles)}</td>
-                        <td>{formatCount(row.voices)}</td>
-                        <td>
-                          {row.disabled
-                            ? <span className="muted">отключён</span>
-                            : row.degraded
-                              ? <span className="analytics-bad">деградация</span>
-                              : row.inSnapshot ? <span className="analytics-ok">в снимке</span> : 'нет в снимке'}
-                          {row.rebuild ? (
-                            <span className="hint">
-                              {row.rebuild.exhausted
-                                ? `полный цикл ${row.rebuild.cycle} завершён · видено ${formatCount(row.rebuild.seen)}`
-                                : `цикл ${row.rebuild.cycle} · видено ${formatCount(row.rebuild.seen)}${row.rebuild.total ? ` из ${formatCount(row.rebuild.total)}` : ''} · курсор ${formatCount(row.rebuild.cursor)}`}
-                            </span>
-                          ) : null}
-                          {row.lastError ? (
-                            <span className="hint analytics-error-text">
-                              {row.lastError.message} · {formatDateTime(row.lastError.at)}
-                            </span>
-                          ) : null}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+          <Block title="Источники и релизы" testId="admin-catalog-sources" wide
+            hint="Времена пересборки: обновление прогресса, завершение цикла, проверка дельты и срок полного цикла.">
+            <SourcesBlock catalog={catalog} />
           </Block>
 
-          <Block title="Озвучки" testId="admin-catalog-voices">
-            <div className="analytics-stats">
-              <Stat label="Различных озвучек в снимке" value={formatCount(catalog.voices.distinct)} />
-              <Stat label="Релизов с озвучкой" value={formatCount(catalog.voices.releasesWithVoice)} />
-            </div>
-            {catalog.voices.top.length === 0 ? (
-              <p className="muted">
-                {catalog.voices.distinct > 0
-                  ? 'Топ озвучек в этом разделе не отдаётся, только счётчики выше.'
-                  : 'Озвучек в снимке нет.'}
-              </p>
-            ) : (
-              <div className="analytics-table-wrap">
-                <table className="analytics-table">
-                  <thead>
-                    <tr><th scope="col">Озвучка</th><th scope="col">Карточек</th><th scope="col">Релизов</th><th scope="col">Источники</th></tr>
-                  </thead>
-                  <tbody>
-                    {catalog.voices.top.map((voice) => (
-                      <tr key={voice.id}>
-                        <td>{voice.name}</td>
-                        <td>{formatCount(voice.titles)}</td>
-                        <td>{formatCount(voice.releases)}</td>
-                        <td>{voice.sources.map(sourceLabel).join(', ')}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </Block>
-
-          <Block title="Матчинг: очередь и связки" testId="admin-catalog-matching">
+          <Block title="Матчинг: очередь и связки" testId="admin-catalog-matching" wide>
             <MatchingSummary catalog={catalog} />
-            <div className="analytics-table-wrap">
-              <table className="analytics-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Источник</th><th scope="col">В очереди</th><th scope="col">Ожидают</th>
-                    <th scope="col">Связок</th><th scope="col">Авто</th><th scope="col">Вручную</th><th scope="col">Тайтлов</th>
-                    <th scope="col">Связано</th><th scope="col">Низкая уверенность</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {catalog.sources.map((row) => {
-                    const queue = catalog.matching.queue.bySource.find((q) => q.source === row.source);
-                    const links = catalog.matching.links.bySource.find((l) => l.source === row.source);
-                    return (
-                      <tr key={row.source}>
-                        <td>{sourceLabel(row.source)}</td>
-                        <td>{formatCount(queue?.total ?? 0)}</td>
-                        <td>{formatCount(queue?.pending ?? 0)}</td>
-                        <td>{formatCount(links?.total ?? 0)}</td>
-                        <td>{formatCount(links?.auto ?? 0)}</td>
-                        <td>{formatCount(links?.manual ?? 0)}</td>
-                        <td>{formatCount(links?.titles ?? 0)}</td>
-                        <td>{formatPercent(links?.linkedPercent)}</td>
-                        <td>{formatCount(links?.lowConfidence ?? 0)}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            <h3 className="admin-subhead">По источникам</h3>
+            <MatchingSourcesTable catalog={catalog} />
           </Block>
 
           <StorageBlock />
@@ -719,7 +1475,6 @@ export function AdminCatalogPage() {
     </AdminShell>
   );
 }
-
 // --- люди ---
 
 function PersonAvatar({ person }: { person: AdminPerson }) {
@@ -790,16 +1545,19 @@ function PeopleContent({ user }: { user: User }) {
 
   return (
     <>
-      <div className="admin-toolbar">
-        <p className="muted small">
-          {mayChangeRoles
-            ? 'Роли меняет разработчик; свою роль изменить нельзя.'
-            : mayManageInvites
-              ? 'Роли меняет только разработчик. Приглашения доступны ниже.'
-              : 'Модератор видит участников; роли и приглашения ему недоступны.'}
-        </p>
-        <RefreshButton loading={loading} onClick={() => void reload()} testId="admin-people-refresh" />
-      </div>
+      <StatusBar
+        generatedAt={data?.generatedAt ?? null}
+        loading={loading}
+        error={error}
+        hasData={data !== null}
+        levelText={mayChangeRoles
+          ? 'Роли меняет разработчик; свою роль изменить нельзя'
+          : mayManageInvites
+            ? 'Роли меняет только разработчик. Приглашения доступны ниже'
+            : 'Модератор видит участников; роли и приглашения ему недоступны'}
+        onRefresh={() => void reload()}
+        testId="admin-people-refresh"
+      />
       {notice ? <p className="alert admin-notice" role="status">{notice}</p> : null}
       {actionError ? <p className="alert" role="alert">{actionError}</p> : null}
       {error && data ? (
@@ -936,23 +1694,118 @@ export function AdminPeoplePage() {
   );
 }
 
-// --- система ---
+
+// --- система (только developer) ---
+
+function ProvidersBlock({ data }: { data: AdminSystem }) {
+  const table = useTableControls(
+    data.providers,
+    (row) => providerLabel(row.provider),
+    {
+      provider: (r) => providerLabel(r.provider),
+      attempts: (r) => r.attempts,
+      successes: (r) => r.successes,
+      failures: (r) => r.failures,
+      rate: (r) => successRate(r),
+      cache: (r) => r.cacheHits,
+      since: (r) => r.countingSince,
+    },
+    'provider',
+  );
+  if (data.providers.length === 0) {
+    return data.unavailableBlocks.includes('catalog')
+      ? <Unavailable what="Провайдеры потока" />
+      : <p className="muted" role="status">Счётчиков провайдеров пока нет: звенья потока ещё не срабатывали после включения учёта.</p>;
+  }
+  return (
+    <>
+      <TableSearch label="Поиск по провайдерам" value={table.query}
+        onInput={table.setQuery} testId="admin-providers-search" />
+      {table.visible.length === 0 ? (
+        <p className="muted" role="status">Провайдеров по фильтру нет.</p>
+      ) : (
+        <div className="analytics-table-wrap">
+          <table className="analytics-table">
+            <thead>
+              <tr>
+                <SortTh label="Звено" sortKey="provider" activeKey={table.sortKey}
+                  dir={table.sortDir} onToggle={table.toggle} />
+                <SortTh label="Попыток" sortKey="attempts" numeric
+                  activeKey={table.sortKey} dir={table.sortDir} onToggle={table.toggle} />
+                <SortTh label="Успехов" sortKey="successes" numeric
+                  activeKey={table.sortKey} dir={table.sortDir} onToggle={table.toggle} />
+                <SortTh label="Отказов" sortKey="failures" numeric
+                  activeKey={table.sortKey} dir={table.sortDir} onToggle={table.toggle} />
+                <SortTh label="Успешность" sortKey="rate" numeric
+                  activeKey={table.sortKey} dir={table.sortDir} onToggle={table.toggle} />
+                <SortTh label="Попаданий в кэш" sortKey="cache" numeric
+                  activeKey={table.sortKey} dir={table.sortDir} onToggle={table.toggle} />
+                <SortTh label="Учёт с" sortKey="since" activeKey={table.sortKey}
+                  dir={table.sortDir} onToggle={table.toggle} />
+                <th scope="col">Последний успех</th>
+                <th scope="col">Последний отказ</th>
+              </tr>
+            </thead>
+            <tbody>
+              {table.visible.map((row) => {
+                const rate = successRate(row);
+                return (
+                  <tr key={row.provider}>
+                    <td>{providerLabel(row.provider)}</td>
+                    <td className="num">{formatCount(row.attempts)}</td>
+                    <td className="num">{formatCount(row.successes)}</td>
+                    <td className="num">{formatCount(row.failures)}</td>
+                    <td className="num">{rate === null ? '—' : `${rate}%`}</td>
+                    <td className="num">{formatCount(row.cacheHits)}</td>
+                    <td>{row.countingSince
+                      ? formatDateTime(row.countingSince)
+                      : 'нет данных'}</td>
+                    <td>{formatDateTime(row.lastSuccessAt)}</td>
+                    <td>
+                      {formatDateTime(row.lastFailureAt)}
+                      {row.lastCode ? <span className="hint"> · {row.lastCode}</span> : null}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="hint">
+        Счётчики каждого звена ведутся с его времени «Учёт с». Настоящий ноль
+        попыток означает «ещё не срабатывало», прочерк — что поле не отдано.
+      </p>
+    </>
+  );
+}
 
 function SystemContent() {
   const { data, error, loading, reload } = useLoader<AdminSystem>(fetchAdminSystem);
+  useEffect(() => {
+    if (data) publishAdminBadges(systemProblemBadges(data), ['system']);
+  }, [data]);
   return (
     <>
-      <div className="admin-toolbar">
-        <UpdatedAt value={data?.generatedAt ?? null} />
-        <RefreshButton loading={loading} onClick={() => void reload()} testId="admin-system-refresh" />
-      </div>
-      {error && data ? (
-        <p className="alert" role="alert">Не удалось обновить: {adminErrorMessage(error)}</p>
-      ) : null}
+      <StatusBar
+        generatedAt={data?.generatedAt ?? null}
+        loading={loading}
+        error={error}
+        hasData={data !== null}
+        level={data && data.errors.length > 0 ? 'warn'
+          : data && data.unavailableBlocks.length > 0 ? 'warn' : undefined}
+        levelText={data && data.errors.length > 0
+          ? `Последних ошибок источников: ${data.errors.length}`
+          : data && data.unavailableBlocks.length > 0
+            ? `Не ответили блоки: ${data.unavailableBlocks.join(', ')}`
+            : data ? 'Данные системы актуальны' : undefined}
+        onRefresh={() => void reload()}
+        testId="admin-system-refresh"
+      />
       {error && !data ? (
         <ErrorState error={error} onRetry={() => void reload()} />
       ) : !data ? (
-        <p className="muted" role="status">Загружаем систему…</p>
+        <Loading what="систему" />
       ) : (
         <SystemBody data={data} />
       )}
@@ -964,54 +1817,16 @@ function SystemBody({ data }: { data: AdminSystem }) {
   const catalog = data.catalog;
   return (
     <div className="analytics-grid">
-      <Block title="Провайдеры потока" testId="admin-system-providers">
-        {data.providers.length === 0 ? (
-          <p className="muted" role="status">Счётчиков провайдеров пока нет.</p>
-        ) : (
-          <>
-            <div className="analytics-table-wrap">
-              <table className="analytics-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Звено</th><th scope="col">Попыток</th><th scope="col">Успехов</th><th scope="col">Отказов</th>
-                    <th scope="col">Успешность</th><th scope="col">Последний успех</th><th scope="col">Последний отказ</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.providers.map((row) => {
-                    const rate = successRate(row);
-                    return (
-                      <tr key={row.provider}>
-                        <td>
-                          {providerLabel(row.provider)}
-                          {row.cacheHits ? <span className="hint"> · попаданий в кэш {formatCount(row.cacheHits)}</span> : null}
-                        </td>
-                        <td>{formatCount(row.attempts)}</td>
-                        <td>{formatCount(row.successes)}</td>
-                        <td>{formatCount(row.failures)}</td>
-                        <td>{rate === null ? '—' : `${rate}%`}</td>
-                        <td>{formatDateTime(row.lastSuccessAt)}</td>
-                        <td>
-                          {formatDateTime(row.lastFailureAt)}
-                          {row.lastCode ? <span className="hint"> · {row.lastCode}</span> : null}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            <p className="hint">
-              Счётчики ведутся с первого срабатывания каждого звена после включения
-              учёта; нули означают «ещё не срабатывало», а не «не работает».
-            </p>
-          </>
-        )}
+      <Block title="Провайдеры потока" testId="admin-system-providers" wide
+        hint="Счётчики звеньев выдачи потока с момента включения учёта каждого звена.">
+        <ProvidersBlock data={data} />
       </Block>
 
       <Block title="Ошибки источников" testId="admin-system-errors">
         {data.errors.length === 0 ? (
-          <p className="muted" role="status">Последних ошибок пересборки нет.</p>
+          data.unavailableBlocks.includes('catalog')
+            ? <Unavailable what="Ошибки источников" />
+            : <p className="muted" role="status">Последних ошибок пересборки нет.</p>
         ) : (
           <ul className="analytics-list">
             {data.errors.map((errorRow) => (
@@ -1030,35 +1845,33 @@ function SystemBody({ data }: { data: AdminSystem }) {
           </p>
         ) : null}
         {catalog && catalog.sources.length > 0 ? (
-          <ul className="analytics-list muted small">
-            {catalog.sources.map((row) => (
-              <li key={row.source}>
-                <strong>{sourceLabel(row.source)}</strong>
-                {' · '}
-                {row.disabled
-                  ? <span className="muted">отключён</span>
-                  : row.degraded
-                    ? <span className="analytics-bad">деградация</span>
-                    : <span className="analytics-ok">в норме</span>}
-                {row.lastError
-                  ? <span className="analytics-error-text">
+          <>
+            <h3 className="admin-subhead">Состояние источников</h3>
+            <ul className="analytics-list muted small">
+              {catalog.sources.map((row) => (
+                <li key={row.source}>
+                  <strong>{sourceLabel(row.source)}</strong>
+                  {' · '}
+                  {row.disabled
+                    ? <span className="muted">отключён</span>
+                    : row.degraded
+                      ? <span className="analytics-bad">деградация</span>
+                      : <span className="analytics-ok">в норме</span>}
+                  {row.lastError
+                    ? <span className="analytics-error-text">
                       {row.lastError.message} · {formatDateTime(row.lastError.at)}
                     </span>
-                  : null}
-              </li>
-            ))}
-          </ul>
+                    : null}
+                </li>
+              ))}
+            </ul>
+          </>
         ) : null}
       </Block>
 
-      {catalog?.hasSnapshot ? (
-        <Block title="Снимок каталога" testId="admin-system-snapshot">
-          <SnapshotStats catalog={catalog} />
-        </Block>
-      ) : null}
-
-      {data.sessions ? (
-        <Block title="Сессии" testId="admin-system-sessions">
+      <Block title="Сессии" testId="admin-system-sessions"
+        hint="Системные данные: раздел и блок видит только разработчик.">
+        {data.sessions ? (
           <div className="analytics-stats">
             <Stat label="Активных сессий" value={formatCount(data.sessions.active)}
               hint={`всего ${formatCount(data.sessions.total)} · истекло ${formatCount(data.sessions.expired)}`} />
@@ -1067,17 +1880,27 @@ function SystemBody({ data }: { data: AdminSystem }) {
             <Stat label="Сессий истекает за 7 дней"
               value={formatCount(data.sessions.expiringWithin7Days)} />
           </div>
+        ) : data.unavailableBlocks.includes('sessions') ? (
+          <Unavailable what="Сессии" />
+        ) : (
+          <NoData what="блок сессий в ответе отсутствует" />
+        )}
+      </Block>
+
+      {catalog?.hasSnapshot ? (
+        <Block title="Снимок каталога" testId="admin-system-snapshot" wide>
+          <SnapshotStats catalog={catalog} />
         </Block>
       ) : null}
 
-      <Boundaries unavailableBlocks={data.unavailableBlocks} gaps={data.gaps} />
-      {data.unavailableBlocks.length === 0 && data.gaps.length === 0 ? (
-        <Block title="Границы данных" testId="admin-system-gaps">
-          <p className="muted" role="status">
-            Все блоки ответили. Здесь только агрегаты и счётчики, без персональных данных и секретов.
-          </p>
-        </Block>
-      ) : null}
+      <Boundaries
+        unavailableBlocks={data.unavailableBlocks}
+        gaps={data.gaps}
+        extra={[
+          'Телеметрии воркеров и cron здесь нет: запросы, CPU-время, ошибки ресурсов и расписания изнутри воркера не видны, поэтому цифры по ним не показываются и не выдумываются. Смотреть их нужно в дашборде Cloudflare.',
+          'Здесь только агрегаты и счётчики, без персональных данных и секретов.',
+        ]}
+      />
     </div>
   );
 }
