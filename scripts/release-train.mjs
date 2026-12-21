@@ -370,7 +370,8 @@ export function smokeArtifact(dir, { version, buildId }) {
     if (!index.includes(`&quot;version&quot;:&quot;${version}&quot;`)) {
       failures.push('index.html не несёт версию кандидата в identity');
     }
-    if (index.includes('-beta.')) failures.push('index.html несёт beta-подпись');
+    // Beta-подпись ловит канал манифеста: текст changelog в оболочке
+    // легитимно может упоминать beta-версии прошлых релизов.
   }
   return { ok: failures.length === 0, failures };
 }

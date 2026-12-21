@@ -279,6 +279,8 @@ describe('release train: финальный gate', () => {
     expect(workflow).toContain('default: true');
     expect(workflow).toContain('release $CANDIDATE');
     expect(workflow).toContain('publish-guard');
+    expect(workflow).toContain('frozen_sha должен быть полным SHA');
+    expect(workflow).toContain('base_tag должен быть vX.Y.Z');
     const gate = workflow.slice(workflow.indexOf('\n  gate:'), workflow.indexOf('\n  dry-run:'));
     expect(gate).not.toContain('secrets.');
   });
