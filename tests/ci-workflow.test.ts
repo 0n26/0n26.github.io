@@ -103,6 +103,20 @@ describe('CI: только функциональные проверки', () =>
     expect(pages).toContain('mirror manifests identical');
   });
 
+  it('none без сайта не собирает beta, квота сборок под предупреждением', () => {
+    const ci = workflowText().find(({ name }) => name === 'ci.yml')!.text;
+    const pages = workflowText().find(({ name }) => name === 'pages.yml')!.text;
+    // Preview существует только для PR, меняющих сайт: служебный PR
+    // сборку Pages не тратит и подпись beta не сдвигает.
+    expect(ci.match(/needs\.changes\.outputs\.site == 'true'/g)).toHaveLength(2);
+    // Production-зеркала служебный push тоже не пересобирает.
+    for (const path of ["'docs/**'", "'.github/**'", "'tests/**'", "'scripts/**'"]) {
+      expect(pages).toContain(path);
+    }
+    expect(ci).toContain('Warn when the Pages build budget runs low');
+    expect(ci).toContain('budget 500, warn at 400');
+  });
+
   it('vitest берёт только функциональные тесты, e2e-скрипты вне прогона', () => {
     const config = readFileSync(join(root, 'vite.config.ts'), 'utf8');
     expect(config).toContain("include: ['tests/**/*.test.{ts,mjs}']");

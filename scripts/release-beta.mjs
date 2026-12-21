@@ -93,6 +93,39 @@ export function betaInfo({ baseVersion, changes, current = null, now, buildId = 
   };
 }
 
+// Бюджет сборок Pages бесплатного плана: 500 сборок в месяц на аккаунт.
+// Preview каждого PR и деплои зеркал тратят его, поэтому none без сайта
+// сборку не запускает вовсе, а приближение к лимиту обязано быть видно
+// предупреждением, а не падением деплоя в конце месяца.
+export const BUILD_BUDGET_MONTHLY = 500;
+export const BUILD_BUDGET_WARN_AT = 400;
+
+export function quotaStatus(deploymentsLast30d) {
+  if (!Number.isInteger(deploymentsLast30d) || deploymentsLast30d < 0) {
+    throw new Error(`Некорректное число сборок: ${deploymentsLast30d}`);
+  }
+  const level = deploymentsLast30d >= BUILD_BUDGET_MONTHLY
+    ? 'over'
+    : deploymentsLast30d >= BUILD_BUDGET_WARN_AT ? 'warn' : 'ok';
+  return {
+    deploymentsLast30d,
+    budget: BUILD_BUDGET_MONTHLY,
+    warnAt: BUILD_BUDGET_WARN_AT,
+    level,
+    message: level === 'ok'
+      ? `Сборок Pages за 30 дней: ${deploymentsLast30d} из ${BUILD_BUDGET_MONTHLY}.`
+      : `Сборок Pages за 30 дней: ${deploymentsLast30d} из ${BUILD_BUDGET_MONTHLY} — бюджет на исходе, служебные PR без сайта сборку не тратят.`,
+  };
+}
+
+/** Сборки preview за 30 дней из ответа Cloudflare Pages API. */
+export function countRecentPreviewDeployments(deployments, now) {
+  const since = Date.parse(now) - 30 * 24 * 60 * 60 * 1000;
+  return deployments.filter((deployment) =>
+    deployment.environment === 'preview'
+    && Date.parse(deployment.created_on) >= since).length;
+}
+
 function git(...args) {
   return execFileSync('git', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }).trimEnd();
 }
