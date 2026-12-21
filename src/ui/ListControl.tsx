@@ -6,7 +6,7 @@ import {
   fetchMyListEntry, isListStatus, normalizeScore, putMyListEntry,
   socialErrorMessage,
   type ListEntry, type ListEntryPatch, type ListStatus,
-} from '../app/social';
+} from '../app/list-entry';
 import { AppSelect } from './overlays/Select';
 
 const NOT_IN_LIST = 'none';

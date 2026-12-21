@@ -64,7 +64,10 @@ export default defineConfig({
         `${normalizePath(fileURLToPath(new URL('./services/', import.meta.url)))}**`],
     },
   },
-  build: { chunkSizeWarningLimit: 2000 },
+  // Предупреждение Vite — не бюджет: плеер и 3D легитимно ~0,9 МБ raw.
+  // Бюджет главного чанка (150 KiB gzip-9) сторожит scripts/check-main-chunk.mjs
+  // из npm run build; лимит 1000 здесь лишь не даёт росту чанков пройти тихо.
+  build: { chunkSizeWarningLimit: 1000 },
   test: {
     include: ['tests/**/*.test.{ts,mjs}'],
     // Функциональные тесты чистые и детерминированные, глобалы

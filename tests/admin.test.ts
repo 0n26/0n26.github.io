@@ -89,6 +89,13 @@ describe('матрица видимости разделов по ролям', (
     expect(adminHomePath('admin')).toBe('/admin/overview');
     expect(adminHomePath('moderator')).toBe('/admin/matching');
     expect(adminHomePath('member')).toBeNull();
+    // adminHomePath живёт в лёгком admin-home.ts без матрицы разделов
+    // (бюджет главного чанка) и дублирует первый видимый раздел —
+    // дублирование не должно расходиться с ADMIN_SECTIONS.
+    for (const role of ['developer', 'admin', 'moderator', 'member'] as const) {
+      expect(adminHomePath(role), role)
+        .toBe(visibleAdminSections(role)[0]?.path ?? null);
+    }
   });
 
   it('права на приглашения, смену ролей и пересборку', () => {

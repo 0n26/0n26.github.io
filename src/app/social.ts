@@ -31,17 +31,28 @@
 // неизвестные enum-значения нормализуются в безопасные, закрытые разделы
 // профиля не несут данных даже если backend их прислал.
 import {
-  ApiError, apiRequest, friendlyError,
+  apiRequest,
   type Role, type ShikimoriAccount, type User,
 } from './api';
-import { normalizeRole } from './admin';
+import { normalizeRole } from './admin-home';
 import { fetchCatalog, titleName, type CanonicalTitle } from './catalog';
+import {
+  LIST_STATUSES, LIST_STATUS_LABELS, isListStatus, normalizeListEntries,
+  normalizeScore, type ListEntry, type ListStatus,
+} from './list-entry';
+
+export { displayNameOf } from './display-name';
+export {
+  LIST_STATUSES, LIST_STATUS_LABELS, clampEpisodes, deleteMyListEntry,
+  fetchMyListEntry, isListStatus, listStatusLabel, normalizeListEntries,
+  normalizeListEntry, normalizeScore, putMyListEntry, socialErrorMessage,
+  type ListEntry, type ListEntryPatch, type ListStatus,
+} from './list-entry';
 
 // --- типы контракта ---
 
 export type Friendship = 'self' | 'friends' | 'outgoing' | 'incoming' | 'none';
 export type Visibility = 'everyone' | 'friends' | 'private';
-export type ListStatus = 'watching' | 'planned' | 'completed' | 'on_hold' | 'dropped';
 export type SyncState = 'not_linked' | 'needs_relink' | 'ready' | 'error';
 export type PrivacySectionKey = 'lists' | 'activity' | 'shikimori' | 'stats';
 
@@ -119,15 +130,6 @@ export interface SteamProfileFields {
   cosmetics: ProfileCosmetics;
 }
 
-export interface ListEntry {
-  shikimoriId: number;
-  status: ListStatus;
-  episodes: number;
-  score: number | null;
-  createdAt: string | null;
-  updatedAt: string | null;
-}
-
 export interface ActivityItem {
   shikimoriId: number;
   kind: string;
@@ -196,31 +198,9 @@ export interface ProfilePatch {
   privacy?: Partial<PrivacySettings>;
 }
 
-export interface ListEntryPatch {
-  status?: ListStatus;
-  episodes?: number;
-  score?: number | null;
-}
-
 export type FriendAction = 'send' | 'cancel' | 'accept' | 'decline' | 'remove';
 
 // --- подписи и чистые хелперы ---
-
-export const LIST_STATUSES: readonly ListStatus[] = [
-  'watching', 'planned', 'completed', 'on_hold', 'dropped',
-];
-
-export const LIST_STATUS_LABELS: Record<ListStatus, string> = {
-  watching: 'Смотрю',
-  planned: 'Планирую',
-  completed: 'Просмотрено',
-  on_hold: 'Отложено',
-  dropped: 'Брошено',
-};
-
-export function listStatusLabel(status: unknown): string {
-  return isListStatus(status) ? LIST_STATUS_LABELS[status] : 'В списке';
-}
 
 export const VISIBILITIES: readonly Visibility[] = ['everyone', 'friends', 'private'];
 
@@ -326,16 +306,6 @@ export function formatTenure(
   const rest = months % 12;
   if (years === 0) return `${months} мес.`;
   return rest === 0 ? `${years} г.` : `${years} г. ${rest} мес.`;
-}
-
-/** Имя в UI: отображаемое имя, иначе username. */
-export function displayNameOf(person: {
-  displayName?: string | null; username?: string | null;
-} | null | undefined): string {
-  const display = typeof person?.displayName === 'string' ? person.displayName.trim() : '';
-  if (display) return display;
-  const username = typeof person?.username === 'string' ? person.username.trim() : '';
-  return username || 'Участник';
 }
 
 /** Состояние дружбы после успешного действия (оптимистичное обновление UI). */
@@ -450,20 +420,6 @@ export function formatMeanScore(value: number | null | undefined): string {
     : '—';
 }
 
-/** Прогресс серий из ввода: целое >= 0, мусор — 0. */
-export function clampEpisodes(value: unknown): number {
-  const n = typeof value === 'string' ? Number(value) : value;
-  return typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
-}
-
-/** Оценка 1–10; всё вне диапазона (включая 0) — нет оценки. */
-export function normalizeScore(value: unknown): number | null {
-  const n = typeof value === 'string' ? Number(value) : value;
-  return typeof n === 'number' && Number.isFinite(n) && n >= 1 && n <= 10
-    ? Math.round(n)
-    : null;
-}
-
 // --- нормализация ответов (защита от мусора, как в admin.ts) ---
 
 type Raw = Record<string, unknown>;
@@ -501,11 +457,6 @@ function asShikimoriId(value: unknown): number | null {
     ? Number(value.trim())
     : value;
   return typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : null;
-}
-
-export function isListStatus(value: unknown): value is ListStatus {
-  return value === 'watching' || value === 'planned' || value === 'completed'
-    || value === 'on_hold' || value === 'dropped';
 }
 
 export function isVisibility(value: unknown): value is Visibility {
@@ -801,29 +752,6 @@ export function normalizeMemberCards(raw: unknown): MemberCard[] {
   return result;
 }
 
-export function normalizeListEntry(raw: unknown): ListEntry | null {
-  const r = asRecord(raw);
-  const shikimoriId = asShikimoriId(r.shikimoriId);
-  if (shikimoriId === null || !isListStatus(r.status)) return null;
-  return {
-    shikimoriId,
-    status: r.status,
-    episodes: asCount(r.episodes),
-    score: normalizeScore(r.score),
-    createdAt: asString(r.createdAt),
-    updatedAt: asString(r.updatedAt),
-  };
-}
-
-export function normalizeListEntries(raw: unknown): ListEntry[] {
-  const byId = new Map<number, ListEntry>();
-  for (const item of asArray(raw)) {
-    const entry = normalizeListEntry(item);
-    if (entry) byId.set(entry.shikimoriId, entry);
-  }
-  return [...byId.values()];
-}
-
 export function normalizeActivityItem(raw: unknown): ActivityItem | null {
   const r = asRecord(raw);
   const shikimoriId = asShikimoriId(r.shikimoriId);
@@ -984,44 +912,6 @@ export function normalizeMyProfile(raw: unknown): MyProfile {
 
 // --- ошибки ---
 
-const SOCIAL_ERROR_MESSAGES: Record<string, string> = {
-  user_not_found: 'Такого участника в AnHub нет.',
-  already_friends: 'Вы уже друзья.',
-  friend_request_exists: 'Заявка уже отправлена.',
-  friend_request_not_found: 'Заявка не найдена — возможно, её уже обработали.',
-  not_friends: 'Вы не состоите в друзьях.',
-  cannot_friend_self: 'Нельзя добавить в друзья самого себя.',
-  shikimori_not_linked: 'Сначала привяжите Shikimori.',
-  shikimori_relink_required: 'Привязка Shikimori устарела — перепривяжите аккаунт.',
-  showcase_slot_locked: 'Этот слот витрины ещё не открыт на вашем уровне.',
-  showcase_slots_exceeded:
-    'Слотов витрин не хватает на вашем уровне: следующий откроется на ближайшем десятке уровня.',
-  invalid_showcase: 'Сервер не принял такую витрину. Проверьте слоты и тайтлы.',
-  invalid_showcases: 'Сервер не принял такие витрины. Проверьте слоты и тайтлы.',
-  invalid_showcase_type: 'Сервер не принял тип витрины.',
-  invalid_showcase_config: 'Сервер не принял настройки витрины. Проверьте выбранные тайтлы.',
-  bad_showcases: 'Сервер не принял такие витрины. Проверьте слоты и тайтлы.',
-  bad_showcase: 'Сервер не принял такую витрину. Проверьте слоты и тайтлы.',
-  bad_slot_index: 'Сервер не принял номер слота витрины.',
-  duplicate_slot_index: 'Один слот витрины выбран дважды.',
-  bad_showcase_type: 'Сервер не принял тип витрины.',
-  bad_showcase_config: 'Сервер не принял настройки витрины.',
-  bad_favorite_titles:
-    'Любимые тайтлы: до шести разных тайтлов из каталога.',
-};
-
-export function socialErrorMessage(error: unknown): string {
-  if (error instanceof ApiError && SOCIAL_ERROR_MESSAGES[error.code]) {
-    return SOCIAL_ERROR_MESSAGES[error.code];
-  }
-  // 422 по витринам с незнакомым кодом — всё равно про тип/config.
-  if (error instanceof ApiError && error.status === 422
-    && (error.code.includes('showcase') || error.code.includes('favorite'))) {
-    return SOCIAL_ERROR_MESSAGES.invalid_showcase_config;
-  }
-  return friendlyError(error);
-}
-
 // --- запросы ---
 
 export async function fetchMembers(query = ''): Promise<MemberCard[]> {
@@ -1148,27 +1038,6 @@ export async function fetchMyLists(): Promise<ListEntry[]> {
   const data = await apiRequest<unknown>('/api/me/lists', { auth: true });
   const root = asRecord(data);
   return normalizeListEntries(Array.isArray(data) ? data : (root.lists ?? root.items));
-}
-
-export async function fetchMyListEntry(shikimoriId: number): Promise<ListEntry | null> {
-  const data = await apiRequest<unknown>(`/api/me/lists/${shikimoriId}`, { auth: true });
-  const root = asRecord(data);
-  return normalizeListEntry(root.entry ?? data);
-}
-
-export async function putMyListEntry(
-  shikimoriId: number,
-  patch: ListEntryPatch,
-): Promise<ListEntry | null> {
-  const data = await apiRequest<unknown>(`/api/me/lists/${shikimoriId}`, {
-    method: 'PUT', auth: true, body: patch,
-  });
-  const root = asRecord(data);
-  return normalizeListEntry(root.entry ?? data);
-}
-
-export async function deleteMyListEntry(shikimoriId: number): Promise<void> {
-  await apiRequest(`/api/me/lists/${shikimoriId}`, { method: 'DELETE', auth: true });
 }
 
 export async function syncMyLists(): Promise<{ sync: SyncInfo; result: Raw }> {

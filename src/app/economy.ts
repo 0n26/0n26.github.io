@@ -8,19 +8,18 @@
 // могут отличаться деталями — UI не должен падать от лишнего/отсутствующего.
 
 import { ApiError, apiRequest, getSession } from './api';
+import {
+  CARD_DROP_EVENT, RARITY_LABELS, emitEconomyChange, formatPoints,
+  type DroppedCard, type Rarity,
+} from './economy-header';
+
+export {
+  CARD_DROP_EVENT, ECONOMY_EVENT, RARITY_LABELS, emitEconomyChange,
+  fetchEconomyMe, formatPoints, rarityLabel,
+  type DroppedCard, type EconomyMe, type Rarity,
+} from './economy-header';
 
 export type ItemKind = 'background' | 'frame' | 'showcase_slot' | 'badge' | 'card_pack';
-export type Rarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'mythic' | string;
-
-export interface EconomyMe {
-  balance: number;
-  earnedTotal: number;
-  spentTotal: number;
-  inventoryCount: number;
-  cardsCount: number;
-  listingsCount: number;
-}
-
 export interface ShopItem {
   id: string;
   kind: ItemKind | string;
@@ -100,22 +99,7 @@ export interface ProfileEconomy {
   items: ProfileEconomyItem[];
 }
 
-export interface DroppedCard {
-  animeId: number | null;
-  cardNo: number | null;
-  name: string;
-  rarity: Rarity;
-}
-
 // --- форматирование и подписи (чистые, тестируются) ---
-
-const pointsFormat = new Intl.NumberFormat('ru-RU');
-
-/** 12345 → «12 345» (tabular-nums задаёт CSS, здесь только группировка). */
-export function formatPoints(value: number): string {
-  if (!Number.isFinite(value)) return '0';
-  return pointsFormat.format(Math.trunc(value));
-}
 
 /** Русское склонение: 1 очко, 2 очка, 5 очков. */
 export function pointsWord(value: number): string {
@@ -191,20 +175,6 @@ export const SHOP_ITEM_LABELS: Record<string, string> = {
 export function shopItemLabel(itemId: string | null | undefined): string | null {
   if (!itemId) return null;
   return SHOP_ITEM_LABELS[itemId.trim().toLowerCase()] ?? null;
-}
-
-export const RARITY_LABELS: Record<string, string> = {
-  common: 'Обычная',
-  uncommon: 'Необычная',
-  rare: 'Редкая',
-  epic: 'Эпическая',
-  legendary: 'Легендарная',
-  mythic: 'Мифическая',
-};
-
-/** Подпись редкости: цвет никогда не единственный носитель смысла. */
-export function rarityLabel(rarity: Rarity): string {
-  return RARITY_LABELS[rarity] ?? rarity;
 }
 
 export function rarityClass(rarity: Rarity): string {
@@ -495,30 +465,7 @@ export function normalizeProfileEconomy(raw: unknown): ProfileEconomy {
   };
 }
 
-// --- событие изменения баланса (шапка перечитывает очки) ---
-
-export const ECONOMY_EVENT = 'anhub:economy';
-export const CARD_DROP_EVENT = 'anhub:card-drop';
-
-export function emitEconomyChange(): void {
-  try {
-    if (typeof window !== 'undefined') window.dispatchEvent(new Event(ECONOMY_EVENT));
-  } catch { /* вне браузера событие не нужно */ }
-}
-
 // --- запросы ---
-
-export async function fetchEconomyMe(): Promise<EconomyMe> {
-  const data = asRecord(await apiRequest('/api/economy/me', { auth: true }));
-  return {
-    balance: asNumber(data.balance),
-    earnedTotal: asNumber(data.earnedTotal),
-    spentTotal: asNumber(data.spentTotal),
-    inventoryCount: asNumber(data.inventoryCount),
-    cardsCount: asNumber(data.cardsCount),
-    listingsCount: asNumber(data.listingsCount),
-  };
-}
 
 export async function fetchShop(): Promise<{ balance: number; items: ShopItem[] }> {
   const data = asRecord(await apiRequest('/api/economy/shop', { auth: true }));
