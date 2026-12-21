@@ -41,14 +41,18 @@ if (!appVersion) throw new Error('В changelog.md нет заголовка ре
 // (scripts/release-beta.mjs) и передаёт окружением только beta-сборке.
 // Production окружения не получает, define остаётся null и подпись
 // интерфейса — версия релиза из changelog.
-const betaInfo = process.env.ANHUB_CHANNEL === 'beta' && process.env.ANHUB_BETA_INFO
+const betaData = process.env.ANHUB_CHANNEL === 'beta' && process.env.ANHUB_BETA_INFO
   ? JSON.parse(process.env.ANHUB_BETA_INFO)
   : null;
+// Список «Готовится» отдельным define: его импортирует только ленивая
+// страница changelog, главный чанк несёт лишь подпись кандидата.
+const { items: betaItems = [], ...betaInfo } = betaData ?? {};
 
 export default defineConfig({
   define: {
     __ANHUB_VERSION__: JSON.stringify(appVersion),
-    __ANHUB_BETA_INFO__: JSON.stringify(betaInfo),
+    __ANHUB_BETA_INFO__: JSON.stringify(betaData ? betaInfo : null),
+    __ANHUB_BETA_ITEMS__: JSON.stringify(betaItems),
   },
   plugins: [
     preact(),

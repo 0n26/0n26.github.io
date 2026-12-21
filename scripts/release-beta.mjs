@@ -8,6 +8,7 @@
 import { execFileSync } from 'node:child_process';
 import { decideAccumulation } from './release-accumulation.mjs';
 import { collectChanges, latestBase } from './release-shadow.mjs';
+import { publicChangelogText } from './release.mjs';
 
 // Пути, меняющие сайт: тот же набор, что классифицирует job changes в
 // ci.yml. Beta-сборка существует только для таких PR, поэтому счётчик
@@ -16,6 +17,42 @@ const SITE_PATH = /^(src\/|public\/|index\.html$|package\.json$|package-lock\.js
 
 export function isSitePath(path) {
   return SITE_PATH.test(path);
+}
+
+/**
+ * Публичные пункты накопления для раздела «Готовится»: только секция
+ * «Изменения» пользовательских PR, очищенная тем же фильтром, что и
+ * production changelog. Служебные данные ledger (impact, причины
+ * override, номера задач) участнику не показываются; none-изменения
+ * в список не входят. Лимиты держат размер beta-бандла предсказуемым.
+ */
+export function publicItems(changes) {
+  const items = [];
+  for (const change of changes) {
+    if (change.impact === 'none') continue;
+    const body = (change.body ?? '').replaceAll('\r\n', '\n');
+    const section = /^##[ \t]+Изменения[ \t]*$/m.exec(body);
+    let texts = [];
+    if (section) {
+      const description = body.slice(section.index + section[0].length)
+        .split(/^##[ \t]+/m, 1)[0];
+      texts = publicChangelogText(description)
+        .split(/\n\n+/)
+        .map((block) => block.replace(/^[-*]\s+/, '').replace(/\s+/g, ' ').trim())
+        .filter((block) => block && !/^нет пользовательских изменений\.?$/i.test(block));
+    }
+    if (!texts.length) {
+      const subject = publicChangelogText(
+        (change.title ?? '').replace(/^[a-z]+(?:\([^)]*\))?!?:\s*/, ''),
+      ).replace(/\s+/g, ' ').trim();
+      if (subject) texts = [subject];
+    }
+    for (const text of texts) {
+      items.push(text.length > 300 ? `${text.slice(0, 297).trimEnd()}…` : text);
+      if (items.length >= 20) return items;
+    }
+  }
+  return items;
 }
 
 /**
@@ -51,6 +88,7 @@ export function betaInfo({ baseVersion, changes, current = null, now, buildId = 
     userCount: decision.userCount,
     noneCount: decision.noneCount,
     maxImpact: decision.maxImpact,
+    items: publicItems(all),
     buildId,
   };
 }
@@ -75,12 +113,16 @@ if (import.meta.main) {
   }
   const now = new Date().toISOString();
   const { tag, source } = latestBase(base);
-  const merged = collectChanges(source, base)
-    .map((change) => ({ ...change, siteBuild: siteBuildOf(change.sha) }));
+  const merged = collectChanges(source, base).map((change) => ({
+    ...change,
+    siteBuild: siteBuildOf(change.sha),
+    body: git('show', '-s', '--format=%b', change.sha),
+  }));
   const current = {
     sha: head,
     number: Number(process.env.BETA_PR_NUMBER) || null,
     title: process.env.BETA_PR_TITLE ?? '',
+    body: process.env.BETA_PR_BODY ?? '',
     impact,
     mergedAt: now,
     siteBuild: true,
