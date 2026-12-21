@@ -1,6 +1,7 @@
 import {
   APP_VERSION_LABEL, CHANGELOG, formatChangelogDate,
 } from '../app/changelog';
+import { BETA_INFO } from '../app/version';
 
 export function ChangelogPage() {
   return (
@@ -10,6 +11,13 @@ export function ChangelogPage() {
         Сейчас в интерфейсе: <strong>{APP_VERSION_LABEL}</strong>. История
         собирается из коммитов релизов и продолжается от старого приложения.
       </p>
+      {BETA_INFO?.previousLabel && BETA_INFO.label ? (
+        <p className="muted">
+          Номер кандидата изменился с новым изменением:{' '}
+          {BETA_INFO.previousLabel} → {BETA_INFO.label}. Сборку для
+          сообщений об ошибках определяет код после подписи.
+        </p>
+      ) : null}
       <div className="changelog-list">
         {CHANGELOG.map((entry) => (
           <section

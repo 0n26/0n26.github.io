@@ -25,15 +25,28 @@ export function isSitePath(path) {
  * подпись тогда честно остаётся production-версией, а не выдуманным
  * следующим номером.
  */
-export function betaInfo({ baseVersion, changes, now, buildId = null }) {
-  const decision = decideAccumulation({ baseVersion, changes, now });
-  const betaNumber = changes.filter((change) => change.siteBuild).length;
+export function betaInfo({ baseVersion, changes, current = null, now, buildId = null }) {
+  const all = current ? [...changes, current] : changes;
+  const decision = decideAccumulation({ baseVersion, changes: all, now });
+  const betaNumber = all.filter((change) => change.siteBuild).length;
+  const label = decision.candidate
+    ? `${decision.candidate}-beta.${Math.max(1, betaNumber)}`
+    : null;
+  // Явный пересчёт: кандидат до текущего PR, если рост impact сменил
+  // номер (patch -> minor -> major). Тот же номер пересчётом не считается.
+  let previousLabel = null;
+  if (current && decision.candidate) {
+    const before = decideAccumulation({ baseVersion, changes, now });
+    if (before.candidate && before.candidate !== decision.candidate) {
+      const beforeNumber = changes.filter((change) => change.siteBuild).length;
+      previousLabel = `${before.candidate}-beta.${Math.max(1, beforeNumber)}`;
+    }
+  }
   return {
     baseVersion,
     candidate: decision.candidate,
-    label: decision.candidate
-      ? `${decision.candidate}-beta.${Math.max(1, betaNumber)}`
-      : null,
+    label,
+    previousLabel,
     betaNumber,
     userCount: decision.userCount,
     noneCount: decision.noneCount,
@@ -74,7 +87,8 @@ if (import.meta.main) {
   };
   const info = betaInfo({
     baseVersion: tag.replace(/^v/, ''),
-    changes: [...merged, current],
+    changes: merged,
+    current,
     now,
     buildId: head,
   });

@@ -41,3 +41,24 @@ describe('подпись beta кандидатом', () => {
     }
   });
 });
+
+describe('пересчёт кандидата при росте impact', () => {
+  const withCurrent = (merged, current) => betaInfo({
+    baseVersion: '2.26.5', changes: merged, current, now: at(10),
+  });
+
+  it('patch -> minor и minor -> major меняют номер явно', () => {
+    expect(withCurrent([change('patch', 8)], change('minor', 9))).toMatchObject({
+      label: '2.27.0-beta.2', previousLabel: '2.26.6-beta.1',
+    });
+    expect(withCurrent([change('minor', 8)], change('major', 9))).toMatchObject({
+      label: '3.0.0-beta.2', previousLabel: '2.27.0-beta.1',
+    });
+  });
+
+  it('тот же номер и первое изменение пересчётом не считаются', () => {
+    expect(withCurrent([change('patch', 8)], change('patch', 9)).previousLabel).toBeNull();
+    expect(withCurrent([change('none', 8, false)], change('minor', 9)).previousLabel).toBeNull();
+    expect(withCurrent([change('minor', 8)], change('none', 9)).previousLabel).toBeNull();
+  });
+});
