@@ -78,6 +78,12 @@ jobs:
         run: |
           set -o pipefail
           sha="${INPUT_SHA:-$(git rev-parse HEAD)}"
+          # Вход валидируется до git: произвольная строка не должна
+          # становиться опцией или refspec.
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::frozen_sha должен быть полным SHA"; exit 1; }
+          if [[ -n "$INPUT_BASE_TAG" && ! "$INPUT_BASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::base_tag должен быть vX.Y.Z"; exit 1
+          fi
           # Замораживается только коммит main: набор обязан быть тем
           # кодом, что проверялся на beta, а не чужим деревом.
           git merge-base --is-ancestor "$sha" origin/main
