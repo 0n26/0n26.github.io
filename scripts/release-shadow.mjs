@@ -1,0 +1,134 @@
+// Release ledger и shadow-лог (ADR 0025, этап 1): считает накопление с
+// последнего production-тега и показывает решение «выпустил бы / не
+// выпустил бы». Ничего не деплоит, тегов не создаёт, номер не сжигает:
+// только чтение git-истории и вывод в лог/summary workflow.
+
+import { execFileSync } from 'node:child_process';
+import { decideAccumulation } from './release-accumulation.mjs';
+import { parseImpactTrailer, resolveImpact } from './release-impact.mjs';
+
+const syncTitle = 'docs(changelog): синхронизировать историю релизов';
+
+/** Изменение накопления из squash-коммита; служебная синхронизация — null. */
+export function changeFromCommit({ sha, subject, body = '', date }) {
+  const pr = /^(.*) \(#([1-9]\d*)\)$/.exec(subject);
+  const title = pr?.[1] ?? subject;
+  if (title === syncTitle) return null;
+  const trailer = parseImpactTrailer(body);
+  const resolved = trailer ?? resolveImpact(title, body);
+  return {
+    sha,
+    number: pr ? Number(pr[2]) : null,
+    title,
+    impact: resolved.impact,
+    impactSource: trailer ? 'trailer' : 'pr',
+    overrideReason: resolved.overrideReason ?? null,
+    mergedAt: date,
+  };
+}
+
+/** Ledger: решение плюс аудит каждого изменения, включая none-набор. */
+export function buildLedger({ baseTag, headSha, changes, now, stageReady = false }) {
+  const decision = decideAccumulation({
+    baseVersion: baseTag.replace(/^v/, ''),
+    changes,
+    now,
+    stageReady,
+  });
+  return { shadow: true, baseTag, headSha, evaluatedAt: now, ...decision };
+}
+
+const triggerText = {
+  stage: 'готовый этап',
+  count: '5 пользовательских PR',
+  age: '7 дней с первого изменения',
+};
+
+export function renderLedger(ledger) {
+  const lines = [
+    '## Release shadow (ничего не выпускает)',
+    '',
+    `- База: ${ledger.baseTag}, head: \`${ledger.headSha.slice(0, 7)}\`, оценка: ${ledger.evaluatedAt}`,
+    `- Кандидат: ${ledger.candidate ?? 'нет (нет пользовательских изменений)'}, максимальный impact: ${ledger.maxImpact}`,
+    `- Пользовательских PR: ${ledger.userCount}, none: ${ledger.noneCount}, возраст удержания: ${ledger.ageDays} дн.`,
+    ledger.wouldRelease
+      ? `- Решение: выпустил бы релиз (триггер: ${triggerText[ledger.trigger]})`
+      : `- Решение: не выпустил бы (${ledger.holdReason})`,
+    '',
+    '| PR | Impact | Источник | Дата | Заголовок |',
+    '|---|---|---|---|---|',
+  ];
+  for (const change of ledger.changes) {
+    const title = change.title.replaceAll('|', '\\|');
+    const override = change.overrideReason ? ` (override: ${change.overrideReason})` : '';
+    lines.push(
+      `| ${change.number ? `#${change.number}` : '—'} | ${change.impact} | ${change.impactSource} | ${change.mergedAt.slice(0, 10)} | ${title}${override} |`,
+    );
+  }
+  if (!ledger.changes.length) lines.push('| — | — | — | — | накопление пусто |');
+  return `${lines.join('\n')}\n`;
+}
+
+function git(...args) {
+  return execFileSync('git', args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }).trimEnd();
+}
+
+/** Последний релизный тег, чей исходный коммит — предок head. */
+export function latestBase(head) {
+  const tags = git('tag', '--list', 'v[0-9]*.[0-9]*.[0-9]*', '--sort=-v:refname')
+    .split('\n').filter(Boolean);
+  for (const tag of tags) {
+    const subject = git('show', '-s', '--format=%s', `refs/tags/${tag}`);
+    const source = subject === `Release snapshot: ${tag}` ? `refs/tags/${tag}^` : `refs/tags/${tag}`;
+    try {
+      git('merge-base', '--is-ancestor', source, head);
+    } catch {
+      continue;
+    }
+    return { tag, source: git('rev-parse', source) };
+  }
+  throw new Error('Не найден релизный тег-предок для shadow-расчёта.');
+}
+
+export function collectChanges(baseSource, head) {
+  const range = git('rev-list', '--first-parent', '--reverse', `${baseSource}..${head}`);
+  if (!range) return [];
+  return range.split('\n').map((sha) => {
+    const [subject, date, ...lines] = git('show', '-s', '--format=%s%n%cI%n%b', sha).split('\n');
+    return changeFromCommit({ sha, subject, body: lines.join('\n'), date });
+  }).filter(Boolean);
+}
+
+if (import.meta.main) {
+  const args = process.argv.slice(2);
+  const option = (name, fallback) => {
+    const index = args.indexOf(name);
+    return index === -1 ? fallback : args[index + 1];
+  };
+  const head = option('--head', 'HEAD');
+  const now = option('--now', new Date().toISOString());
+  const { tag, source } = latestBase(head);
+  const changes = collectChanges(source, head);
+  // Shadow на живом PR: PR ещё не смержен, добавляем его как следующее
+  // изменение набора, чтобы решение было видно до merge.
+  if (process.env.SHADOW_PR_TITLE) {
+    const resolved = resolveImpact(process.env.SHADOW_PR_TITLE, process.env.SHADOW_PR_BODY ?? '');
+    changes.push({
+      sha: git('rev-parse', head),
+      number: Number(process.env.SHADOW_PR_NUMBER) || null,
+      title: process.env.SHADOW_PR_TITLE,
+      impact: resolved.impact,
+      impactSource: 'pr-open',
+      overrideReason: resolved.overrideReason,
+      mergedAt: now,
+    });
+  }
+  const ledger = buildLedger({
+    baseTag: tag,
+    headSha: git('rev-parse', head),
+    changes,
+    now,
+    stageReady: args.includes('--stage-ready'),
+  });
+  console.log(option('--format', 'md') === 'json' ? JSON.stringify(ledger, null, 2) : renderLedger(ledger));
+}
