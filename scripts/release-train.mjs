@@ -525,6 +525,61 @@ export function createCandidateTag(ledger, { repository, push = false } = {}) {
 }
 
 
+// --- Changelog одной записью и Telegram-дайджест (0N2-279) ---
+
+const serviceInPublic = /\bLinear\b|\b0N2-\d+\b|Никит(?:а|ы|е|у|ой|ою)?(?![\p{L}])/iu;
+
+/**
+ * Аудит публичной записи релиза: ровно одна запись кандидата, она
+ * первая в истории, служебных фраз и номеров задач нет. Changelog —
+ * источник правды, дайджест его только пересказывает.
+ */
+export function auditChangelog(changelog, candidate) {
+  const failures = [];
+  const headings = [...changelog.matchAll(/^## \[?(\d+\.\d+\.\d+)\b/gm)].map((m) => m[1]);
+  if (headings[0] !== candidate) failures.push(`первая запись ${headings[0]}, ожидалась ${candidate}`);
+  if (headings.filter((v) => v === candidate).length !== 1) {
+    failures.push(`записей ${candidate} не одна`);
+  }
+  const entry = changelog.split(/^## /m)[1] ?? '';
+  if (serviceInPublic.test(entry)) failures.push('в записи служебный текст');
+  if (!/^\* /m.test(entry)) failures.push('в записи нет пунктов изменений');
+  return { ok: failures.length === 0, failures };
+}
+
+/**
+ * Telegram-дайджест релиза из записи changelog: версия, пункты
+ * изменений без ссылок на PR, оба зеркала и код сборки. Дайджест
+ * отправляется только после production smoke (состояние done),
+ * раньше релиз участникам не анонсируется.
+ */
+export function renderDigest(ledger, entry) {
+  if (ledger.state !== 'done') {
+    throw new Error(`Дайджест только после production smoke, состояние ${ledger.state}.`);
+  }
+  const items = entry.split('\n')
+    .filter((line) => line.startsWith('* '))
+    .map((line) => line.slice(2)
+      .replace(/\s*\(\[#\d+\]\([^)]*\)\)\s*$/, '')
+      .replace(/\s*\(\[`[0-9a-f]+`\]\([^)]*\)\)\s*$/, '')
+      .trim())
+    .filter(Boolean);
+  if (!items.length) throw new Error('В записи релиза нет пунктов для дайджеста.');
+  if (items.some((item) => serviceInPublic.test(item))) {
+    throw new Error('В дайджест попал служебный текст.');
+  }
+  return [
+    `✨ Релиз AnHub ${ledger.candidate}`,
+    '',
+    'Уже доступно в основной версии:',
+    ...items.map((item) => `• ${item}`),
+    '',
+    'Открыть: https://0n26.pages.dev · https://0n26.github.io',
+    `Changelog: https://0n26.pages.dev/changelog · сборка ${ledger.frozenSha.slice(0, 7)}`,
+  ].join('\n');
+}
+
+
 if (import.meta.main) {
   const [mode, ...args] = process.argv.slice(2);
   const option = (name, fallback = null) => {
@@ -599,6 +654,18 @@ if (import.meta.main) {
     });
     if (option('--notes-file') && result.entry) writeFileSync(option('--notes-file'), `${result.entry}\n`);
     console.log(JSON.stringify({ tag: result.tag, commit: result.commit, created: result.created }));
+  } else if (mode === 'digest') {
+    const ledger = JSON.parse(readFileSync(option('--ledger'), 'utf8'));
+    const done = ledger.state === 'done' ? ledger
+      : simulatePublish(ledger, { at: option('--at', new Date().toISOString()) });
+    const entry = readFileSync(option('--entry-file'), 'utf8');
+    console.log(renderDigest(done, entry));
+  } else if (mode === 'audit-changelog') {
+    const result = auditChangelog(
+      readFileSync(option('--file', 'changelog.md'), 'utf8'), option('--version'),
+    );
+    console.log(result.ok ? 'changelog audit ok' : `changelog audit FAIL: ${result.failures.join('; ')}`);
+    process.exit(result.ok ? 0 : 1);
   } else if (mode === 'render') {
     const { readFileSync } = await import('node:fs');
     const ledger = JSON.parse(readFileSync(option('--file'), 'utf8'));

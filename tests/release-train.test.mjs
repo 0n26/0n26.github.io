@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   assertMonotonic, completeActive, createLedger, enqueueRelease,
-  evaluateGate, freezeAccumulation, partitionChanges, planPublish,
+  auditChangelog, evaluateGate, freezeAccumulation, partitionChanges,
+  planPublish, renderDigest,
   renderTrainLedger, simulatePublish, smokeArtifact, transition,
 } from '../scripts/release-train.mjs';
 
@@ -339,5 +340,40 @@ describe('release train: тег и продвижение артефакта', (
     expect(done.tag).toBe('v2.28.4');
     expect(done.mirrors).toEqual({ cloudflare: 'done', github: 'done' });
     expect(done.attempts).toBe(2);
+  });
+});
+
+describe('release train: changelog и дайджест', () => {
+  const entry = [
+    '## [2.28.4](https://github.com/0n26/0n26.github.io/compare/v2.28.3...v2.28.4) (2026-12-22)',
+    '',
+    '### Исправления',
+    '',
+    '* поиск снова находит тайтлы с опечатками ([#590](https://github.com/0n26/0n26.github.io/pull/590))',
+  ].join('\n');
+  const changelog = `# Changelog\n\n${entry}\n\n## [2.28.3](https://example.test) (2026-12-21)\n\n### Исправления\n\n* прошлое\n`;
+
+  it('одна запись кандидата первой и без служебного текста', () => {
+    expect(auditChangelog(changelog, '2.28.4').ok).toBe(true);
+    expect(auditChangelog(`${changelog}\n${entry}\n`, '2.28.4').ok).toBe(false);
+    expect(auditChangelog(changelog.replace('поиск снова', 'Linear поиск снова'), '2.28.4').ok)
+      .toBe(false);
+    expect(auditChangelog(changelog, '2.29.0').ok).toBe(false);
+  });
+
+  it('дайджест только после smoke, пункты без ссылок на PR', () => {
+    const readyLedger = evaluateGate(
+      transition(frozenLedger(), 'gate-start', { at }),
+      { functional: 'pass', artifactSmoke: 'pass', betaSmoke: 'pass', requireLocalE2e: false },
+      at,
+    );
+    expect(() => renderDigest(readyLedger, entry)).toThrow(/после production smoke/);
+    const done = simulatePublish(readyLedger, { at });
+    const digest = renderDigest(done, entry);
+    expect(digest).toContain('Релиз AnHub 2.28.4');
+    expect(digest).toContain('• поиск снова находит тайтлы с опечатками');
+    expect(digest).not.toContain('#590');
+    expect(digest).toContain('https://0n26.pages.dev');
+    expect(digest).not.toMatch(/Linear|0N2-/);
   });
 });
