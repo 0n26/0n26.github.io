@@ -291,6 +291,30 @@ jobs:
             --branch=beta \
             --commit-hash="$HEAD_SHA" \
             --commit-message="Preview $HEAD_SHA from GitHub Actions"
+      # Бюджет сборок: предупреждение при приближении к лимиту Pages,
+      # деплой не блокирует. Считаются preview-деплойменты за 30 дней.
+      - name: Warn when the Pages build budget runs low
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          since=$(date -u -d '30 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          count=0
+          for page in 1 2 3 4 5; do
+            response=$(curl -sf -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/0n26/deployments?env=preview&per_page=100&page=$page") || {
+              echo '::warning::Не удалось прочитать деплойменты Pages — квота сборок не проверена.'
+              exit 0
+            }
+            page_count=$(jq --arg since "$since" \
+              '[.result[] | select(.created_on >= $since)] | length' <<<"$response")
+            count=$((count + page_count))
+            [[ "$page_count" -lt 100 ]] && break
+          done
+          echo "preview deployments in 30 days: $count (budget 500, warn at 400)"
+          if [[ "$count" -ge 400 ]]; then
+            echo "::warning::Сборок Pages за 30 дней уже $count из 500 — бюджет на исходе."
+          fi
       - name: Smoke preview (shell and changelog)
         run: |
           for path in / /changelog; do
