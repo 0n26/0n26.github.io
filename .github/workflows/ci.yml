@@ -172,6 +172,9 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Build the Cloudflare preview without 404.html
+        env:
+          # Канал release manifest: preview-сборка — beta, зеркала stable.
+          ANHUB_CHANNEL: beta
         run: |
           npm run build:cloudflare
           test ! -e .cloudflare-dist/404.html
