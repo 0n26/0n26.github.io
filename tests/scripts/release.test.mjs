@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
-import { nextVersion, publicChangelogText } from '../../scripts/release.mjs';
+import { nextVersion, publicChangelogText, snapshot } from '../../scripts/release.mjs';
 
 const repository = 'example/site';
 
@@ -131,3 +131,31 @@ esac
     rmSync(temp, { recursive: true, force: true });
   }
 }, 30_000);
+
+it('snapshot тега берёт workflows из HEAD, а не из старого коммита набора', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'anhub-snapshot-'));
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+  const previousCwd = process.cwd();
+  try {
+    git('init', '-q');
+    git('config', 'user.email', 'test@example.com');
+    git('config', 'user.name', 'Test');
+    mkdirSync(join(dir, '.github/workflows'), { recursive: true });
+    writeFileSync(join(dir, '.github/workflows/ci.yml'), 'name: old\n');
+    writeFileSync(join(dir, 'changelog.md'), '# Changelog\n');
+    git('add', '-A'); git('commit', '-qm', 'feat: набор');
+    const source = git('rev-parse', 'HEAD');
+    writeFileSync(join(dir, '.github/workflows/beta.yml'), 'name: beta\n');
+    git('add', '-A'); git('commit', '-qm', 'ci: новый workflow');
+    process.chdir(dir);
+    const commit = snapshot('v9.9.9', source, '2026-12-22T00:00:00Z',
+      { 'changelog.md': '# Changelog\n\n## 9.9.9\n' });
+    expect(git('ls-tree', '-r', '--name-only', commit))
+      .toContain('.github/workflows/beta.yml');
+    expect(git('show', `${commit}:changelog.md`)).toContain('9.9.9');
+    expect(git('rev-parse', `${commit}^`)).toBe(source);
+  } finally {
+    process.chdir(previousCwd);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

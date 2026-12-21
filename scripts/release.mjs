@@ -122,13 +122,22 @@ function tagVersion(tag) {
   return tag.slice(1);
 }
 
-function snapshot(tag, source, date, files) {
+export function snapshot(tag, source, date, files) {
   const temp = mkdtempSync(join(tmpdir(), 'release-index-'));
   try {
     // Build the tag tree without staging changes or touching main's checkout.
     const env = { ...process.env, GIT_INDEX_FILE: join(temp, 'index') };
     const index = (...args) => command('git', args, { env }).trim();
     index('read-tree', source);
+    // Workflows в snapshot — как в HEAD: тег релиза, собранный из
+    // старого коммита набора, иначе создавал бы или удалял workflow
+    // относительно main, а токен Actions без workflows-permission
+    // такой push отклоняет и релиз встаёт. Состав релиза задают
+    // исходный коммит и метаданные ниже, workflows в него не входят.
+    index('rm', '-r', '--cached', '--ignore-unmatch', '.github/workflows');
+    try {
+      index('read-tree', '--prefix=.github/workflows/', 'HEAD:.github/workflows');
+    } catch { /* workflows в HEAD нет — snapshot без них */ }
     for (const [file, content] of Object.entries(files)) {
       const blob = command('git', ['hash-object', '-w', '--stdin'], { input: content }).trim();
       index('update-index', '--cacheinfo', `100644,${blob},${file}`);
