@@ -6,7 +6,7 @@ import {
   assertMonotonic, completeActive, createLedger, enqueueRelease,
   auditChangelog, evaluateGate, freezeAccumulation, partitionChanges,
   planPublish, renderDigest,
-  renderTrainLedger, simulatePublish, smokeArtifact, transition,
+  renderTrainLedger, simulatePublish, smokeArtifact, transition, verifyPublish,
 } from '../scripts/release-train.mjs';
 
 const sha = (n) => String(n).padStart(40, '0');
@@ -378,5 +378,33 @@ describe('release train: changelog и дайджест', () => {
     expect(digest).not.toContain('#590');
     expect(digest).toContain('https://0n26.pages.dev');
     expect(digest).not.toMatch(/Linear|0N2-/);
+  });
+});
+
+describe('release train: перепроверка перед тегом', () => {
+  const readyLedger = () => evaluateGate(
+    transition(frozenLedger(), 'gate-start', { at }),
+    { functional: 'pass', artifactSmoke: 'pass', betaSmoke: 'pass', requireLocalE2e: false },
+    at,
+  );
+  it('база последний релиз и production на базе — публикация разрешена', () => {
+    expect(verifyPublish(readyLedger(), {
+      latestBaseTag: 'v2.28.3', productionVersion: '2.28.3',
+    })).toEqual({ resume: false });
+  });
+  it('старая система выпустила версию во время gate — нужен refreeze', () => {
+    expect(() => verifyPublish(readyLedger(), {
+      latestBaseTag: 'v2.28.4', productionVersion: '2.28.4',
+    })).toThrow(/refreeze/);
+    expect(() => verifyPublish(readyLedger(), {
+      latestBaseTag: 'v2.28.3', productionVersion: '2.29.0',
+    })).toThrow(/refreeze/);
+  });
+  it('существующий тег того же кандидата — resume', () => {
+    expect(verifyPublish(readyLedger(), {
+      latestBaseTag: 'v2.28.4',
+      productionVersion: '2.28.4',
+      tag: { exists: true, parentSha: sha(9), changelogVersion: '2.28.4' },
+    })).toEqual({ resume: true });
   });
 });
