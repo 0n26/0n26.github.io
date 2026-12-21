@@ -1,7 +1,11 @@
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   assertMonotonic, completeActive, createLedger, enqueueRelease,
-  freezeAccumulation, partitionChanges, renderTrainLedger, transition,
+  evaluateGate, freezeAccumulation, partitionChanges, renderTrainLedger,
+  smokeArtifact, transition,
 } from '../scripts/release-train.mjs';
 
 const sha = (n) => String(n).padStart(40, '0');
@@ -196,5 +200,76 @@ describe('release train: машина состояний и очередь', () 
     expect(text).toContain('Удержан: smoke beta красный');
     expect(text).toContain('возраст 120 мин');
     expect(text).toContain('номер не сгорел');
+  });
+});
+
+describe('release train: финальный gate', () => {
+  const gating = () => transition(frozenLedger(), 'gate-start', { at });
+  const green = {
+    functional: 'pass', artifactSmoke: 'pass', betaSmoke: 'pass',
+    requireLocalE2e: true,
+    localE2e: {
+      result: 'pass', buildId: sha(9), version: '2.28.4',
+      scenarios: ['desktop changelog', 'mobile changelog'],
+    },
+  };
+
+  it('зелёный gate даёт ready-for-release, а не Done', () => {
+    const ledger = evaluateGate(gating(), green, at);
+    expect(ledger.state).toBe('ready-for-release');
+    expect(ledger.tag).toBeNull();
+  });
+
+  it('красный gate удерживает релиз с причинами и без тега', () => {
+    const ledger = evaluateGate(gating(), {
+      ...green, functional: 'fail', betaSmoke: 'fail',
+    }, at);
+    expect(ledger.state).toBe('held');
+    expect(ledger.tag).toBeNull();
+    expect(ledger.candidate).toBe('2.28.4');
+    expect(ledger.holdReason).toContain('функциональные тесты');
+    expect(ledger.holdReason).toContain('smoke beta');
+  });
+
+  it('локальный e2e не по замороженному SHA gate не пропускает', () => {
+    const ledger = evaluateGate(gating(), {
+      ...green,
+      localE2e: { ...green.localE2e, buildId: sha(10) },
+    }, at);
+    expect(ledger.state).toBe('held');
+    expect(ledger.holdReason).toContain('не по замороженному SHA');
+    const noEvidence = evaluateGate(gating(), { ...green, localE2e: null }, at);
+    expect(noEvidence.state).toBe('held');
+  });
+
+  it('smoke артефакта ловит beta-канал, чужой buildId и каталог', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'train-artifact-'));
+    writeFileSync(join(dir, 'release-manifest.json'), JSON.stringify({
+      version: '2.28.4', buildId: sha(9), channel: 'stable',
+    }));
+    writeFileSync(join(dir, 'index.html'),
+      '<meta content="{&quot;version&quot;:&quot;2.28.4&quot;}">');
+    expect(smokeArtifact(dir, { version: '2.28.4', buildId: sha(9) }).ok).toBe(true);
+    writeFileSync(join(dir, 'release-manifest.json'), JSON.stringify({
+      version: '2.28.4', buildId: sha(10), channel: 'beta',
+    }));
+    writeFileSync(join(dir, 'catalog-index.json'), '{}');
+    const bad = smokeArtifact(dir, { version: '2.28.4', buildId: sha(9) });
+    expect(bad.ok).toBe(false);
+    expect(bad.failures.join(' ')).toMatch(/buildId/);
+    expect(bad.failures.join(' ')).toMatch(/канал beta/);
+    expect(bad.failures.join(' ')).toMatch(/catalog-index/);
+  });
+
+  it('workflow поезда только ручной, очередь одна, секретов в gate нет', () => {
+    const workflow = readFileSync(
+      new URL('../.github/workflows/release-train.yml', import.meta.url), 'utf8',
+    );
+    expect(workflow).toContain('workflow_dispatch:');
+    expect(workflow).not.toMatch(/^\s+(push|pull_request|schedule):/m);
+    expect(workflow).toContain('group: release-train');
+    expect(workflow).toContain('cancel-in-progress: false');
+    expect(workflow).not.toContain('secrets.');
+    expect(workflow).toContain('merge-base --is-ancestor');
   });
 });

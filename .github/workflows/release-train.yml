@@ -1,0 +1,200 @@
+name: Release train
+
+# Release train (ADR 0025, этап 3): заморозка кандидата на SHA и
+# финальный gate. Только ручной запуск: switch-over (этап 6) не
+# включён, старая система выпуска на merge действует как раньше, этот
+# workflow сам production не трогает. Публикация (тег и зеркала)
+# добавляется отдельной задачей этапа и тоже только вручную с
+# подтверждением номера.
+#
+# Очередь единая: concurrency-группа release-train без отмены, второй
+# запуск ждёт первый, а не гонится с ним за production.
+
+on:
+  workflow_dispatch:
+    inputs:
+      frozen_sha:
+        description: 'Замороженный SHA (пусто — HEAD main)'
+        required: false
+        type: string
+      base_tag:
+        description: 'Базовый тег для dry-run replay истории (пусто — последний тег)'
+        required: false
+        type: string
+      stage_ready:
+        description: 'Эпик ready for release (триггер готового этапа)'
+        required: false
+        type: boolean
+        default: false
+      e2e_build_id:
+        description: 'BuildId локального браузерного e2e Мии (равен frozen SHA)'
+        required: false
+        type: string
+      e2e_scenarios:
+        description: 'Сценарии локального e2e через запятую'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-train
+  cancel-in-progress: false
+
+jobs:
+  freeze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      candidate: ${{ steps.freeze.outputs.candidate }}
+      frozen_sha: ${{ steps.freeze.outputs.frozen_sha }}
+      base_tag: ${{ steps.freeze.outputs.base_tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: .nvmrc
+      - name: Freeze candidate on SHA
+        id: freeze
+        env:
+          INPUT_SHA: ${{ inputs.frozen_sha }}
+          INPUT_BASE_TAG: ${{ inputs.base_tag }}
+          INPUT_STAGE_READY: ${{ inputs.stage_ready }}
+        run: |
+          set -o pipefail
+          sha="${INPUT_SHA:-$(git rev-parse HEAD)}"
+          # Замораживается только коммит main: набор обязан быть тем
+          # кодом, что проверялся на beta, а не чужим деревом.
+          git merge-base --is-ancestor "$sha" origin/main
+          args=(freeze --sha "$sha" --ledger)
+          [[ -n "$INPUT_BASE_TAG" ]] && args+=(--base-tag "$INPUT_BASE_TAG")
+          [[ "$INPUT_STAGE_READY" == "true" ]] && args+=(--stage-ready)
+          node scripts/release-train.mjs "${args[@]}" > ledger.json
+          node scripts/release-train.mjs render --file ledger.json | tee -a "$GITHUB_STEP_SUMMARY"
+          {
+            echo "candidate=$(jq -r .candidate ledger.json)"
+            echo "frozen_sha=$(jq -r .frozenSha ledger.json)"
+            echo "base_tag=$(jq -r .baseTag ledger.json)"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-ledger-${{ steps.freeze.outputs.candidate }}-${{ steps.freeze.outputs.frozen_sha }}
+          path: ledger.json
+          if-no-files-found: error
+          retention-days: 30
+
+  gate:
+    needs: freeze
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      state: ${{ steps.gate.outputs.state }}
+    steps:
+      # Код gate — замороженный SHA, а не подвижный main: проверки
+      # относятся ровно к набору релиза. Скрипты поезда берутся из
+      # main отдельным checkout, чтобы replay истории не зависел от
+      # возраста замороженного дерева.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.freeze.outputs.frozen_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          path: .release-train
+          persist-credentials: false
+          submodules: false
+          sparse-checkout: scripts
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-ledger-${{ needs.freeze.outputs.candidate }}-${{ needs.freeze.outputs.frozen_sha }}
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Functional tests on frozen SHA
+        id: functional
+        continue-on-error: true
+        run: npm run check
+      - name: Materialize candidate and build artifact once
+        id: build
+        continue-on-error: true
+        env:
+          FROZEN_SHA: ${{ needs.freeze.outputs.frozen_sha }}
+        run: |
+          node .release-train/scripts/release-train.mjs materialize --ledger ledger.json
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct "$FROZEN_SHA") \
+          ANHUB_BUILD_ID="$FROZEN_SHA" npm run build
+          test ! -e dist/catalog-index.json
+      - name: Smoke candidate artifact
+        id: artifact
+        continue-on-error: true
+        env:
+          CANDIDATE: ${{ needs.freeze.outputs.candidate }}
+          FROZEN_SHA: ${{ needs.freeze.outputs.frozen_sha }}
+        run: |
+          node .release-train/scripts/release-train.mjs smoke-artifact \
+            --dir dist --version "$CANDIDATE" --build-id "$FROZEN_SHA"
+      - name: Smoke beta and gateway
+        id: beta
+        continue-on-error: true
+        run: |
+          for url in https://beta.0n26.pages.dev/ https://beta.0n26.pages.dev/changelog \
+            https://anhub-gateway.0n26.workers.dev/health; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$url")
+            echo "$url -> $code"
+            [[ "$code" == 200 ]]
+          done
+      - name: Evaluate final gate
+        id: gate
+        env:
+          FUNCTIONAL: ${{ steps.functional.outcome }}
+          BUILD: ${{ steps.build.outcome }}
+          ARTIFACT: ${{ steps.artifact.outcome }}
+          BETA: ${{ steps.beta.outcome }}
+          E2E_BUILD_ID: ${{ inputs.e2e_build_id }}
+          E2E_SCENARIOS: ${{ inputs.e2e_scenarios }}
+        run: |
+          pass() { [[ "$1" == "success" ]] && echo pass || echo fail; }
+          artifact=pass
+          [[ "$BUILD" == "success" && "$ARTIFACT" == "success" ]] || artifact=fail
+          args=(gate --ledger ledger.json
+            --functional "$(pass "$FUNCTIONAL")"
+            --artifact-smoke "$artifact"
+            --beta-smoke "$(pass "$BETA")")
+          # Локальный e2e обязателен, когда его evidence передано;
+          # чистый dry-run без evidence честно помечается в ledger.
+          if [[ -n "$E2E_BUILD_ID" || -n "$E2E_SCENARIOS" ]]; then
+            args+=(--require-e2e --e2e-build-id "$E2E_BUILD_ID" --e2e-scenarios "$E2E_SCENARIOS")
+          fi
+          set +e
+          node .release-train/scripts/release-train.mjs "${args[@]}" > ledger-gated.json
+          code=$?
+          set -e
+          mv ledger-gated.json ledger.json
+          node .release-train/scripts/release-train.mjs render --file ledger.json | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "state=$(jq -r .state ledger.json)" >> "$GITHUB_OUTPUT"
+          # Красный gate — красный job и удержанный релиз без тега.
+          [[ "$code" == 0 ]]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: release-candidate-${{ needs.freeze.outputs.candidate }}-${{ needs.freeze.outputs.frozen_sha }}
+          path: |
+            dist
+            ledger.json
+          if-no-files-found: warn
+          include-hidden-files: true
+          retention-days: 7
