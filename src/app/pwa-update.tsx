@@ -22,6 +22,7 @@ import {
   heartbeatTabLock,
   parseTabLockRecord,
   safePointBlock,
+  swMessageTimeoutMs,
   tabLockWinner,
   type SafePointSignals,
   type TabLockRecord,
@@ -273,7 +274,7 @@ export async function withLeaderLock(owner: string, fn: () => Promise<void>): Pr
 function postToSw(worker: ServiceWorker, action: string): Promise<PwaSwState | null> {
   return new Promise((resolve) => {
     const channel = new MessageChannel();
-    const timer = window.setTimeout(() => resolve(null), 120_000);
+    const timer = window.setTimeout(() => resolve(null), swMessageTimeoutMs(action));
     channel.port1.onmessage = (event: MessageEvent) => {
       window.clearTimeout(timer);
       resolve((event.data as { state?: PwaSwState | null })?.state ?? null);
@@ -335,9 +336,12 @@ export function PwaUpdatePrompt() {
     navigator.serviceWorker.addEventListener('message', onSwMessage);
 
     const sendToController = async (action: string) => {
-      const worker = navigator.serviceWorker.controller
-        ?? registrationRef.current?.active
-        ?? registrationRef.current?.waiting;
+      // Ожидающий новый роутер важнее контроллера: контроллер может быть
+      // старым SW предыдущей оболочки, который на сообщения не отвечает
+      // и только блокировал бы проверку и применение кнопкой.
+      const worker = registrationRef.current?.waiting
+        ?? navigator.serviceWorker.controller
+        ?? registrationRef.current?.active;
       if (!worker) return null;
       const next = await postToSw(worker, action);
       if (next && alive) setState(next);
@@ -537,7 +541,8 @@ export function PwaUpdatePrompt() {
     let result: PwaSwState | null = null;
     try {
       await withLeaderLock(tabIdRef.current, async () => {
-        const worker = navigator.serviceWorker.controller
+        const worker = registrationRef.current?.waiting
+          ?? navigator.serviceWorker.controller
           ?? registrationRef.current?.active;
         if (!worker) return;
         const next = await postToSw(worker, action);
