@@ -4,6 +4,8 @@ import preact from '@preact/preset-vite';
 import { normalizePath } from 'vite';
 import { defineConfig } from 'vitest/config';
 import { releaseManifestPlugin } from './scripts/release-manifest.mjs';
+// @ts-expect-error -- служебный .mjs без типов, как release-manifest
+import { publicBetaInfo } from './scripts/release-beta.mjs';
 import { API_CONTRACT, SCHEMA_VERSIONS } from './src/app/schemas';
 
 // Зеркальная сборка: dist содержит _redirects для Cloudflare Pages и 404.html
@@ -46,7 +48,8 @@ const betaData = process.env.ANHUB_CHANNEL === 'beta' && process.env.ANHUB_BETA_
   : null;
 // Список «Готовится» отдельным define: его импортирует только ленивая
 // страница changelog, главный чанк несёт лишь подпись кандидата.
-const { items: betaItems = [], ...betaInfo } = betaData ?? {};
+const { items: betaItems = [] } = betaData ?? {};
+const betaInfo = publicBetaInfo(betaData);
 
 export default defineConfig({
   define: {

@@ -93,6 +93,17 @@ export function betaInfo({ baseVersion, changes, current = null, now, buildId = 
   };
 }
 
+/**
+ * Публичная часть beta-данных для бандла: только то, что показывает
+ * интерфейс. Служебные поля накопления (noneCount, maxImpact,
+ * betaNumber) участнику не отдаются даже в исходнике сборки.
+ */
+export function publicBetaInfo(info) {
+  if (!info) return null;
+  const { baseVersion, candidate, label, previousLabel, userCount, buildId } = info;
+  return { baseVersion, candidate, label, previousLabel, userCount, buildId };
+}
+
 // Бюджет сборок Pages бесплатного плана — 500 в месяц; предупреждение
 // при 400 считает preview-deploy в ci.yml инлайн, потому что в job с
 // секретами checkout нет. Здесь только расчёт кандидата.
