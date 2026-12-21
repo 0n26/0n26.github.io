@@ -11,6 +11,9 @@ import {
   PWA_REQUIRED_PACKAGES,
   applyPending,
   canAcquireTabLock,
+  heartbeatTabLock,
+  parseTabLockRecord,
+  tabLockWinner,
   confirmBoot,
   downloadProgress,
   emptyPointer,
@@ -204,10 +207,41 @@ describe('pwa-core: безопасная точка и multi-tab', () => {
 
   it('fallback-lock: одна вкладка-лидер, просроченный lock перехватывается', () => {
     const now = 100_000;
+    const alive = { owner: 'tab-a', startedAt: now - 1000, expiresAt: now + 1000 };
     expect(canAcquireTabLock(null, 'tab-a', now)).toBe(true);
-    expect(canAcquireTabLock({ owner: 'tab-a', expiresAt: now + 1000 }, 'tab-a', now)).toBe(true);
-    expect(canAcquireTabLock({ owner: 'tab-a', expiresAt: now + 1000 }, 'tab-b', now)).toBe(false);
-    expect(canAcquireTabLock({ owner: 'tab-a', expiresAt: now - 1 }, 'tab-b', now)).toBe(true);
+    expect(canAcquireTabLock(alive, 'tab-a', now)).toBe(true);
+    expect(canAcquireTabLock(alive, 'tab-b', now)).toBe(false);
+    expect(canAcquireTabLock({ ...alive, expiresAt: now - 1 }, 'tab-b', now)).toBe(true);
+  });
+
+  it('выборы fallback-lock: одновременный захват даёт одного лидера', () => {
+    const now = 100_000;
+    const a = { owner: 'tab-a', startedAt: now, expiresAt: now + 30_000 };
+    const b = { owner: 'tab-b', startedAt: now, expiresAt: now + 30_000 };
+    // Одинаковое время старта: детерминированный победитель по owner,
+    // обе вкладки вычисляют одного и того же.
+    expect(tabLockWinner([a, b], now)?.owner).toBe('tab-a');
+    expect(tabLockWinner([b, a], now)?.owner).toBe('tab-a');
+    // Более ранняя запись побеждает независимо от порядка чтения.
+    const earlier = { ...b, startedAt: now - 10 };
+    expect(tabLockWinner([a, earlier], now)?.owner).toBe('tab-b');
+    // Просроченные записи в выборах не участвуют.
+    expect(tabLockWinner([{ ...a, expiresAt: now - 1 }, b], now)?.owner).toBe('tab-b');
+    expect(tabLockWinner([null, { ...a, expiresAt: now - 1 }], now)).toBeNull();
+  });
+
+  it('heartbeat продлевает только свой lock, запись старой версии читается', () => {
+    const now = 100_000;
+    const own = { owner: 'tab-a', startedAt: now - 5000, expiresAt: now + 1000 };
+    expect(heartbeatTabLock(own, 'tab-a', now))
+      .toEqual({ ...own, expiresAt: now + 30_000 });
+    expect(heartbeatTabLock(own, 'tab-b', now)).toBeNull();
+    expect(heartbeatTabLock(null, 'tab-a', now)).toBeNull();
+    // Запись предыдущей версии без startedAt.
+    expect(parseTabLockRecord('{"owner":"tab-a","expiresAt":130000}'))
+      .toEqual({ owner: 'tab-a', startedAt: 100_000, expiresAt: 130_000 });
+    expect(parseTabLockRecord('{"owner":42}')).toBeNull();
+    expect(parseTabLockRecord('not json')).toBeNull();
   });
 
   it('размер дельты и прогресс для prompt', () => {
