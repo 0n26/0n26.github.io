@@ -223,7 +223,11 @@ jobs:
             base=$1
             for attempt in 1 2 3 4 5 6; do
               html=$(curl -s "$base/") && asset=$(grep -o 'assets/index-[^"]*\.js' <<<"$html" | head -1)
-              if [[ -n "$asset" ]] && curl -s "$base/$asset" | grep -q "AnHub $version"; then
+              # Подпись версии в минифицированном чанке собирается из частей
+              # ("AnHub " + версия), цельной строки там нет. Версию честно
+              # подтверждает identity-meta активной сборки в index.html.
+              if [[ -n "$asset" ]] && grep -qF "&quot;version&quot;:&quot;$version&quot;" <<<"$html" \
+                && curl -sf -o /dev/null "$base/$asset"; then
                 echo "$base OK ($asset, AnHub $version)"
                 return 0
               fi
