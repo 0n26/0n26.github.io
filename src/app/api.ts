@@ -4,6 +4,8 @@
 // вкладки и браузера в пределах серверного срока (30 дней, SESSION_TTL_MS
 // на backend), чистится при выходе и при 401. Кук нет, токен — Bearer.
 
+import { CLIENT_POLICY_EVENT, clientIdentityHeaders } from './client-identity';
+
 export const SESSION_KEY = 'anhub.session';
 export const SESSION_EVENT = 'anhub:session';
 const SHIKIMORI_RETURN_KEY = 'anhub.shikimoriReturnTo';
@@ -60,12 +62,15 @@ export interface Session {
 export class ApiError extends Error {
   readonly code: string;
   readonly status: number;
+  /** Вложенная политика из структурированного 426, если backend её прислал. */
+  readonly clientPolicy: unknown;
 
-  constructor(code: string, message: string, status = 0) {
+  constructor(code: string, message: string, status = 0, clientPolicy: unknown = null) {
     super(message);
     this.name = 'ApiError';
     this.code = code;
     this.status = status;
+    this.clientPolicy = clientPolicy;
   }
 }
 
@@ -197,7 +202,13 @@ interface RequestOptions {
 
 /** Общий запрос к Gateway; каталог и админка этапа 3 ходят через него же. */
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const headers: Record<string, string> = { accept: 'application/json' };
+  // Идентичность активной сборки отдельными заголовками на каждый запрос
+  // gateway: backend policy и 426 работают и до входа, Authorization
+  // остаётся чистым Bearer.
+  const headers: Record<string, string> = {
+    accept: 'application/json',
+    ...clientIdentityHeaders(),
+  };
   if (options.body !== undefined) headers['content-type'] = 'application/json';
   if (options.auth) {
     const token = getSession()?.sessionToken;
@@ -229,10 +240,21 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   if (!response.ok) {
     if (response.status === 401 && options.auth) clearSession();
     const err = (data as { error?: { code?: unknown; message?: unknown } } | null)?.error;
+    const clientPolicy = (data as { clientPolicy?: unknown } | null)?.clientPolicy ?? null;
+    if (response.status === 426 && clientPolicy) {
+      // Менеджер версий (ленивый чанк) покажет force-экран в безопасной
+      // точке; сам запрос честно падает с кодом обновления.
+      try {
+        window.dispatchEvent(new CustomEvent(CLIENT_POLICY_EVENT, { detail: clientPolicy }));
+      } catch {
+        /* вне браузера событие не нужно */
+      }
+    }
     throw new ApiError(
       typeof err?.code === 'string' ? err.code : 'http_error',
       typeof err?.message === 'string' ? err.message : `Сервер ответил ${response.status}`,
       response.status,
+      clientPolicy,
     );
   }
   return data as T;
@@ -276,8 +298,14 @@ export async function logout(): Promise<void> {
   } catch {
     // Сервер мог не услышать, но локальный выход всё равно происходит.
   } finally {
-    // Локально выходим в любом случае: токен не должен оставаться в браузере.
-    clearSession();
+    // Локально выходим в любом случае: токен и личные данные не должны
+    // оставаться в браузере; каталог и пакеты PWA сохраняются.
+    try {
+      const { clearPersonalData } = await import('./personal-data');
+      await clearPersonalData();
+    } catch {
+      clearSession();
+    }
   }
 }
 

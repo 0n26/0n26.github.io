@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildReleaseManifest,
   classifyBundle,
+  injectClientIdentity,
   PUBLIC_CORE_ASSETS,
   sha256Hex,
 } from '../scripts/release-manifest.mjs';
@@ -89,6 +90,16 @@ describe('release manifest', () => {
     expect(manifest.packages.player.required).toBe(false);
     expect(manifest.packages.scene3d.required).toBe(false);
     expect(manifest.packages.fonts.size).toBe(4);
+  });
+
+  it('встраивает identity активной генерации в index один раз', () => {
+    const html = '<html><head><title>AnHub</title></head><body></body></html>';
+    const manifest = manifestWith({ buildId: 'build-old' });
+    const injected = injectClientIdentity(html, manifest);
+    expect(injected).toContain('name="anhub-client-identity"');
+    expect(injected).toContain('&quot;buildId&quot;:&quot;build-old&quot;');
+    expect(injected).toContain('&quot;channel&quot;:&quot;beta&quot;');
+    expect(injectClientIdentity(injected, manifest)).toBe(injected);
   });
 
   it('buildId детерминирован без CI и уважает явный', () => {

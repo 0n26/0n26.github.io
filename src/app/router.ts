@@ -28,6 +28,7 @@ export const routes = [
   { path: '/admin/queue', title: 'Очередь матчинга — Админка AnHub', label: 'Очередь' },
   { path: '/admin/people', title: 'Люди — Админка AnHub', label: 'Люди' },
   { path: '/admin/reports', title: 'Жалобы — Админка AnHub', label: 'Жалобы' },
+  { path: '/admin/versions', title: 'Версии — Админка AnHub', label: 'Версии' },
   { path: '/admin/system', title: 'Система — Админка AnHub', label: 'Система' },
   { path: '/admin/analytics', title: 'Обзор — Админка AnHub', label: 'Обзор' },
 ] as const;

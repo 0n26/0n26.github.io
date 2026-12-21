@@ -23,6 +23,7 @@ describe('router', () => {
     expect(matchRoute('/admin/catalog')).toBe('/admin/catalog');
     expect(matchRoute('/admin/people')).toBe('/admin/people');
     expect(matchRoute('/admin/system')).toBe('/admin/system');
+    expect(matchRoute('/admin/versions')).toBe('/admin/versions');
     expect(matchRoute('/admin/queue')).toBe('/admin/queue');
     expect(matchRoute('/admin')).toBe('/admin');
     expect(matchRoute('/feed')).toBe('/feed');

@@ -20,6 +20,8 @@
 //   очередь матчинга — существующие /api/admin/match-queue* (см. catalog.ts)
 //   POST   /api/admin/catalog/rebuild developer (пересборка снимка каталога)
 //   GET    /api/admin/storage         developer, admin (free-лимиты Cloudflare)
+//   GET    /api/admin/client-versions developer, admin (policy/агрегаты версий)
+//   PUT    /api/admin/client-policy   developer, admin (аудит + revision)
 //
 // Все admin-ответы: { generatedAt, viewerRole, unavailableBlocks, gaps, ... }.
 // Overview: catalog { snapshot, completeness, voices { distinct,
@@ -62,7 +64,7 @@ export function roleLabel(role: unknown): string {
 
 // --- разделы и матрица видимости ---
 
-export type AdminSectionId = 'overview' | 'catalog' | 'matching' | 'people' | 'reports' | 'system';
+export type AdminSectionId = 'overview' | 'catalog' | 'matching' | 'people' | 'reports' | 'versions' | 'system';
 
 export interface AdminSection {
   id: AdminSectionId;
@@ -97,6 +99,11 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     id: 'reports', path: '/admin/reports', label: 'Жалобы',
     description: 'Жалобы участников на отзывы и комментарии: отклонить или удалить контент.',
     roles: ['developer', 'admin', 'moderator'],
+  },
+  {
+    id: 'versions', path: '/admin/versions', label: 'Версии',
+    description: 'Политика обновлений, распределение сборок, ошибки и зеркала.',
+    roles: ['developer', 'admin'],
   },
   {
     id: 'system', path: '/admin/system', label: 'Система',
