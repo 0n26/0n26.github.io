@@ -443,6 +443,19 @@ export function heartbeatTabLock(
   return { ...current, expiresAt: now + PWA_TAB_LOCK_TTL_MS };
 }
 
+/**
+ * Таймаут ответа SW по действию. Служебные get-state/boot-ok и переворот
+ * указателя apply/rollback обязаны отвечать быстро: старый service
+ * worker предыдущей оболочки на сообщения не отвечает вовсе, и ожидание
+ * в 120 секунд блокировало применение нового роутера кнопкой и вешало
+ * настройки приложения. Длинный таймаут — только скачиванию staging.
+ */
+export function swMessageTimeoutMs(action: string): number {
+  if (action === 'get-state' || action === 'boot-ok') return 3_000;
+  if (action === 'apply' || action === 'rollback') return 10_000;
+  return 120_000;
+}
+
 export const PWA_TAB_LOCK_KEY = STORAGE_KEYS.tabLock;
 export const PWA_TAB_LOCK_TTL_MS = 30_000;
 /** Окно выборов fallback-lock: intent-ы одновременных вкладок видны всем. */

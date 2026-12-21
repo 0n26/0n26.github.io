@@ -26,6 +26,7 @@ import {
   registerBootAttempt,
   rollbackPointer,
   safePointBlock,
+  swMessageTimeoutMs,
   validateReleaseManifest,
   verifyAssetBytes,
   type ReleaseManifest,
@@ -242,6 +243,17 @@ describe('pwa-core: безопасная точка и multi-tab', () => {
       .toEqual({ owner: 'tab-a', startedAt: 100_000, expiresAt: 130_000 });
     expect(parseTabLockRecord('{"owner":42}')).toBeNull();
     expect(parseTabLockRecord('not json')).toBeNull();
+  });
+
+  it('таймауты SW: старый контроллер не блокирует применение и настройки', () => {
+    expect(swMessageTimeoutMs('get-state')).toBe(3_000);
+    expect(swMessageTimeoutMs('boot-ok')).toBe(3_000);
+    expect(swMessageTimeoutMs('apply')).toBe(10_000);
+    expect(swMessageTimeoutMs('rollback')).toBe(10_000);
+    // Скачивание staging честно ждём долго.
+    expect(swMessageTimeoutMs('check')).toBe(120_000);
+    expect(swMessageTimeoutMs('repair')).toBe(120_000);
+    expect(swMessageTimeoutMs('reset-shell')).toBe(120_000);
   });
 
   it('размер дельты и прогресс для prompt', () => {

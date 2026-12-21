@@ -8,7 +8,8 @@
 // src/app/pwa-update.tsx, он подгружается динамически по действию.
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import {
-  formatBytes, validateReleaseManifest, type ReleaseManifest,
+  formatBytes, swMessageTimeoutMs, validateReleaseManifest,
+  type ReleaseManifest,
 } from '../app/pwa-core';
 import {
   catalogTimeLabel, channelLabel, classifyCache, summarizePackages,
@@ -43,15 +44,21 @@ interface CatalogInfo {
   total: number | null;
 }
 
-function postToSw(action: string): Promise<SwState | null> {
+async function postToSw(action: string): Promise<SwState | null> {
+  // Ожидающий новый роутер важнее контроллера: контроллер может быть
+  // старым SW предыдущей оболочки без ответов на сообщения, настройки
+  // на нём не должны висеть.
+  const registration = await navigator.serviceWorker
+    ?.getRegistration().catch(() => undefined);
+  const worker = registration?.waiting
+    ?? navigator.serviceWorker?.controller
+    ?? registration?.active;
+  if (!worker) return null;
   return new Promise((resolve) => {
-    const worker = navigator.serviceWorker?.controller;
-    if (!worker) {
-      resolve(null);
-      return;
-    }
     const channel = new MessageChannel();
-    const timer = window.setTimeout(() => resolve(null), 120_000);
+    const timer = window.setTimeout(
+      () => resolve(null), swMessageTimeoutMs(action),
+    );
     channel.port1.onmessage = (event: MessageEvent) => {
       window.clearTimeout(timer);
       resolve((event.data as { state?: SwState | null })?.state ?? null);
