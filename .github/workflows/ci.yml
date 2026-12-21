@@ -216,6 +216,9 @@ jobs:
         env:
           # Канал release manifest: preview-сборка — beta, зеркала stable.
           ANHUB_CHANNEL: beta
+          # BuildId beta — head PR, а не merge-коммит события: подпись
+          # кандидата и манифест обязаны называть одну и ту же сборку.
+          ANHUB_BUILD_ID: ${{ github.event.pull_request.head.sha }}
         run: |
           npm run build:cloudflare
           test ! -e .cloudflare-dist/404.html

@@ -15,6 +15,8 @@ export interface BetaInfo {
   candidate: string | null;
   /** Подпись вида 2.27.0-beta.3; null — кандидата пока нет. */
   label: string | null;
+  /** Прежняя подпись, если рост impact пересчитал номер кандидата. */
+  previousLabel: string | null;
   betaNumber: number;
   userCount: number;
   noneCount: number;
@@ -26,4 +28,6 @@ export const APP_VERSION = __ANHUB_VERSION__;
 /** Данные beta-кандидата; в production-сборке всегда null. */
 export const BETA_INFO: BetaInfo | null = __ANHUB_BETA_INFO__;
 /** Подпись версии в интерфейсе: на beta — кандидат, иначе релиз. */
-export const APP_VERSION_LABEL = `AnHub ${BETA_INFO?.label ?? APP_VERSION}`;
+export const APP_VERSION_LABEL = BETA_INFO?.label
+  ? `AnHub ${BETA_INFO.label}${BETA_INFO.buildId ? ` · ${BETA_INFO.buildId.slice(0, 7)}` : ''}`
+  : `AnHub ${APP_VERSION}`;
