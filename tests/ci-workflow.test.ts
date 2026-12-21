@@ -91,6 +91,18 @@ describe('CI: только функциональные проверки', () =>
     );
   });
 
+  it('зеркала: одна сборка, детерминированный builtAt, smoke сравнивает манифесты', () => {
+    const pages = workflowText().find(({ name }) => name === 'pages.yml')!.text;
+    // Обе сборки зеркал получают один buildId и epoch коммита релиза:
+    // манифесты обязаны совпасть байт-в-байт, а не только версией.
+    expect(pages.match(/ANHUB_BUILD_ID: \$\{\{ needs\.release\.outputs\.sha \}\}/g))
+      .toHaveLength(2);
+    expect(pages.match(/SOURCE_DATE_EPOCH: \$\{\{ needs\.release\.outputs\.epoch \}\}/g))
+      .toHaveLength(2);
+    expect(pages).toContain('cmp -s /tmp/manifest-pages.json /tmp/manifest-github.json');
+    expect(pages).toContain('mirror manifests identical');
+  });
+
   it('vitest берёт только функциональные тесты, e2e-скрипты вне прогона', () => {
     const config = readFileSync(join(root, 'vite.config.ts'), 'utf8');
     expect(config).toContain("include: ['tests/**/*.test.{ts,mjs}']");
