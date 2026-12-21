@@ -102,7 +102,7 @@ Vite + Preact + TypeScript, Chakra UI 3 и Video.js React через `preact/com
 - `src/theme/` — дизайн-токены и семантические токены Chakra, темы светлая/тёмная/системная
   (класс `.dark` на `<html>`, выбор в `localStorage`).
 - `src/ui/Scene3D.tsx` — 3D-сцена входа и «О проекте», только динамическим импортом;
-  WebGPURenderer с откатом WebGL2; чанк не качается при reduced motion, Save-Data, медленной сети и слабом устройстве (гейтинг в `LazyScene.tsx`), остаётся градиентный fallback, контейнер сцены `aria-hidden`. Админка, профиль, участники, вход, About и changelog — ленивые маршруты (`src/app/lazy-pages.tsx`), главный чанк в бюджете 150 KiB gzip.
+  WebGPURenderer с откатом WebGL2; чанк не качается при reduced motion, Save-Data, медленной сети и слабом устройстве (гейтинг в `LazyScene.tsx`), остаётся градиентный fallback, контейнер сцены `aria-hidden`. Админка, профиль, участники, вход, About и changelog — ленивые маршруты (`src/app/lazy-pages.tsx`), главный чанк в бюджете 150 KiB gzip-9 (153600 байт; сторож `scripts/check-main-chunk.mjs` в `npm run build`, проверяет только index-чанк, плеер/3D этим лимитом не сторожтся). Оболочка и страница тайтла импортируют из тяжёлых клиентов только лёгкие модули `src/app/admin-home.ts` (роль+домашний раздел), `display-name.ts`, `list-entry.ts` (запись списка) и `economy-header.ts` (баланс шапки): импорт `admin.ts`/`social.ts`/`economy.ts` из главного графа поднимает весь клиент в главный чанк как общий с ленивыми разделами.
 - `src/ui/player/` — встроенный плеер полностью на компонентах Video.js
   React 10.10 (`VideoPlayer`/`videoFeatures`, `Container`, `Controls`, кнопки,
   `TimeSlider`, `VolumePopover`, `Menu` с подменю и radio-группами

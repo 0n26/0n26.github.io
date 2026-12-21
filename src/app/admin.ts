@@ -36,7 +36,7 @@
 // backend сохраняется нулём.
 import {
   ApiError, apiRequest, friendlyError,
-  type Invite, type Role, type ShikimoriAccount,
+  type Invite, type ShikimoriAccount,
 } from './api';
 import type {
   AdminAnalytics, AnalyticsProviderRow, CatalogAnalytics, CatalogCompleteness, Count,
@@ -44,7 +44,8 @@ import type {
 
 export type { Count };
 
-export type { Role };
+export { adminHomePath, normalizeRole, type Role } from './admin-home';
+import { normalizeRole, type Role } from './admin-home';
 
 export const ROLES: readonly Role[] = ['developer', 'admin', 'moderator', 'member'];
 
@@ -54,13 +55,6 @@ export const ROLE_LABELS: Record<Role, string> = {
   moderator: 'Модератор',
   member: 'Участник',
 };
-
-/** Неизвестная/легаси роль ('user' и мусор) безопасно считается member. */
-export function normalizeRole(value: unknown): Role {
-  return value === 'developer' || value === 'admin' || value === 'moderator'
-    ? value
-    : 'member';
-}
 
 export function roleLabel(role: unknown): string {
   return ROLE_LABELS[normalizeRole(role)];
@@ -124,11 +118,6 @@ export function visibleAdminSections(role: unknown): AdminSection[] {
 
 export function canAccessAdminSection(role: unknown, id: AdminSectionId): boolean {
   return adminSection(id).roles.includes(normalizeRole(role));
-}
-
-/** Домашний раздел админки для роли; null — админки для роли нет (member). */
-export function adminHomePath(role: unknown): string | null {
-  return visibleAdminSections(role)[0]?.path ?? null;
 }
 
 /** Приглашения выпускают и отзывают только developer/admin. */

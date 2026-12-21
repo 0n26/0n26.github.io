@@ -23,7 +23,7 @@
   "name": "0n26.github.io",
   "private": true,
   "scripts": {
-    "build": "vite build",
+    "build": "vite build && node scripts/check-main-chunk.mjs",
     "check": "npm run typecheck && npm test && npm run build",
     "dev": "vite",
     "preview": "vite preview",

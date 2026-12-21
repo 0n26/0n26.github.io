@@ -6,7 +6,7 @@ import { setThemeChoice, subscribeThemeChoice } from './settings';
 import { APP_VERSION_LABEL } from './version';
 import { handleLinkClick, matchRoute, navigate, parseAnimeId, parseMemberId, titleFor, type RoutePath } from './router';
 import { SESSION_EVENT, SESSION_KEY, getSession, logout, me, type User } from './api';
-import { adminHomePath } from './admin';
+import { adminHomePath } from './admin-home';
 import { AppMenu } from '../ui/overlays/Menu';
 import { AppDrawer } from '../ui/overlays/Drawer';
 import { CatalogPage } from '../pages/Catalog';
@@ -23,8 +23,8 @@ import {
 import {
   CARD_DROP_EVENT, ECONOMY_EVENT, fetchEconomyMe, formatPoints, rarityLabel,
   type DroppedCard,
-} from './economy';
-import { displayNameOf } from './social';
+} from './economy-header';
+import { displayNameOf } from './display-name';
 import { OfflineBanner } from '../ui/OfflineBanner';
 import { MobileNav } from '../ui/MobileNav';
 import { InstallPrompt } from '../ui/InstallPrompt';

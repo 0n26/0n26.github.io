@@ -37,8 +37,8 @@
 // snake_case, author/user вместо actor, helpfulCount вместо helpful.count.
 // Битые записи отбрасываются, а не роняют страницу.
 import { apiRequest, friendlyError, type Role } from './api';
-import { normalizeRole } from './admin';
-import { listStatusLabel } from './social';
+import { normalizeRole } from './admin-home';
+import { listStatusLabel } from './list-entry';
 import { shopItemLabel } from './economy';
 
 export interface CommunityActor {
