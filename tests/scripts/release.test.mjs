@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
-import { nextVersion, publicChangelogText, snapshot } from '../../scripts/release.mjs';
+import { materializedChangelog, nextVersion, publicChangelogText, releaseEntry, snapshot } from '../../scripts/release.mjs';
 
 const repository = 'example/site';
 
@@ -15,8 +15,36 @@ it.each([
   ['docs!: удалить старый интерфейс', '', '1.0.0'],
   ['fix: изменить формат', 'BREAKING CHANGE: старый формат не поддерживается', '1.0.0'],
   ['docs: обновить правила', '', '0.6.0'],
+  // Trailer impact — источник правды, а не тип заголовка.
+  ['fix(release): внутренняя механика', 'Release-Impact: none', '0.6.0'],
+  ['ci(release): пользовательская возможность', 'Release-Impact: minor', '0.7.0'],
+  ['feat: полировка', 'Release-Impact: patch', '0.6.1'],
+  ['feat(release): внутренняя механика', 'Release-Impact: none', '0.6.0'],
+  ['ci(release): механика выпуска', '', '0.6.0'],
+  ['test(release): регрессии выпуска', '', '0.6.0'],
 ])('calculates the version for %s', (title, body, version) => {
   expect(nextVersion('0.6.0', title, body)).toBe(version);
+});
+
+it('one entry per release: none changes excluded, text only from «Изменения»', () => {
+  const entry = releaseEntry(repository, '0.6.0', '0.7.0', '2026-12-22', [
+    { title: 'feat(release): внутренняя механика', number: 31, sha: 'a'.repeat(40),
+      body: '## Изменения\n\nНет пользовательских изменений.\n\nRelease-Impact: none' },
+    { title: 'docs: правила выпуска', number: 32, sha: 'b'.repeat(40),
+      body: '## Изменения\n\nСлужебный текст документации.' },
+    { title: 'ci: новая возможность участникам', number: 33, sha: 'c'.repeat(40),
+      body: '## Изменения\n\n- Участникам доступна новая возможность.\n\n## Проверка\n\nСлужебно.\n\nRelease-Impact: minor' },
+  ]);
+  expect(entry.match(/^## /gm)).toHaveLength(1);
+  expect(entry).toContain('Участникам доступна новая возможность.');
+  expect(entry).not.toMatch(/внутренняя механика|Служебный текст|Служебно|Нет пользовательских/);
+});
+
+it('materialize keeps reviewed same-version history, otherwise tag history', () => {
+  const reviewed = '# Changelog\n\n## [2.28.3](x) (2026-12-21)\n\nЧистая запись.\n';
+  const tagged = '# Changelog\n\n## [2.28.3](x) (2026-12-21)\n\nСлужебная механика.\n';
+  expect(materializedChangelog('2.28.3', reviewed, tagged)).toBe(reviewed);
+  expect(materializedChangelog('2.28.3', '# Changelog\n\n## [2.28.0](x)\n', tagged)).toBe(tagged);
 });
 
 it('keeps only user-facing text in public changelog notes', () => {
@@ -101,6 +129,8 @@ esac
     const notes = readFileSync(join(temp, 'v0.8.0.md'), 'utf8');
     expect(notes).toContain('https://github.com/example/site/pull/22');
     expect(notes).toContain('Похожее в карточке.');
+    // Заголовок коммита дословно в запись не идёт и секцию не дублирует.
+    expect(notes).not.toContain('выдача из форка');
     expect(notes).not.toContain('https://github.com/example/site/pull/20');
     expect(notes).not.toContain(`/commit/${refactor}`);
     expect(notes).not.toContain('Общий каталог не знает об API источников.');
@@ -110,13 +140,29 @@ esac
     expect(patchNotes).toContain('https://github.com/example/site/pull/24');
     expect(patchNotes).not.toContain('разделить адаптеры');
 
+    // Внутренний fix с impact none версию и запись не создаёт, а
+    // служебный тип с override minor выпускает minor одной записью
+    // из секции «Изменения».
+    commit('fix(release): внутренняя механика (#26)',
+      '## Изменения\n\nНет пользовательских изменений.\n\nRelease-Impact: none', '--allow-empty');
+    commit('ci(release): пользовательская возможность (#27)',
+      '## Изменения\n\n- Новая возможность для участников.\n\nRelease-Impact: minor', '--allow-empty');
+    release('publish');
+    git('fetch', '--quiet', '--tags', 'origin');
+    expect(git('tag', '--list', 'v0.8.2')).toBe('');
+    const minorNotes = readFileSync(join(temp, 'v0.9.0.md'), 'utf8');
+    expect(minorNotes).toContain('Новая возможность для участников.');
+    expect(minorNotes).not.toContain('внутренняя механика');
+    expect(minorNotes).not.toContain('пользовательская возможность (#27)');
+    expect(minorNotes).not.toContain('Нет пользовательских изменений');
+
     put('package.json', '{"name":"site","version":"0.7.0","description":"new docs"}\n');
     put('package-lock.json', '{"version":"0.7.0","packages":{"":{"version":"0.7.0"},"node_modules/added":{"version":"1.0.0"}}}\n');
     git('add', 'package.json', 'package-lock.json');
     commit('docs: документация (#25)', '');
     release('publish');
-    expect(readFileSync(join(temp, 'published'), 'utf8')).toBe('v0.8.0\nv0.8.1\n');
-    expect(readFileSync(output, 'utf8')).toBe('tag=v0.8.1\ntag=v0.8.1\n');
+    expect(readFileSync(join(temp, 'published'), 'utf8')).toBe('v0.8.0\nv0.8.1\nv0.9.0\n');
+    expect(readFileSync(output, 'utf8')).toBe('tag=v0.8.1\ntag=v0.9.0\ntag=v0.9.0\n');
 
     release('materialize', 'v0.8.1');
     const json = (file) => JSON.parse(readFileSync(join(cwd, file), 'utf8'));
