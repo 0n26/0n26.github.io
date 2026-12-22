@@ -22,6 +22,8 @@ export interface ListEntryPatch {
   score?: number | null;
 }
 
+export const LIST_PROGRESS_EVENT = 'anhub:list-progress';
+
 export const LIST_STATUSES: readonly ListStatus[] = [
   'watching', 'planned', 'completed', 'on_hold', 'dropped',
 ];
@@ -201,3 +203,21 @@ export async function deleteMyListEntry(shikimoriId: number): Promise<void> {
   await apiRequest(`/api/me/lists/${shikimoriId}`, { method: 'DELETE', auth: true });
 }
 
+
+/** Сигнал плеера: серия реально просмотрена не меньше чем на 85%. */
+export async function reportPlayerProgress(
+  shikimoriId: number,
+  episode: number,
+  totalEpisodes: number | null,
+  watchedRatio: number,
+): Promise<ListEntry | null> {
+  const data = await apiRequest<unknown>(`/api/me/lists/${shikimoriId}/progress`, {
+    method: 'POST', auth: true, body: { episode, totalEpisodes, watchedRatio },
+  });
+  const root = asRecord(data);
+  const entry = normalizeListEntry(root.entry ?? data);
+  if (entry) {
+    window.dispatchEvent(new CustomEvent<ListEntry>(LIST_PROGRESS_EVENT, { detail: entry }));
+  }
+  return entry;
+}

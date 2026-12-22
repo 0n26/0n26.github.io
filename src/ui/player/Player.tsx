@@ -46,6 +46,9 @@ import {
   loadPlayerSettings, savePlayerSettings, type PlayerSettings,
 } from '../../app/settings';
 import { maybeDropCheck } from '../../app/drop-check';
+import { getSession } from '../../app/api';
+import { reportPlayerProgress } from '../../app/list-entry';
+import { WatchCoverage } from './progress';
 import { episodeForVoice, nextFallback, playableStreams } from './streams';
 import {
   currentConnection, HLS_BUFFER_CONFIG, initialQualityCap, initialStream,
@@ -76,6 +79,8 @@ interface Props {
   title: string;
   posterUrl: string | null;
   voices: Voice[];
+  /** Общее число серий вышедшего тайтла; у онгоинга null. */
+  episodesTotal?: number | null;
   /** Кадры аниме для заставки до первого старта; нет кадров — обложка. */
   screenshots?: string[];
 }
@@ -90,7 +95,7 @@ export const NOTICE_TIMEOUT_MS = 5000;
 export const SKIP_BUTTON_TIMEOUT_MS = 8000;
 
 export function Player({
-  shikimoriId, title, posterUrl, voices: rawVoices, screenshots,
+  shikimoriId, title, posterUrl, voices: rawVoices, screenshots, episodesTotal = null,
 }: Props) {
   const voices = useMemo(() => dedupeVoices(rawVoices), [rawVoices]);
   // В плеере всегда название озвучки: студия канонично, команда как есть,
@@ -254,6 +259,42 @@ export function Player({
   });
   const lastSaved = useRef(initialSeconds);
   const wasPlaying = useRef(false);
+  const coverageByEpisode = useRef(new Map<number, WatchCoverage>());
+  const progressReported = useRef(new Set<number>());
+  const progressInFlight = useRef(new Set<number>());
+  const progressLastAttempt = useRef(new Map<number, number>());
+
+  const coverageFor = (forEpisode: number, seedSeconds = 0) => {
+    let coverage = coverageByEpisode.current.get(forEpisode);
+    if (!coverage) {
+      coverage = new WatchCoverage();
+      if (seedSeconds > 0) coverage.seed(seedSeconds);
+      coverageByEpisode.current.set(forEpisode, coverage);
+    }
+    return coverage;
+  };
+
+  const maybeReportProgress = (forEpisode: number, duration: number) => {
+    if (!getSession() || progressReported.current.has(forEpisode)
+      || progressInFlight.current.has(forEpisode)) return;
+    const coverage = coverageFor(forEpisode);
+    const ratio = coverage.ratio(duration);
+    if (!coverage.reached(duration)) return;
+    const now = performance.now();
+    if (now - (progressLastAttempt.current.get(forEpisode) ?? 0) < 15_000) return;
+    progressLastAttempt.current.set(forEpisode, now);
+    progressInFlight.current.add(forEpisode);
+    void reportPlayerProgress(shikimoriId, forEpisode, episodesTotal, ratio)
+      .then(() => {
+        progressReported.current.add(forEpisode);
+        maybeDropCheck(shikimoriId, forEpisode);
+      })
+      .catch(() => {
+        // Просмотр важнее сигнала: повторим позже по timeupdate/ended,
+        // серверный прогресс монотонный и идемпотентный.
+      })
+      .finally(() => progressInFlight.current.delete(forEpisode));
+  };
 
   const displayVoice = displayVoices.find((v) => v.id === voiceId) ?? null;
   const episodeTitle = episodes?.find((e) => e.number === episode)?.title ?? null;
@@ -263,9 +304,6 @@ export function Player({
   const nextEpisode = episodes?.find((e) => e.number > episode) ?? null;
 
   const persist = (seconds: number, duration: number | null) => {
-    // Дроп карточки: одна проверка на серию за сессию (дедуп в economy.ts),
-    // только когда серию реально смотрели, ошибки молча.
-    if (seconds >= 20) maybeDropCheck(shikimoriId, episodeRef.current);
     saveWatchPosition({
       shikimoriId,
       voiceId: voiceRef.current,
@@ -325,6 +363,7 @@ export function Player({
   ) => {
     const seq = ++requestSeq.current;
     setPhase('loading');
+    coverageFor(nextEpisode, seconds);
     pendingSeek.current = { seconds, playing };
     try {
       const cacheKey = streamCacheKey(nextVoiceId, nextEpisode);
@@ -426,6 +465,7 @@ export function Player({
         const key = `${episodeRef.current}:${segment.kind}:${segment.start}`;
         if (!autoSkippedRef.current.has(key)) {
           autoSkippedRef.current.add(key);
+          coverageFor(episodeRef.current).seek(segment.end, performance.now());
           video.currentTime = Math.min(
             segment.end,
             Number.isFinite(video.duration) ? video.duration : segment.end,
@@ -480,6 +520,7 @@ export function Player({
     autoSkippedRef.current.add(key);
     dismissedSkipRef.current.add(key);
     setSkipVisible(false);
+    coverageFor(episodeRef.current).seek(activeSkip.end, performance.now());
     video.currentTime = Math.min(
       activeSkip.end,
       Number.isFinite(video.duration) ? video.duration : activeSkip.end,
@@ -661,7 +702,18 @@ export function Player({
       }
     };
     const onEnded = () => {
-      maybeDropCheck(shikimoriId, episodeRef.current);
+      const forEpisode = episodeRef.current;
+      coverageFor(forEpisode).sample(
+        video.currentTime, performance.now(), video.playbackRate, true,
+      );
+      if (progressReported.current.has(forEpisode)) {
+        maybeDropCheck(shikimoriId, forEpisode);
+      } else {
+        maybeReportProgress(forEpisode, video.duration);
+        // Если прогресс уже был раньше, дроп возможен и без нового сигнала;
+        // allowRetry не съедает попытку до засчёта серии.
+        maybeDropCheck(shikimoriId, forEpisode, { allowRetry: true });
+      }
       clearEpisodeSeconds(shikimoriId, episodeRef.current);
       const next = episodesRef.current?.find((e) => e.number > episodeRef.current);
       if (next && !playerSettingsRef.current.autoNextEpisode) {
@@ -683,9 +735,27 @@ export function Player({
         setNotice('Это последняя доступная серия.');
       }
     };
-    const onTimeUpdate = () => { remember(false); prefetchNextEpisode(); };
+    const onTimeUpdate = () => {
+      coverageFor(episodeRef.current).sample(
+        video.currentTime, performance.now(), video.playbackRate,
+        !video.paused && !video.ended,
+      );
+      maybeReportProgress(episodeRef.current, video.duration);
+      remember(false);
+      prefetchNextEpisode();
+    };
     const onPlay = () => { wasPlaying.current = true; setStarted(true); };
-    const onPause = () => { wasPlaying.current = false; flush(); };
+    const onPause = () => {
+      wasPlaying.current = false;
+      coverageFor(episodeRef.current).sample(
+        video.currentTime, performance.now(), video.playbackRate, false,
+      );
+      flush();
+    };
+    const onSeeked = () => {
+      coverageFor(episodeRef.current).seek(video.currentTime, performance.now());
+      flush();
+    };
 
     video.addEventListener('loadedmetadata', initialize);
     video.addEventListener('canplay', initialize);
@@ -693,7 +763,7 @@ export function Player({
     video.addEventListener('timeupdate', onTimeUpdate);
     video.addEventListener('play', onPlay);
     video.addEventListener('pause', onPause);
-    video.addEventListener('seeked', flush);
+    video.addEventListener('seeked', onSeeked);
     video.addEventListener('ended', onEnded);
     window.addEventListener('pagehide', flush);
     // Повтор того же URL после ошибки: элемент не перемонтируется,
@@ -708,7 +778,7 @@ export function Player({
       video.removeEventListener('timeupdate', onTimeUpdate);
       video.removeEventListener('play', onPlay);
       video.removeEventListener('pause', onPause);
-      video.removeEventListener('seeked', flush);
+      video.removeEventListener('seeked', onSeeked);
       video.removeEventListener('ended', onEnded);
       window.removeEventListener('pagehide', flush);
     };

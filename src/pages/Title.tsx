@@ -25,6 +25,7 @@ interface PlayerProps {
   title: string;
   posterUrl: string | null;
   voices: Voice[];
+  episodesTotal?: number | null;
   screenshots?: string[];
 }
 
@@ -327,6 +328,7 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
             title={name}
             posterUrl={title.posterUrl}
             voices={voices}
+            episodesTotal={title.status === 'released' ? title.episodes : null}
             screenshots={title.screenshots}
           />
         ) : (
