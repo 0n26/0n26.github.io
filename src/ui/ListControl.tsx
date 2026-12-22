@@ -21,7 +21,7 @@ const scoreItems = [
   ...Array.from({ length: 10 }, (_, i) => ({ value: String(i + 1), label: `${i + 1} / 10` })),
 ];
 
-type Op = { kind: 'put'; patch: ListEntryPatch } | { kind: 'delete' };
+type Op = { id: number; kind: 'put'; patch: ListEntryPatch } | { id: number; kind: 'delete' };
 
 export function ListControl({ shikimoriId, episodesTotal }: {
   shikimoriId: number;
@@ -37,6 +37,8 @@ export function ListControl({ shikimoriId, episodesTotal }: {
   const opsRef = useRef<Op[]>([]);
   const runningRef = useRef(false);
   const aliveRef = useRef(true);
+  const titleRef = useRef(shikimoriId);
+  titleRef.current = shikimoriId;
 
   const show = (next: ListEntry | null) => {
     entryRef.current = next;
@@ -70,24 +72,30 @@ export function ListControl({ shikimoriId, episodesTotal }: {
       const op = opsRef.current.shift()!;
       try {
         if (op.kind === 'delete') {
-          await deleteMyListEntry(shikimoriId);
-          serverRef.current = null;
+          await deleteMyListEntry(op.id);
+          if (op.id === titleRef.current) serverRef.current = null;
         } else {
-          const updated = await putMyListEntry(shikimoriId, op.patch);
-          serverRef.current = updated
-            ?? applyListPatch(serverRef.current, op.patch, shikimoriId);
+          const updated = await putMyListEntry(op.id, op.patch);
+          if (op.id === titleRef.current) {
+            serverRef.current = updated
+              ?? applyListPatch(serverRef.current, op.patch, op.id);
+          }
         }
       } catch (e) {
-        // Дальнейшие правки строились на неподтверждённом состоянии:
-        // очередь сбрасывается, экран возвращается к серверной записи.
-        opsRef.current = [];
-        if (aliveRef.current) {
+        // Дальнейшие правки этого тайтла строились на неподтверждённом
+        // состоянии: его очередь сбрасывается, экран возвращается к
+        // серверной записи. Правки другого тайтла не трогаем.
+        opsRef.current = opsRef.current.filter((queued) => queued.id !== op.id);
+        if (aliveRef.current && op.id === titleRef.current) {
           show(serverRef.current);
           setError(socialErrorMessage(e));
           setSaveState('idle');
         }
-        runningRef.current = false;
-        return;
+        if (!opsRef.current.length) {
+          runningRef.current = false;
+          if (aliveRef.current && op.id !== titleRef.current) setSaveState('idle');
+          return;
+        }
       }
     }
     runningRef.current = false;
@@ -103,7 +111,7 @@ export function ListControl({ shikimoriId, episodesTotal }: {
   const enqueue = (op: Op) => {
     setError('');
     const last = opsRef.current[opsRef.current.length - 1];
-    if (op.kind === 'put' && last?.kind === 'put') {
+    if (op.kind === 'put' && last?.kind === 'put' && last.id === op.id) {
       last.patch = mergeListPatch(last.patch, op.patch);
     } else {
       opsRef.current.push(op);
@@ -113,12 +121,12 @@ export function ListControl({ shikimoriId, episodesTotal }: {
 
   const save = (patch: ListEntryPatch) => {
     show(applyListPatch(entryRef.current, patch, shikimoriId));
-    enqueue({ kind: 'put', patch });
+    enqueue({ id: shikimoriId, kind: 'put', patch });
   };
 
   const remove = () => {
     show(null);
-    enqueue({ kind: 'delete' });
+    enqueue({ id: shikimoriId, kind: 'delete' });
   };
 
   const onStatus = (value: string) => {
