@@ -89,6 +89,27 @@ function asShikimoriId(value: unknown): number | null {
   return typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
+/** Патч поверх записи: оптимистичная правка до ответа сервера. */
+export function applyListPatch(
+  entry: ListEntry | null, patch: ListEntryPatch, shikimoriId: number,
+): ListEntry {
+  return {
+    shikimoriId,
+    status: patch.status ?? entry?.status ?? 'planned',
+    episodes: patch.episodes ?? entry?.episodes ?? 0,
+    score: patch.score !== undefined ? patch.score : entry?.score ?? null,
+    createdAt: entry?.createdAt ?? null,
+    updatedAt: entry?.updatedAt ?? null,
+  };
+}
+
+/** Быстрые правки во время сохранения сливаются в один следующий запрос. */
+export function mergeListPatch(
+  a: ListEntryPatch, b: ListEntryPatch,
+): ListEntryPatch {
+  return { ...a, ...b };
+}
+
 export function isListStatus(value: unknown): value is ListStatus {
   return value === 'watching' || value === 'planned' || value === 'completed'
     || value === 'on_hold' || value === 'dropped';

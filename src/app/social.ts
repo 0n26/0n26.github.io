@@ -43,7 +43,8 @@ import {
 
 export { displayNameOf } from './display-name';
 export {
-  LIST_STATUSES, LIST_STATUS_LABELS, clampEpisodes, deleteMyListEntry,
+  LIST_STATUSES, LIST_STATUS_LABELS, applyListPatch, clampEpisodes,
+  deleteMyListEntry, mergeListPatch,
   fetchMyListEntry, isListStatus, listStatusLabel, normalizeListEntries,
   normalizeListEntry, normalizeScore, putMyListEntry, socialErrorMessage,
   type ListEntry, type ListEntryPatch, type ListStatus,
