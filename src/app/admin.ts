@@ -1391,6 +1391,9 @@ export function normalizeVoiceRegistrySummary(raw: unknown): VoiceRegistrySummar
         pausedUntil: asString(budget.pausedUntil),
         projectedExhaustionAt: asString(budget.projectedExhaustionAt),
         avgRowsWrittenPerTitle: asNullableNumber(budget.avgRowsWrittenPerTitle),
+        avgRowsReadPerTitle: asNullableNumber(budget.avgRowsReadPerTitle),
+        unchangedTitlesToday: asNullableNumber(budget.unchangedTitlesToday),
+        batchCeiling: asNullableNumber(budget.batchCeiling),
       };
     })(),
   };

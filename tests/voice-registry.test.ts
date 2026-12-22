@@ -68,3 +68,35 @@ describe('клиент реестра озвучек админки', () => {
     expect(normalizeVoiceRegistry(null).total).toBeNull();
   });
 });
+
+describe('бюджет реестра в админке', () => {
+  it('цена чтения, неизменные и потолок батча; старый backend — null', () => {
+    const withBudget = normalizeVoiceRegistry({
+      summary: {
+        studios: 2, tracks: 3,
+        budget: {
+          day: '2026-12-23', mode: 'slowed', rowsReadUsed: 100,
+          rowsReadLimit: 400000, rowsWrittenUsed: 200,
+          rowsWrittenLimit: 40000, titlesToday: 50,
+          avgRowsWrittenPerTitle: 3, avgRowsReadPerTitle: 2,
+          unchangedTitlesToday: 40, batchCeiling: 10,
+        },
+      },
+      items: [], total: 0,
+    });
+    expect(withBudget.summary?.budget).toMatchObject({
+      avgRowsWrittenPerTitle: 3, avgRowsReadPerTitle: 2,
+      unchangedTitlesToday: 40, batchCeiling: 10,
+    });
+    const oldBackend = normalizeVoiceRegistry({
+      summary: {
+        studios: 2, tracks: 3,
+        budget: { day: '2026-12-23', mode: 'normal', avgRowsWrittenPerTitle: 35 },
+      },
+      items: [], total: 0,
+    });
+    expect(oldBackend.summary?.budget?.avgRowsReadPerTitle).toBeNull();
+    expect(oldBackend.summary?.budget?.unchangedTitlesToday).toBeNull();
+    expect(oldBackend.summary?.budget?.batchCeiling).toBeNull();
+  });
+});

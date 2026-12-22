@@ -105,6 +105,12 @@ export interface VoiceRegistrySummary {
     pausedUntil: string | null;
     projectedExhaustionAt: string | null;
     avgRowsWrittenPerTitle: Count;
+    /** Цена тайтла в строках чтения; null — backend ещё не отдаёт. */
+    avgRowsReadPerTitle: Count;
+    /** Неизменных тайтлов за сутки UTC (diff-пропуски реестра). */
+    unchangedTitlesToday: Count;
+    /** Текущий потолок батча фазы реестра. */
+    batchCeiling: Count;
   } | null;
 }
 
