@@ -14,6 +14,7 @@ import {
   patchMyProfile, performFriendAction, putMyListEntry, removeFriendConfirmText,
   saveShowcases,
   socialErrorMessage, syncMyLists, syncStateLabel, visibilityLabel,
+  applyListPatch, mergeListPatch,
   type ListEntry,
 } from '../src/app/social';
 
@@ -114,6 +115,19 @@ describe('подписи и чистые хелперы', () => {
     expect(formatSocialDate('мусор')).toBe('');
     expect(syncStateLabel('needs_relink')).toContain('перепривязка');
     expect(syncStateLabel('???')).toContain('Ошибка');
+  });
+
+  it('мой список: патчи сливаются, оценка null не теряется', () => {
+    const entry: ListEntry = {
+      shikimoriId: 1, status: 'watching', episodes: 3, score: 9,
+      createdAt: null, updatedAt: null,
+    };
+    expect(mergeListPatch({ episodes: 4 }, { episodes: 6, score: null }))
+      .toEqual({ episodes: 6, score: null });
+    expect(applyListPatch(entry, { episodes: 6, score: null }, 1))
+      .toMatchObject({ status: 'watching', episodes: 6, score: null });
+    expect(applyListPatch(null, { status: 'planned' }, 2))
+      .toMatchObject({ shikimoriId: 2, status: 'planned', episodes: 0, score: null });
   });
 
   it('группировка списков: порядок статусов, свежие сверху, пустые скрыты', () => {
