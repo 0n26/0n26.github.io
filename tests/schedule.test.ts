@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { visibleDubLabels, type ScheduleItem } from '../src/app/catalog';
 import {
-  groupByLocalDay, localDay, nextEpisodeLabel,
+  groupByLocalDay, nextEpisodeLabel,
 } from '../src/app/schedule';
 
 function item(partial: Partial<ScheduleItem>): ScheduleItem {
@@ -47,8 +47,8 @@ describe('schedule window', () => {
     const earlier = item({ shikimoriId: 11, nextEpisodeAt: at(1, 8) });
     const sameWeekdayNextWeek = item({ shikimoriId: 12, nextEpisodeAt: at(8, 8) });
     const groups = groupByLocalDay([later, earlier, sameWeekdayNextWeek], now);
-    const day = localDay(new Date(2026, 11, 23));
-    expect(groups.get(day)?.map((i) => i.shikimoriId)).toEqual([11, 10]);
+    // 23 декабря 2026: среда, день 3.
+    expect(groups.get(3)?.map((i) => i.shikimoriId)).toEqual([11, 10]);
     expect([...groups.values()].flat()).toHaveLength(2);
   });
 });

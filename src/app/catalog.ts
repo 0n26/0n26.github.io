@@ -738,37 +738,24 @@ export function sourceLabel(source: string): string {
   return SOURCE_LABELS[source] ?? source;
 }
 
-function normalizedDubName(value: string): string {
-  return value.toLowerCase().replace(/[^a-zа-яё0-9]/gi, '');
-}
-
-// Внутренние названия: подписи источников и id yummy (подпись длиннее id).
-// Озвучка с таким именем участникам не показывается.
-const INTERNAL_DUB_NAMES = new Set([
-  ...Object.values(SOURCE_LABELS).map(normalizedDubName),
-  'yummy',
-]);
-
 /**
  * Озвучки для карточек участников: без пустых, без дублей и без внутренних
- * названий источников. Одна фильтрация на каталог и расписание.
+ * названий (подписи и id из SOURCE_LABELS выше). Одна фильтрация на
+ * каталог и расписание.
  */
 export function visibleDubLabels(
   releases: readonly { dubLabel: string | null }[],
 ): string[] {
   const seen = new Set<string>();
-  const result: string[] = [];
-  for (const release of releases) {
-    const dub = typeof release.dubLabel === 'string'
-      ? release.dubLabel.trim().replace(/\s+/g, ' ')
-      : '';
-    if (!dub || INTERNAL_DUB_NAMES.has(normalizedDubName(dub))) continue;
+  return releases.flatMap(({ dubLabel }) => {
+    const dub = dubLabel?.trim().replace(/\s+/g, ' ') ?? '';
     const key = dub.toLowerCase();
-    if (seen.has(key)) continue;
+    if (!dub || seen.has(key)
+      || /^(aniliberty|anime(vost|lib|go)|yummy(anime)?)$/
+        .test(key.replace(/[^a-z0-9]/g, ''))) return [];
     seen.add(key);
-    result.push(dub);
-  }
-  return result;
+    return [dub];
+  });
 }
 
 const TYPE_LABELS: Record<string, string> = {
