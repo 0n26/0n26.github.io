@@ -155,11 +155,11 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
   }
 
   if (!title) {
-    // Скелетон повторяет геометрию готовой страницы (шапка, описание с
-    // быстрыми переходами, список, плеер), чтобы ответ gateway не сдвигал
-    // уже видимый контент и подвал: высоты резерва — в styles.css.
+    // Скелетон повторяет геометрию готовой страницы (шапка, плеер,
+    // описание с быстрыми переходами, список), чтобы ответ gateway не
+    // сдвигал уже видимый контент и подвал: высоты резерва — в styles.css.
     return (
-      <main className="container page" aria-busy="true">
+      <main className="container page title-page" aria-busy="true">
         <p className="small"><a className="back-link" href="/">← Каталог</a></p>
         <h1 className="sr-only">Аниме</h1>
         <p className="sr-only" role="status">Загружаем тайтл…</p>
@@ -169,11 +169,20 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
             <div className="skeleton-line title-skeleton-name" />
             <div className="skeleton-line short" />
             <div className="skeleton-line title-skeleton-meta" />
-            <div className="title-skeleton-badges">
-              <span /><span /><span /><span />
-            </div>
+          </div>
+          <div className="title-skeleton-badges">
+            <span /><span /><span /><span />
+          </div>
+          <div className="title-skeleton-actions">
+            <span /><span />
           </div>
         </div>
+        <section aria-labelledby="player-title" className="title-section title-player-section">
+          <h2 id="player-title" className="section-title">Смотреть</h2>
+          <div className="player-block" aria-hidden="true">
+            <div className="player-frame title-skeleton-player" />
+          </div>
+        </section>
         <div className="title-intro" aria-hidden="true">
           <div className="title-description-card title-skeleton-description">
             <div className="skeleton-line title-skeleton-heading" />
@@ -194,12 +203,6 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
           <div className="skeleton-line title-skeleton-heading" />
           <div className="skeleton-line title-skeleton-list-row" />
         </div>
-        <section aria-labelledby="player-title" className="title-section">
-          <h2 id="player-title" className="section-title">Смотреть</h2>
-          <div className="player-block" aria-hidden="true">
-            <div className="player-frame title-skeleton-player" />
-          </div>
-        </section>
       </main>
     );
   }
@@ -217,8 +220,12 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
   const description = descriptionParagraphs(title.description);
 
   return (
-    <main className="container page">
+    <main className="container page title-page">
       <p className="small"><a className="back-link" href="/">← Каталог</a></p>
+      {/* Шапка ведёт к просмотру: крупный постер рядом с названием и
+          компактной метой, жанры и действия отдельной строкой, плеер
+          сразу следом в DOM. Описание и список ниже плеера, персонажи
+          и обсуждение сохраняют прежний порядок и якоря. */}
       <div className="title-head">
         <span className="poster title-poster">
           {/* Постер — главный визуал первого экрана: eager с высоким
@@ -229,52 +236,55 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
           ) : null}
         </span>
         <div className="title-main">
-          <h1 className="page-title">{name}</h1>
-          {alt ? <p className="muted">{alt}</p> : null}
+          <h1 className="page-title title-name">{name}</h1>
+          {alt ? <p className="title-alt">{alt}</p> : null}
           {meta.length ? <p className="title-meta">{meta.join(' · ')}</p> : null}
           {title.nextEpisodeAt ? (
-            <p className="muted small">
+            <p className="title-next-episode">
               Следующая серия:{' '}
               {new Intl.DateTimeFormat('ru-RU', {
                 day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit',
               }).format(new Date(title.nextEpisodeAt))}
             </p>
           ) : null}
-          {title.genres.length ? (
-            <p className="badge-row">
-              {title.genres.map((genre) => (
-                <a key={genre} className="badge badge-link" href={`/?genre=${encodeURIComponent(genre)}`}>
-                  {genre}
-                </a>
-              ))}
-            </p>
-          ) : null}
-          {/* Ссылка на Shikimori живёт в заголовке карточки описания;
-              без описания карточки нет, и ссылка остаётся в шапке. */}
-          {!description.length ? (
-            <p className="small">
-              <a className="back-link" href={`https://shikimori.one/animes/${shikimoriId}`} target="_blank" rel="noreferrer">
-                Открыть на Shikimori ↗
+        </div>
+        {title.genres.length ? (
+          <p className="badge-row title-genres">
+            {title.genres.map((genre) => (
+              <a key={genre} className="badge badge-link" href={`/?genre=${encodeURIComponent(genre)}`}>
+                {genre}
               </a>
-            </p>
+            ))}
+          </p>
+        ) : null}
+        <div className="title-actions">
+          <a className="btn btn-primary title-watch-cta" href="#player">
+            <span aria-hidden="true">▶</span>
+            {hasVoices ? 'Смотреть' : 'Озвучек пока нет'}
+          </a>
+          <a className="btn btn-ghost title-list-cta" href="#my-list">
+            Мой список
+          </a>
+          {/* Ссылка на Shikimori живёт в заголовке описания; без
+              описания блока нет, и ссылка остаётся в шапке. */}
+          {!description.length ? (
+            <a
+              className="back-link title-source-link"
+              href={`https://shikimori.one/animes/${shikimoriId}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Открыть на Shikimori ↗
+            </a>
           ) : null}
         </div>
       </div>
 
-      <div className={`title-intro${description.length ? '' : ' title-intro-no-description'}`}>
-        {description.length ? (
-          <TitleDescriptionCard
-            key={shikimoriId}
-            shikimoriId={shikimoriId}
-            paragraphs={description}
-          />
-        ) : null}
-        <TitleQuickLinks key={`quick-${shikimoriId}`} shikimoriId={shikimoriId} />
-      </div>
-
-      <ListControl shikimoriId={shikimoriId} episodesTotal={title.episodes} />
-
-      <section aria-labelledby="player-title" className="title-section">
+      <section
+        id="player"
+        aria-labelledby="player-title"
+        className="title-section title-player-section"
+      >
         <h2 id="player-title" className="section-title">Смотреть</h2>
         {!hasVoices ? (
           <div className="empty-state" role="status" data-testid="no-voices">
@@ -310,6 +320,19 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
           </div>
         )}
       </section>
+
+      <div className={`title-intro${description.length ? '' : ' title-intro-no-description'}`}>
+        {description.length ? (
+          <TitleDescriptionCard
+            key={shikimoriId}
+            shikimoriId={shikimoriId}
+            paragraphs={description}
+          />
+        ) : null}
+        <TitleQuickLinks key={`quick-${shikimoriId}`} shikimoriId={shikimoriId} />
+      </div>
+
+      <ListControl shikimoriId={shikimoriId} episodesTotal={title.episodes} />
 
       {Characters ? (
         <Characters key={shikimoriId} shikimoriId={shikimoriId} />

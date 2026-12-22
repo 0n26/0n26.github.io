@@ -127,8 +127,8 @@ export function ListControl({ shikimoriId, episodesTotal }: {
   };
 
   return (
-    <section className="card list-control" aria-labelledby="list-control-title"
-      data-testid="list-control">
+    <section id="my-list" className="card list-control title-anchor"
+      aria-labelledby="list-control-title" data-testid="list-control">
       <h2 id="list-control-title" className="card-title">Мой список</h2>
       {!loaded ? (
         // Резерв высоты готовой строки полей: ответ списка не сдвигает

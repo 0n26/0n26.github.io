@@ -374,13 +374,56 @@ a:hover { color: var(--accent-hover); }
 }
 @media (max-width: 640px) { .schedule-list { grid-template-columns: 1fr; } }
 
-/* Одиночные текстовые ссылки тайтла («← Каталог», Shikimori): цель ≥24px (P2-3). */
+/* Одиночные текстовые ссылки тайтла («← Каталог», Shikimori): цель ≥44px. */
 .back-link { display: inline-flex; align-items: center; min-height: 44px; padding-block: 8px; }
-.title-head { display: flex; gap: 28px; margin-top: 16px; align-items: flex-start; }
-.title-poster { width: 240px; flex: none; position: relative; display: block; }
-.title-main { min-width: 0; flex: 1; }
-.title-main .page-title { overflow-wrap: anywhere; }
-.title-meta { font-weight: 650; }
+/* Шапка тайтла ведёт к просмотру: постер и название рядом на каждой
+   ширине, жанры и действия отдельной строкой, плеер сразу следом.
+   Колонка страницы уже каталога, чтобы плеер, описание и список шли
+   одним ритмом без пустой полосы справа на desktop. */
+.title-page { max-width: 1120px; }
+.title-head {
+  display: grid; margin-top: 8px; column-gap: 32px; row-gap: 16px;
+  grid-template-columns: 260px minmax(0, 1fr);
+  grid-template-areas: "poster main" "poster genres" "poster actions";
+  align-content: center;
+}
+.title-poster {
+  grid-area: poster; width: 260px; position: relative; display: block;
+  align-self: start;
+}
+.title-main { grid-area: main; min-width: 0; align-self: end; }
+.title-name {
+  font-size: clamp(34px, 4vw, 46px); line-height: 1.08;
+  margin: 0; overflow-wrap: anywhere; text-wrap: balance;
+}
+.title-alt {
+  margin: 8px 0 0; color: var(--text-muted); font-size: 16px;
+  line-height: 1.4; overflow-wrap: anywhere;
+}
+.title-meta {
+  margin: 12px 0 0; font-size: 15px; font-weight: 650; line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.title-next-episode {
+  margin: 6px 0 0; color: var(--text-muted); font-size: 14px; line-height: 1.45;
+}
+.title-genres { grid-area: genres; margin: 0; gap: 8px; align-self: start; }
+.title-genres .badge-link {
+  min-height: 44px; padding: 8px 13px; font-size: 13px;
+}
+.title-actions {
+  grid-area: actions; display: flex; flex-wrap: wrap; gap: 10px;
+  align-items: center; align-self: start;
+}
+.title-actions .btn { min-height: 52px; padding-inline: 22px; font-size: 16px; }
+.title-source-link { padding-inline: 6px; }
+.title-section.title-player-section {
+  max-width: 1000px; margin-top: 28px; margin-inline: auto;
+  scroll-margin-top: calc(80px + env(safe-area-inset-top, 0px));
+}
+.title-player-section .section-title { margin-bottom: 12px; }
+.title-player-section .player-block { max-width: none; }
+.title-player-section .empty-state { margin: 0; }
 .title-description {
   color: var(--text-muted); white-space: pre-line;
   line-height: 1.62; margin: 0 0 12px; overflow-wrap: break-word;
@@ -393,26 +436,35 @@ a:hover { color: var(--accent-hover); }
 @media (max-width: 1024px) {
   .title-anchor { scroll-margin-bottom: calc(80px + env(safe-area-inset-bottom, 0px)); }
 }
-/* Описание + быстрые переходы под шапкой тайтла: карточка слева, плитки
-   отзывов/комментариев справа; на мобильных плитки — двумя колонками
-   под карточкой. Радиус 16, токены поверхности/акцента обеих тем. */
+/* Описание + быстрые переходы под плеером: текст слева без карточки,
+   плитки отзывов/комментариев справа; на мобильных плитки — двумя
+   колонками под текстом. Одна поверхность на группу, не карточка
+   в карточке. */
 .title-intro {
   display: grid; grid-template-columns: minmax(0, 1fr) 248px;
-  gap: 16px; margin-top: 24px; align-items: start;
+  gap: 16px 32px; margin-top: 36px; align-items: start;
+  max-width: 1000px; margin-inline: auto;
 }
 .title-intro-no-description { grid-template-columns: minmax(0, 1fr); }
-/* Скелетон загрузки тайтла резервирует intro, список и плеер: высоты
-   повторяют готовые блоки (описание свёрнуто на 6 строк с кнопкой,
-   плитки переходов с подписью и подсказкой, строка полей списка,
-   кадр плеера 16/9), чтобы ответ не сдвигал видимый контент. */
-.title-skeleton-name { height: 36px; width: 72%; margin-top: 4px; }
+/* Скелетон загрузки тайтла резервирует шапку, плеер, intro и список:
+   высоты повторяют готовые блоки (описание свёрнуто на 6 строк
+   с кнопкой, плитки переходов, строка полей списка, кадр плеера 16/9),
+   чтобы ответ не сдвигал видимый контент. */
+.title-skeleton-name { height: 44px; width: 72%; margin-top: 4px; }
 .title-skeleton-meta { width: 42%; }
-.title-skeleton-badges { display: flex; gap: 6px; margin-top: 14px; }
-.title-skeleton-badges span {
-  width: 72px; height: 26px; border-radius: 999px; background: var(--surface-muted);
+.title-skeleton-badges {
+  grid-area: genres; display: flex; flex-wrap: wrap; gap: 8px;
 }
+.title-skeleton-badges span {
+  width: 84px; height: 44px; border-radius: 999px; background: var(--surface-muted);
+}
+.title-skeleton-actions { grid-area: actions; display: flex; gap: 10px; }
+.title-skeleton-actions span {
+  width: 168px; height: 52px; border-radius: 12px; background: var(--surface-muted);
+}
+.title-skeleton-actions span:last-child { width: 148px; }
 .title-skeleton-heading { height: 20px; width: 140px; margin-top: 0; }
-.title-skeleton-description { min-height: 312px; }
+.title-skeleton-description { min-height: 260px; }
 .title-skeleton-description .skeleton-line { margin-top: 16px; }
 .title-skeleton-description .title-skeleton-heading { margin-top: 2px; margin-bottom: 22px; }
 .title-quick .title-skeleton-quick { min-height: 77px; }
@@ -423,16 +475,12 @@ a:hover { color: var(--accent-hover); }
   .title-quick .title-skeleton-quick { min-height: 76px; }
 }
 @media (max-width: 640px) {
-  /* Шапка колонкой: название, второе имя, мета и жанры под постером. */
-  .title-skeleton-main { min-height: 190px; }
-  .title-skeleton-description { min-height: 272px; padding: 16px; }
+  .title-skeleton-name { height: 34px; width: 88%; }
+  .title-skeleton-description { min-height: 224px; }
   .title-skeleton-list { min-height: 248px; }
 }
 .title-intro-no-description .title-quick { grid-template-columns: 1fr 1fr; }
-.title-description-card {
-  border: 1px solid var(--border); border-radius: 16px;
-  background: var(--surface); padding: 18px; min-width: 0;
-}
+.title-description-card { min-width: 0; }
 .title-description-head {
   display: flex; justify-content: space-between; align-items: center; gap: 12px;
 }
@@ -465,12 +513,12 @@ a:hover { color: var(--accent-hover); }
 }
 .title-quick-link:hover { border-color: var(--accent); color: var(--text); }
 .title-quick-text { display: flex; flex-direction: column; min-width: 0; }
-.title-quick-label { overflow-wrap: anywhere; }
+.title-quick-label { overflow-wrap: anywhere; font-size: 15px; line-height: 1.3; }
 .title-quick-hint {
   color: var(--text-muted); font-size: 13px; font-weight: 500; margin-top: 2px;
 }
 .title-quick-count {
-  min-width: 34px; text-align: center; padding: 4px 8px; border-radius: 999px;
+  min-width: 30px; text-align: center; padding: 4px 7px; border-radius: 999px;
   background: var(--accent); color: var(--on-accent);
   font-variant-numeric: tabular-nums; flex: none;
 }
@@ -492,23 +540,51 @@ a:hover { color: var(--accent-hover); }
   color: var(--accent); font: inherit; font-weight: 650; cursor: pointer;
 }
 .title-quick-retry:hover { color: var(--accent-hover); text-decoration: underline; }
+@media (max-width: 1024px) {
+  .title-head { grid-template-columns: 208px minmax(0, 1fr); column-gap: 24px; }
+  .title-poster { width: 208px; }
+}
 @media (max-width: 720px) {
-  .title-intro { grid-template-columns: minmax(0, 1fr); }
+  /* Мобильная шапка: крупный постер рядом с названием и метой, жанры
+     и действия во всю ширину под ними. Пустой половины экрана нет,
+     плеер начинается сразу после действий. */
+  .title-page { padding-top: 16px; }
+  .title-head {
+    grid-template-columns: minmax(112px, 38%) minmax(0, 1fr);
+    grid-template-areas: "poster main" "genres genres" "actions actions";
+    column-gap: 16px; row-gap: 14px; margin-top: 4px;
+  }
+  .title-poster { width: 100%; }
+  .title-main { align-self: center; }
+  .title-name { font-size: clamp(25px, 7vw, 30px); line-height: 1.14; }
+  .title-alt { margin-top: 6px; font-size: 14px; }
+  .title-meta { margin-top: 10px; font-size: 14px; }
+  .title-next-episode { font-size: 13px; }
+  .title-actions { flex-wrap: nowrap; }
+  .title-actions .btn { flex: 1 1 0; min-width: 0; padding-inline: 12px; }
+  .title-source-link { flex: none; }
+  .title-section.title-player-section { margin-top: 24px; }
+  .title-intro { grid-template-columns: minmax(0, 1fr); margin-top: 32px; }
   .title-quick { grid-template-columns: 1fr 1fr; }
   .title-quick-link { padding: 12px; }
   .title-quick-hint { display: none; }
 }
+@media (max-width: 400px) {
+  .title-head { column-gap: 14px; }
+  .title-actions .btn { font-size: 15px; }
+  .title-skeleton-actions span { flex: 1 1 0; width: auto; }
+}
 @media (max-width: 640px) {
-  .title-description-card { padding: 16px; }
   .title-description-body.is-clamped { -webkit-line-clamp: 5; }
 }
 /* Узкие телефоны (320–400): шапка с балансом, темой и аватаром не должна
    давать горизонтальный скролл страницы; цели остаются не меньше 44px.
    Специфичность выше поздних правил шапки на 640px. */
 @media (max-width: 400px) {
-  .header .header-inner { gap: 6px; }
-  .header .logo { font-size: 18px; }
-  .header .header-actions { gap: 4px; }
+  .header .container { padding-inline: 12px; }
+  .header .header-inner { gap: 4px; }
+  .header .header-inner .logo { font-size: 16px; }
+  .header .header-actions { gap: 4px; min-width: 0; }
   .header .header-actions .btn { padding: 8px; min-width: 44px; }
   .header .header-balance { padding: 8px; gap: 4px; }
 }
@@ -533,11 +609,6 @@ a:hover { color: var(--accent-hover); }
   .player-episodes-count { display: none; }
   .player-menu-button-label { max-width: 90px; }
 }
-@media (max-width: 640px) {
-  .title-head { flex-direction: column; gap: 20px; }
-  .title-poster { width: 160px; }
-}
-
 .player-block { max-width: 960px; }
 .player-frame {
   position: relative; aspect-ratio: 16 / 9; width: 100%;
@@ -1204,7 +1275,7 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
   display: flex; flex-direction: column; gap: 10px; align-items: flex-start;
 }
 .sync-block p { margin: 0; }
-.list-control { margin-top: 32px; max-width: 960px; }
+.list-control { margin-top: 32px; max-width: 1000px; margin-inline: auto; }
 /* Загрузка списка держит высоту готовой строки полей (подпись + контрол
    44 px), чтобы плеер под карточкой не прыгал; на мобильных поля стоят
    друг под другом, резерв выше. */
