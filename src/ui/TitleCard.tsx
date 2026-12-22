@@ -1,5 +1,5 @@
 import { memo } from 'preact/compat';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useRef, useState } from 'preact/hooks';
 import {
   cardEpisodesLabel, statusLabel, titleAltName, titleName, typeLabel,
   visibleDubLabels, visibleRating, type CanonicalTitle,
@@ -53,20 +53,22 @@ export const TitleCard = memo(function TitleCard({ title, priority = false }: { 
   const episodes = cardEpisodesLabel(title);
   // Название обрезано двумя строками; полное показывается подсказкой при
   // наведении и фокусе с клавиатуры, но только когда оно реально не
-  // влезло, иначе подсказка дублировала бы видимый текст.
+  // влезло, иначе подсказка дублировала бы видимый текст. Обрезанность
+  // меряется в момент наведения/фокуса: сотни карточек не вешают каждая
+  // свой resize-слушатель и не читают layout при смене ширины окна.
   const nameRef = useRef<HTMLSpanElement>(null);
   const [nameTruncated, setNameTruncated] = useState(false);
-  useEffect(() => {
-    const measure = () => {
-      const el = nameRef.current;
-      if (el) setNameTruncated(el.scrollHeight > el.clientHeight + 1);
-    };
-    measure();
-    window.addEventListener('resize', measure, { passive: true });
-    return () => window.removeEventListener('resize', measure);
-  }, [name]);
+  const measureName = () => {
+    const el = nameRef.current;
+    if (el) setNameTruncated(el.scrollHeight > el.clientHeight + 1);
+  };
   return (
-    <a className="title-card" href={animePath(title.shikimoriId)}>
+    <a
+      className="title-card"
+      href={animePath(title.shikimoriId)}
+      onMouseEnter={measureName}
+      onFocus={measureName}
+    >
       <span className="poster">
         <Poster url={title.posterUrl} name={name} priority={priority} />
         {rating !== null ? (

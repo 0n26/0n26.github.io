@@ -86,7 +86,11 @@ export function filterCatalogItems(
     for (const variant of entry.haystack.split('\n')) {
       if (variant === q) { tier = 0; break; }
       if (variant.startsWith(q)) tier = Math.min(tier, 1);
-      else if (variant.includes(` ${q}`)) tier = Math.min(tier, 2);
+      // Начало слова после пробела и пунктуации («Боруто:Наруто»,
+      // «Наруто-кун») тоже префикс слова, а не случайная подстрока.
+      else if ([' ', '-', ':', '(', '/'].some(
+        (separator) => variant.includes(`${separator}${q}`),
+      )) tier = Math.min(tier, 2);
     }
     buckets[tier].push(entry.title);
   });

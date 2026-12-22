@@ -45,6 +45,16 @@ describe('catalog-pagination', () => {
     expect(catalogCountLabel(100, 100, true)).toBe('Подходит по фильтрам: 100');
   });
 
+  it('неточный итог пресета в постраничном пути подписан верхней границей', () => {
+    expect(catalogCountLabel(120, null, true, true))
+      .toBe('Подходит по фильтрам: не больше 120');
+    expect(catalogShownLabel(55, 120, true)).toBe('Показано 55 из не более 120');
+    // Все страницы загружены: итог точен, подписи обычные.
+    expect(catalogCountLabel(118, null, true, false))
+      .toBe('Подходит по фильтрам: 118');
+    expect(catalogShownLabel(118, 118, false)).toBe('Показано 118 из 118');
+  });
+
   it('фильтр с малым набором: числа относятся к набору, а не каталогу', () => {
     expect(catalogShownLabel(60, 61)).toBe('Показано 60 из 61');
     expect(catalogLoadMoreLabel(60, 61, 60)).toBe('Загрузить ещё 1');

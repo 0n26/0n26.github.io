@@ -124,6 +124,24 @@ describe('релевантность поиска', () => {
       .toEqual([4, 3, 5, 2, 1]);
   });
 
+  it('начало слова после пунктуации выше подстроки внутри слова', () => {
+    const items = [
+      title({
+        shikimoriId: 1,
+        titles: { ru: 'Супернаруто', en: null, original: null },
+      }),
+      title({
+        shikimoriId: 2,
+        titles: { ru: 'Боруто:Наруто', en: null, original: null },
+      }),
+      title({
+        shikimoriId: 3,
+        titles: { ru: 'Хроники-Наруто', en: null, original: null },
+      }),
+    ];
+    expect(ids(filterCatalogItems(items, { q: 'наруто' }))).toEqual([2, 3, 1]);
+  });
+
   it('точное совпадение в транслите тоже поднимается', () => {
     const items = [
       title({
