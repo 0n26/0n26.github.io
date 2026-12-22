@@ -4,10 +4,14 @@
 // запись на форму: ключ по тайтлу, типу формы и родителю ответа, чтобы
 // ответы разным участникам и веткам не смешивались. Редактирование
 // существующего сообщения черновиком не перекрывается: формы правки
-// этот модуль не используют. Ключ и очистка при выходе и 401 живут в
-// центральном реестре схем (schemas.ts), здесь только чтение и запись.
+// этот модуль не используют. Запись привязана к владельцу: читается
+// только при живой сессии того же участника, гость и другой участник
+// чужой текст не видят даже если очистка по storage-событию соседней
+// вкладки или при смене аккаунта (schemas.ts, api.ts) не сработала —
+// например, вкладка с черновиком была перезагружена на страницу без
+// этого ленивого модуля. Ключ и очистка живут в реестре схем.
 import {
-  COMMUNITY_DRAFT_PREFIX, STORAGE_KEYS, unknownRecordFields,
+  COMMUNITY_DRAFT_PREFIX, STORAGE_KEYS, sessionOwnerId, unknownRecordFields,
 } from './schemas';
 
 /**
@@ -46,12 +50,24 @@ function sessionStore(): Storage | null {
   }
 }
 
-function hasSession(): boolean {
+/** Владелец живой сессии этой вкладки; null — гость или битая сессия. */
+function currentOwnerId(): string | null {
   try {
     const store = (globalThis as Record<string, unknown>).localStorage as Storage | null;
-    return Boolean(store?.getItem(STORAGE_KEYS.session));
+    return sessionOwnerId(store?.getItem(STORAGE_KEYS.session) ?? null);
   } catch {
-    return false;
+    return null;
+  }
+}
+
+function parseDraftRecord(raw: string | null): Record<string, unknown> | null {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as unknown;
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    return value as Record<string, unknown>;
+  } catch {
+    return null;
   }
 }
 
@@ -62,18 +78,23 @@ export function isEmptyCommunityDraft(draft: CommunityDraft): boolean {
 }
 
 /**
- * Прочитать черновик формы. Битый JSON, чужая форма записи и недоступный
- * storage дают null: форма открывается пустой, а не падает. Запись при
- * этом не удаляем: ее могла оставить более новая версия приложения.
+ * Прочитать черновик формы: только владелец при живой сессии. Гость,
+ * другой участник и запись без владельца (до привязки) текста не дают,
+ * а сама запись при этом удаляется, чтобы чужой текст не доживал в
+ * sessionStorage до следующего входа. Битый JSON, чужая форма записи и
+ * недоступный storage дают null: форма открывается пустой, а не
+ * падает; битую запись не удаляем, ее могла оставить новая версия.
  */
 export function readCommunityDraft(key: string): CommunityDraft | null {
   try {
-    const raw = sessionStore()?.getItem(key);
-    if (!raw) return null;
-    const value = JSON.parse(raw) as unknown;
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-    const record = value as Record<string, unknown>;
-    if (typeof record.body !== 'string') return null;
+    const store = sessionStore();
+    const record = parseDraftRecord(store?.getItem(key) ?? null);
+    if (!record || typeof record.body !== 'string') return null;
+    const ownerId = currentOwnerId();
+    if (!ownerId || record.ownerId !== ownerId) {
+      store?.removeItem(key);
+      return null;
+    }
     const draft: CommunityDraft = {
       body: record.body.slice(0, 4000),
       spoiler: record.spoiler === true,
@@ -88,9 +109,11 @@ export function readCommunityDraft(key: string): CommunityDraft | null {
 }
 
 /**
- * Сохранить черновик по мере ввода. Без сессии не пишем: после выхода
- * или 401 открытая форма не должна воскрешать только что очищенный
- * личный текст. Неизвестные поля записи новой версии сохраняются.
+ * Сохранить черновик по мере ввода с привязкой к владельцу живой
+ * сессии. Без сессии не пишем: после выхода или 401 открытая форма не
+ * должна воскрешать только что очищенный личный текст. Неизвестные
+ * поля записи новой версии сохраняются только у того же владельца:
+ * чужая запись целиком заменяется, ее поля новому владельцу не текут.
  */
 export function saveCommunityDraft(key: string, draft: CommunityDraft): void {
   try {
@@ -100,11 +123,13 @@ export function saveCommunityDraft(key: string, draft: CommunityDraft): void {
       store.removeItem(key);
       return;
     }
-    if (!hasSession()) return;
-    const preserved = unknownRecordFields(
-      store.getItem(key), ['body', 'spoiler', 'recommended'],
-    );
-    store.setItem(key, JSON.stringify({ ...preserved, ...draft }));
+    const ownerId = currentOwnerId();
+    if (!ownerId) return;
+    const raw = store.getItem(key);
+    const preserved = parseDraftRecord(raw)?.ownerId === ownerId
+      ? unknownRecordFields(raw, ['body', 'spoiler', 'recommended', 'ownerId'])
+      : {};
+    store.setItem(key, JSON.stringify({ ...preserved, ...draft, ownerId }));
   } catch {
     /* storage недоступен или переполнен: форма продолжает работать */
   }

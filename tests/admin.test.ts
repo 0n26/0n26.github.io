@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, createInvite, saveSession, type Role } from '../src/app/api';
+import { ApiError, saveSession, type Role } from '../src/app/api';
+import { createInvite } from '../src/app/invites';
 import {
   adminErrorMessage, adminHomePath, canAccessAdminSection, canChangeRoles,
   canManageInvites, canRebuildCatalog, fetchAdminCatalog, fetchAdminOverview,

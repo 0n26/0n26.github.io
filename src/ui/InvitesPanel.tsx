@@ -9,10 +9,8 @@
 // приглашения показываются ролью и статусом, а свежий код — один раз
 // сразу после выпуска, его нужно скопировать тогда же.
 import { useEffect, useState } from 'preact/hooks';
-import {
-  ApiError, createInvite, deleteInvite, listInvitesPage,
-  type Invite, type Role,
-} from '../app/api';
+import { ApiError, type Invite, type Role } from '../app/api';
+import { createInvite, deleteInvite, listInvitesPage } from '../app/invites';
 import {
   INVITE_STATUS_LABELS, adminErrorMessage, inviteRolesFor, inviteStatus,
   normalizeInvite, roleLabel, type AdminPerson,

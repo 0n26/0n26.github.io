@@ -8,6 +8,7 @@ import { handleLinkClick, matchRoute, navigate, parseAnimeId, parseMemberId, tit
 import { navigationScrollAction, parseCatalogReturnState } from './catalog-return';
 import { CATALOG_PAGE_SIZE } from './catalog-pagination';
 import { SESSION_EVENT, SESSION_KEY, getSession, logout, me, type User } from './api';
+import { handleSessionStorageEvent } from './schemas';
 import { adminHomePath } from './admin-home';
 import { AppMenu } from '../ui/overlays/Menu';
 import { AppDrawer } from '../ui/overlays/Drawer';
@@ -116,6 +117,11 @@ function useSessionUser(): User | null {
     // Сессия в localStorage общая для вкладок: вход/выход в соседней вкладке
     // приходит событием storage (в своей вкладке его не бывает — там SESSION_EVENT).
     const onStorage = (event: StorageEvent) => {
+      // Выход, 401 или смена аккаунта в соседней вкладке синхронно
+      // чистят личные записи sessionStorage этой вкладки (черновики
+      // обсуждения): sessionStorage между вкладками не делится, и
+      // clearSession соседней вкладки сюда сам не дотягивается.
+      handleSessionStorageEvent(event);
       if (event.key === SESSION_KEY || event.key === null) sync();
     };
     window.addEventListener('storage', onStorage);
