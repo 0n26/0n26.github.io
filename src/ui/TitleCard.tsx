@@ -1,8 +1,8 @@
 import { memo } from 'preact/compat';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import {
-  statusLabel, titleAltName, titleName, typeLabel, visibleDubLabels,
-  visibleRating, type CanonicalTitle,
+  cardEpisodesLabel, statusLabel, titleAltName, titleName, typeLabel,
+  visibleDubLabels, visibleRating, type CanonicalTitle,
 } from '../app/catalog';
 import { animePath } from '../app/router';
 
@@ -48,6 +48,9 @@ export const TitleCard = memo(function TitleCard({ title, priority = false }: { 
   // фильтрация общая с расписанием (visibleDubLabels).
   const dubs = visibleDubLabels(title.releases);
   const rating = visibleRating(title.rating);
+  // Серии первым бейджем: дубли одного названия различимы по году, типу
+  // и сериям без открытия, озвучки не вытесняют эту подпись за край.
+  const episodes = cardEpisodesLabel(title);
   // Название обрезано двумя строками; полное показывается подсказкой при
   // наведении и фокусе с клавиатуры, но только когда оно реально не
   // влезло, иначе подсказка дублировала бы видимый текст.
@@ -81,7 +84,12 @@ export const TitleCard = memo(function TitleCard({ title, priority = false }: { 
       <span className="title-card-alt" title={alt ?? undefined}>{alt}</span>
       <span className="title-card-meta" title={meta || undefined}>{meta}</span>
       <span className="badge-row">
-        {dubs.slice(0, 2).map((dub) => (
+        {episodes ? (
+          <span className="badge badge-episodes" data-testid="title-card-episodes">
+            {episodes}
+          </span>
+        ) : null}
+        {dubs.slice(0, episodes ? 1 : 2).map((dub) => (
           <span key={dub} className="badge badge-dub">{dub}</span>
         ))}
       </span>

@@ -374,6 +374,8 @@ export interface LocalCatalogFilters {
   type?: string;
   genre?: string;
   status?: string;
+  /** Типы, которые надо исключить (пресет онгоингов сезона: pv/cm/music). */
+  excludeTypes?: readonly string[];
 }
 
 /**
@@ -392,10 +394,14 @@ export function filterCatalogItemsByFacets(
   const type = filters.type?.toLowerCase() ?? null;
   const genre = filters.genre?.toLowerCase() ?? null;
   const status = filters.status?.toLowerCase() ?? null;
-  if (year === null && !type && !genre && !status) return items;
+  const excludeTypes = filters.excludeTypes?.length
+    ? new Set(filters.excludeTypes.map((t) => t.toLowerCase()))
+    : null;
+  if (year === null && !type && !genre && !status && !excludeTypes) return items;
   return items.filter((title) => {
     if (year !== null && title.year !== year) return false;
     if (type && title.type?.toLowerCase() !== type) return false;
+    if (excludeTypes?.has(title.type?.toLowerCase() ?? '')) return false;
     if (status && title.status?.toLowerCase() !== status) return false;
     if (genre && !title.genres.some((g) => g.toLowerCase() === genre)) return false;
     return true;

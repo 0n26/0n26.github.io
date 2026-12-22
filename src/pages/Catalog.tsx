@@ -29,7 +29,8 @@ import {
   catalogLoadMoreLabel, catalogShownLabel, formatCatalogCount,
 } from '../app/catalog-pagination';
 import {
-  FALLBACK_GENRES, fallbackYearItems, parseCatalogYearParam,
+  FALLBACK_GENRES, SEASON_ONGOING_EXCLUDED_TYPES, currentCatalogSeason,
+  fallbackYearItems, isSeasonOngoingTitle, parseCatalogYearParam,
   type CatalogFacets,
 } from '../app/catalog-filter-options';
 import {
@@ -51,6 +52,10 @@ const typeItems = [
   { value: 'ova', label: 'OVA' },
   { value: 'ona', label: 'ONA' },
   { value: 'special', label: 'Спешл' },
+  { value: 'tv_special', label: 'TV-спешл' },
+  { value: 'pv', label: 'PV' },
+  { value: 'cm', label: 'CM' },
+  { value: 'music', label: 'Музыка' },
 ];
 const statusItems = [
   { value: ALL, label: 'Любой статус' },
@@ -79,6 +84,8 @@ interface FilterState {
   genre: string;
   year: string;
   sort: CatalogSort;
+  /** Пресет «Онгоинги сезона»: ongoing текущего года без pv/cm/music. */
+  preset: boolean;
 }
 
 function initialFilters(): FilterState {
@@ -87,16 +94,22 @@ function initialFilters(): FilterState {
     const value = params.get(key) ?? ALL;
     return items.some((i) => i.value === value) ? value : ALL;
   };
+  // Пресет из ссылки сильнее status/year в ней: сезон мог смениться с
+  // момента сохранения ссылки, пресет всегда про текущий сезон.
+  const preset = params.get('preset') === 'season-ongoing';
   return {
     q: params.get('q') ?? '',
     type: pick('type', typeItems),
-    status: pick('status', statusItems),
+    status: preset ? 'ongoing' : pick('status', statusItems),
     // Жанр из ссылки с тайтла принимаем как есть, даже если его нет в списке.
     genre: params.get('genre') || ALL,
     // Год раньше 1980 из ссылки принимается, если он в разумном диапазоне:
     // классика достижима фильтром и до загрузки снимка.
-    year: parseCatalogYearParam(params.get('year')) ?? ALL,
+    year: preset
+      ? String(currentCatalogSeason().year)
+      : parseCatalogYearParam(params.get('year')) ?? ALL,
     sort: parseCatalogSort(params.get('sort')),
+    preset,
   };
 }
 
@@ -121,6 +134,7 @@ function toLocalFilters(filters: FilterState): LocalCatalogFilters {
     status: value(filters.status),
     genre: value(filters.genre),
     year: value(filters.year),
+    excludeTypes: filters.preset ? SEASON_ONGOING_EXCLUDED_TYPES : undefined,
   };
 }
 
@@ -130,6 +144,7 @@ function syncUrl(filters: FilterState): void {
   for (const key of ['type', 'status', 'genre', 'year'] as const) {
     if (filters[key] !== ALL) params.set(key, filters[key]);
   }
+  if (filters.preset) params.set('preset', 'season-ongoing');
   if (filters.sort !== 'default') params.set('sort', filters.sort);
   const query = params.toString();
   // Состояние возврата в history.state не затираем сменой фильтра.
@@ -590,9 +605,19 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
   // Запасной путь без снимка: сортировка честно применяется только к уже
   // загруженным карточкам (подпись под тулбаром), подгрузка добавляет
   // следующую страницу в общий порядок загруженного.
+  // Запасной путь: backend отдаёт ongoing текущего года, промо-типы
+  // пресета срезаются здесь; сырые fallbackItems остаются для offset
+  // подгрузки, а total честно уменьшается на уже увиденные скрытые.
   const sortedFallbackItems = useMemo(
-    () => (fallbackItems ? sortCatalogItems(fallbackItems, filters.sort) : null),
-    [fallbackItems, filters.sort],
+    () => (fallbackItems
+      ? sortCatalogItems(
+        filters.preset
+          ? fallbackItems.filter((title) => isSeasonOngoingTitle(title))
+          : fallbackItems,
+        filters.sort,
+      )
+      : null),
+    [fallbackItems, filters.sort, filters.preset],
   );
   // Фасеты считаются один раз на снимок (WeakMap по массиву в ленивом
   // модуле), рендеры и смена фильтров каталог заново не сканируют. Пока
@@ -634,7 +659,14 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
       : snapshot
         ? displayedFiltered.slice(0, shown)
         : null), [phase, displayedFiltered, shown, sortedFallbackItems, snapshot]);
-  const total = phase === 'fallback' ? fallbackTotal : displayedFiltered.length;
+  const fallbackHidden = phase === 'fallback' && filters.preset && fallbackItems
+    ? fallbackItems.length - (sortedFallbackItems?.length ?? 0)
+    : 0;
+  const total = phase === 'fallback'
+    ? Math.max(0, fallbackTotal - fallbackHidden)
+    : displayedFiltered.length;
+  const fallbackRawLoaded = fallbackItems?.length ?? 0;
+  const fallbackHasMore = phase === 'fallback' && fallbackRawLoaded < fallbackTotal;
   const degraded = phase === 'fallback' ? fallbackDegraded : (snapshot?.degraded ?? []);
   fallbackCountRef.current = fallbackItems?.length ?? 0;
 
@@ -693,20 +725,33 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
     );
   }
 
-  const setFilter = (key: keyof FilterState) => (value: string) =>
-    setFilters((prev) => ({ ...prev, [key]: value }));
-  const hasSearchFilters = filters.q.trim() !== ''
+  // Ручная смена типа/статуса/года выключает пресет: он больше не
+  // описывает выдачу. Поиск, жанр и сортировка внутри пресета живут.
+  const setFilter = (key: 'type' | 'status' | 'genre' | 'year') => (value: string) =>
+    setFilters((prev) => ({
+      ...prev, [key]: value, preset: key === 'genre' ? prev.preset : false,
+    }));
+  const season = currentCatalogSeason();
+  const togglePreset = () => setFilters((prev) => (prev.preset
+    ? { ...prev, preset: false, status: ALL, year: ALL }
+    : {
+      ...prev, preset: true, status: 'ongoing', year: String(season.year),
+    }));
+  const hasSearchFilters = filters.q.trim() !== '' || filters.preset
     || [filters.type, filters.status, filters.genre, filters.year]
       .some((v) => v !== ALL);
   const hasActiveFilters = hasSearchFilters || filters.sort !== 'default';
   const activeFacetCount = [filters.type, filters.status, filters.genre, filters.year]
     .filter((v) => v !== ALL).length;
   const resetFacets = () => setFilters((prev) => ({
-    ...prev, type: ALL, status: ALL, genre: ALL, year: ALL,
+    ...prev, type: ALL, status: ALL, genre: ALL, year: ALL, preset: false,
   }));
   const resetFilters = () => {
     setSearchInput('');
-    setFilters({ q: '', type: ALL, status: ALL, genre: ALL, year: ALL, sort: 'default' });
+    setFilters({
+      q: '', type: ALL, status: ALL, genre: ALL, year: ALL,
+      sort: 'default', preset: false,
+    });
   };
   // Чипы активных фильтров видны и при непустой выдаче, а не только в
   // пустом состоянии: каждый чип снимает свой фильтр, рядом сброс всего.
@@ -735,9 +780,20 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
     }
   };
   facetChip('type', 'Тип', typeItems.find((i) => i.value === filters.type)?.label ?? filters.type);
-  facetChip('status', 'Статус', statusItems.find((i) => i.value === filters.status)?.label ?? filters.status);
+  if (filters.preset) {
+    // Один чип пресета вместо пары статус+год, которые он выставил.
+    activeChips.push({
+      key: 'preset',
+      label: `Онгоинги сезона: ${season.label}`,
+      clear: () => setFilters((prev) => ({
+        ...prev, preset: false, status: ALL, year: ALL,
+      })),
+    });
+  } else {
+    facetChip('status', 'Статус', statusItems.find((i) => i.value === filters.status)?.label ?? filters.status);
+    facetChip('year', 'Год', filters.year);
+  }
   facetChip('genre', 'Жанр', genreSelectValue);
-  facetChip('year', 'Год', filters.year);
   if (filters.sort !== 'default') {
     activeChips.push({
       key: 'sort',
@@ -752,7 +808,9 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
     if (phase === 'fallback') {
       if (!items) return;
       setLoadingMore(true);
-      void loadFallback(items.length, true);
+      // Offset — по сырым загруженным: скрытые пресетом карточки уже
+      // заняли свои места в постраничной выдаче backend.
+      void loadFallback(fallbackRawLoaded, true);
     } else {
       setShown((prev) => prev + PAGE_SIZE);
     }
@@ -782,6 +840,23 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
       <CatalogCacheIndicator status={cacheStatus} fallback={phase === 'fallback'} />
 
       {!hasSearchFilters ? <ContinueRow items={continueItems} /> : null}
+
+      <div className="catalog-presets" aria-label="Быстрые подборки каталога">
+        <button
+          type="button"
+          className={`chip catalog-preset${filters.preset ? ' active' : ''}`}
+          data-testid="catalog-preset-season-ongoing"
+          aria-pressed={filters.preset}
+          onClick={togglePreset}
+        >
+          Онгоинги сезона · {season.label}
+        </button>
+        {filters.preset ? (
+          <span className="muted small" role="status">
+            Выходящие сейчас тайтлы этого года, без промо-роликов и клипов.
+          </span>
+        ) : null}
+      </div>
 
       <div className="toolbar catalog-toolbar">
         <div className="field grow catalog-search-field">
@@ -951,7 +1026,7 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
           <p className="muted" role="status">Загружаем каталог…</p>
           <SkeletonGrid />
         </>
-      ) : items.length === 0 ? (
+      ) : items.length === 0 && !fallbackHasMore ? (
         <div className="empty-state tall" role="status" data-testid="catalog-empty">
           <strong>Ничего не нашлось.</strong>
           <span>
@@ -995,18 +1070,30 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
             </p>
           ) : null}
           <div className="load-more">
-            {catalogLoadMoreLabel(items.length, total, PAGE_SIZE) ? (
+            {catalogLoadMoreLabel(
+              phase === 'fallback' ? fallbackRawLoaded : items.length,
+              phase === 'fallback' ? fallbackTotal : total,
+              PAGE_SIZE,
+            ) ? (
               <button
                 type="button"
                 className="btn btn-ghost"
                 disabled={loadingMore}
-                aria-label={catalogLoadMoreAriaLabel(items.length, total, PAGE_SIZE) ?? undefined}
+                aria-label={catalogLoadMoreAriaLabel(
+                  phase === 'fallback' ? fallbackRawLoaded : items.length,
+                  phase === 'fallback' ? fallbackTotal : total,
+                  PAGE_SIZE,
+                ) ?? undefined}
                 data-testid="catalog-more"
                 onClick={loadMore}
               >
                 {loadingMore
                   ? 'Загружаем…'
-                  : catalogLoadMoreLabel(items.length, total, PAGE_SIZE)}
+                  : catalogLoadMoreLabel(
+                    phase === 'fallback' ? fallbackRawLoaded : items.length,
+                    phase === 'fallback' ? fallbackTotal : total,
+                    PAGE_SIZE,
+                  )}
               </button>
             ) : null}
             <p className="muted small load-more-shown" role="status"
