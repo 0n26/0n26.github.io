@@ -10,7 +10,7 @@ export const routes = [
   { path: '/recommendations', title: 'Рекомендации — AnHub' },
   { path: '/schedule', title: 'Расписание — AnHub' },
   { path: '/members', title: 'Участники — AnHub' },
-  { path: '/feed', title: 'Лента друзей — AnHub' },
+  { path: '/feed', title: 'Лента — AnHub' },
   { path: '/shop', title: 'Магазин очков — AnHub' },
   { path: '/inventory', title: 'Инвентарь — AnHub' },
   { path: '/market', title: 'Торговая площадка — AnHub' },

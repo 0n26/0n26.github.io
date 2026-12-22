@@ -117,7 +117,7 @@ export const AboutPage = lazyPage('страницу о проекте', () =>
 export const ChangelogPage = lazyPage('список изменений', () =>
   import('../pages/Changelog').then((m) => m.ChangelogPage));
 
-export const FeedPage = lazyPage('ленту друзей', () =>
+export const FeedPage = lazyPage('ленту', () =>
   import('../pages/Feed').then((m) => m.FeedPage));
 export const RecommendationsPage = lazyPage('рекомендации', () =>
   import('../pages/Recommendations').then((m) => m.RecommendationsPage));
