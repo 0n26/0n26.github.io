@@ -28,10 +28,19 @@ export interface Release {
   scheduleDay: number | null;
 }
 
-/** Озвучка тайтла для плеера: без дублей, без указания источника. */
+export type VoiceTrackType = 'dub' | 'subs';
+
+/**
+ * Озвучка тайтла: студия, тип дорожки и число серий. Источник, контейнер
+ * и провайдер в контракт не входят и участнику не показываются. studio и
+ * trackType могут отсутствовать в ответе прежнего backend окна — тогда
+ * они восстанавливаются из name тем же словарём алиасов.
+ */
 export interface Voice {
   id: string;
   name: string;
+  studio?: string;
+  trackType?: VoiceTrackType;
   episodeCount: number;
 }
 
@@ -92,6 +101,10 @@ export interface ScheduleItem {
   nextEpisodeAt: string;
   episodes: number | null;
   episodesAired: number | null;
+  /** Агрегат озвучек тайтла, как у плеера; прежний backend может не отдать. */
+  voices?: Voice[];
+  /** Совместимые подписи студий агрегата. */
+  dubLabels?: string[];
   releases: { source: string; sourceId: string; dubLabel: string | null }[];
 }
 
@@ -153,7 +166,11 @@ export function normalizeStreams(raw: unknown): Stream[] {
       quality: typeof qualityRaw === 'number' && Number.isFinite(qualityRaw) && qualityRaw > 0
         ? Math.round(qualityRaw)
         : null,
-      label: typeof item.label === 'string' && item.label.trim() ? item.label.trim() : null,
+      // label потока — только качество/тип: составная или внутренняя
+      // подпись провайдера участнику не показывается.
+      label: typeof item.label === 'string'
+        && /^(?:\d{3,4}p|hls|mp4)$/i.test(item.label.trim())
+        ? item.label.trim() : null,
     });
   }
   return result;
@@ -174,9 +191,14 @@ export function dedupeVoices(voices: Voice[] | null | undefined): Voice[] {
     if (byId.has(voice.id)) continue;
     byId.add(voice.id);
     const name = typeof voice.name === 'string' && voice.name.trim() ? voice.name.trim() : 'Озвучка без названия';
+    // Студия и тип дорожки: из контракта, а у прежнего backend окна —
+    // восстановлены из имени тем же словарём алиасов.
+    const fromName = normalizeVoiceLabels(voice.studio ?? name)[0];
     const normalized: Voice = {
       id: voice.id,
       name,
+      studio: voice.studio ?? fromName?.studio,
+      trackType: voice.trackType ?? fromName?.trackType ?? 'dub',
       episodeCount: typeof voice.episodeCount === 'number' && voice.episodeCount > 0
         ? Math.floor(voice.episodeCount)
         : 0,
@@ -192,7 +214,8 @@ export function dedupeVoices(voices: Voice[] | null | undefined): Voice[] {
       result[existing] = normalized;
     }
   }
-  return result;
+  // Порядок меню плеера: полнота серий и приоритет студии, как backend.
+  return sortVoices(result);
 }
 
 export interface MatchCandidate {
@@ -673,80 +696,214 @@ export function rejectMatch(source: string, sourceId: string): Promise<unknown> 
 // --- подписи для экранов ---
 
 /**
- * Подпись озвучки для участников: сама подпись, если её можно показать,
- * иначе null. Внутреннее название узнаётся целиком после снятия
- * разделителей: известные написания источников и провайдеров (включая
- * прежнее AniLibria и кириллицу) с доменными и служебными суффиксами вида
- * .TV, .top, Team, Dub. Обычная студия, где такое слово лишь часть другого
- * названия, не скрывается: совпадение обязано покрывать всю подпись.
- * Одна фильтрация на карточки и расписание; в плеере поверх неё
- * displayVoiceNames разрешает студийные названия озвучки.
+ * Словарь алиасов студий озвучки — вровень backend (voices.ts): компактная
+ * форма написания -> каноничные id и студия. AniLibria — каноничное имя,
+ * AniLiberty — прежнее написание той же студии, id не меняется ради
+ * сохранённых позиций.
  */
-export function visibleDubLabel(label: string | null | undefined): string | null {
-  const dub = label?.trim().replace(/\s+/g, ' ') ?? '';
-  if (!dub
-    || /^(?:www|studio|team)?(?:ani(?:lib(?:erty|ria|erti)|me(?:vost|lib|go))|yummy(?:anime)?|yani|kodik|(?:cdn)?videohub|sibnet|анили(?:брия|берти)|аниме(?:вост|либ|го)|ямми(?:аниме)?|кодик|сибнет)(?:tv|тв|online|онлайн|club|top|org|me|ru|info|com|site|xyz|team|studio|player|dub|voice|озвучка|\d)*$/
-      .test(dub.toLowerCase().replace(/[^a-zа-яё0-9]/g, ''))) return null;
-  return dub;
+const VOICE_ALIASES: Record<string, { id: string; studio: string }> = {
+  anilibria: { id: 'aniliberty', studio: 'AniLibria' },
+  aniliberty: { id: 'aniliberty', studio: 'AniLibria' },
+  animevost: { id: 'animevost', studio: 'AnimeVost' },
+  anidub: { id: 'anidub', studio: 'AniDUB' },
+  anistar: { id: 'anistar', studio: 'AniStar' },
+  shiza: { id: 'shiza-project', studio: 'SHIZA Project' },
+  shizaproject: { id: 'shiza-project', studio: 'SHIZA Project' },
+  studioband: { id: 'studio-band', studio: 'Studio Band' },
+  dreamcast: { id: 'dream-cast', studio: 'Dream Cast' },
+  jam: { id: 'jam', studio: 'JAM' },
+  deep: { id: 'deep', studio: 'DEEP' },
+  reanimedia: { id: 'reanimedia', studio: 'Reanimedia' },
+  sovetromantica: { id: 'sovetromantica', studio: 'SovetRomantica' },
+  dubclub: { id: 'dub-club', studio: 'Dub Club' },
+  fsg: { id: 'fsg', studio: 'FSG' },
+  'студийнаябанда': { id: 'studio-band', studio: 'Studio Band' },
+  freedub: { id: 'freedub-studio', studio: 'Freedub Studio' },
+  freedubstudio: { id: 'freedub-studio', studio: 'Freedub Studio' },
+};
+
+/** Приоритет известных студий при равной полноте (меньше — выше), как backend. */
+const STUDIO_PRIORITY: Record<string, number> = {
+  aniliberty: 0,
+  animevost: 1,
+  anidub: 2,
+  'shiza-project': 3,
+  'studio-band': 4,
+  'dream-cast': 5,
+  jam: 6,
+  deep: 7,
+  reanimedia: 8,
+};
+
+/**
+ * Внутренние части составной подписи: контейнер команд или провайдер
+ * потока, а не студия. AniLibria и AnimeVost сюда не входят: это студии
+ * озвучки и показываются названием везде — карточки, расписание, плеер.
+ */
+const INTERNAL_LABEL_PARTS = new Set([
+  'kodik', 'sibnet', 'cdnvideohub', 'videohub', 'yummy', 'yummyanime',
+  'yani', 'animelib', 'animego',
+  'кодик', 'сибнет', 'ямми', 'яммианиме', 'анимелиб', 'анимего',
+]);
+
+function compactLabel(value: string): string {
+  return value.toLowerCase().replace(/[^a-zа-яё0-9]/g, '');
 }
 
-/** Озвучки для карточек участников: без пустых, без дублей, без внутренних. */
-export function visibleDubLabels(
-  releases: readonly { dubLabel: string | null }[],
-): string[] {
+function isInternalLabelPart(part: string): boolean {
+  const key = compactLabel(part);
+  if (!key) return true;
+  if (INTERNAL_LABEL_PARTS.has(key)) return true;
+  return /^(?:www|studio|team)?(?:kodik|sibnet|(?:cdn)?videohub|yummy(?:anime)?|yani|anime(?:lib|go)|кодик|сибнет|ямми(?:аниме)?|аниме(?:либ|го))(?:tv|тв|online|онлайн|club|top|org|me|ru|info|com|site|xyz|team|studio|player|dub|voice|озвучка|\d)*$/.test(key);
+}
+
+/** Составная подпись сводится к студийным частям, внутренние выбрасываются. */
+function compositeLabelParts(label: string): string[] {
+  const withoutInternalParens = label.replace(
+    /\s*[[(]([^\])]*)[\])]/g,
+    (whole, inner: string) => (isInternalLabelPart(inner) ? '' : whole),
+  );
+  return withoutInternalParens
+    .split(/\s*(?:\/|\||\+|;|,)\s*|\s+[—–-]\s+|:\s+/)
+    .map((part) => part.trim())
+    .filter((part) => part && !isInternalLabelPart(part));
+}
+
+export interface NormalizedVoiceLabel {
+  id: string;
+  studio: string;
+  trackType: VoiceTrackType;
+  name: string;
+}
+
+function normalizeSingleVoiceLabel(raw: string): NormalizedVoiceLabel | null {
+  let value = raw.replace(/\s+/g, ' ').trim();
+  if (!value) return null;
+  value = value.replace(/\s*\(\d+\s*эп\.\)\s*$/i, '').trim();
+  let subs = false;
+  const subsMarker = /[\s([]*(?:субтитры|суб|subs?|subtitles)[\s)\]]*$/i;
+  if (subsMarker.test(value) && value.replace(subsMarker, '').trim()) {
+    subs = true;
+    value = value.replace(subsMarker, '').trim();
+  } else if (/^(?:субтитры|subs?|subtitles|оригинал\s*\+\s*субтитры)$/i.test(value)) {
+    return { id: 'subs', studio: 'Субтитры', trackType: 'subs', name: 'Субтитры' };
+  }
+  value = value
+    .replace(/\s*[[(](?:озвучка|дубляж|voice|dub)[\])]\s*$/i, '')
+    .replace(/^www\./i, '')
+    .replace(/\.(?:tv|org|top|ru|com|me|info|site|xyz|club|online)$/i, '')
+    .replace(/\s+tv$/i, '')
+    .replace(/^[\s#@.\-–—]+/g, '')
+    .replace(/[\s.\-–—]+$/g, '')
+    .trim();
+  if (!value || isInternalLabelPart(value)) return null;
+  // Студия с доменным/служебным суффиксом целиком: AniLibria.TV, Team AniLibria.
+  const compact = compactLabel(value);
+  const studioMatch = /^(?:www|studio|team)?(anilib(?:erty|ria|erti)|animevost|анили(?:брия|берти)|анимевост)(?:tv|тв|online|онлайн|club|top|org|me|ru|info|com|site|xyz|team|studio|player|dub|voice|озвучка|\d)*$/.exec(compact);
+  const aliasKey = studioMatch
+    ? (studioMatch[1].startsWith('ani') && !studioMatch[1].startsWith('anime')
+      || studioMatch[1].startsWith('анили') ? 'anilibria' : 'animevost')
+    : compact;
+  const alias = VOICE_ALIASES[aliasKey];
+  const studio = alias?.studio ?? value;
+  const baseId = alias?.id ?? compactLabel(value);
+  return {
+    id: subs ? `${baseId}-subs` : baseId,
+    studio,
+    trackType: subs ? 'subs' : 'dub',
+    name: subs ? `${studio} (субтитры)` : studio,
+  };
+}
+
+/** Все студии составной подписи; только внутренние части — пустой список. */
+export function normalizeVoiceLabels(
+  label: string | null | undefined,
+): NormalizedVoiceLabel[] {
+  const value = label?.replace(/\s+/g, ' ').trim() ?? '';
+  if (!value) return [];
+  if (/^(?:субтитры|subs?|subtitles|оригинал\s*\+\s*субтитры)$/i.test(value)) {
+    const single = normalizeSingleVoiceLabel(value);
+    return single ? [single] : [];
+  }
+  const subsTail = /[\s([]*(?:субтитры|суб|subs?|subtitles)[\s)\]]*$/i.test(value);
   const seen = new Set<string>();
-  return releases.flatMap(({ dubLabel }) => {
-    const dub = visibleDubLabel(dubLabel);
-    const key = dub?.toLowerCase() ?? '';
-    if (!dub || seen.has(key)) return [];
-    seen.add(key);
-    return [dub];
+  return compositeLabelParts(value).flatMap((part) => {
+    const normalized = normalizeSingleVoiceLabel(
+      subsTail && !/субтитры|суб|sub/i.test(part) ? `${part} (субтитры)` : part,
+    );
+    if (!normalized || seen.has(normalized.id)) return [];
+    seen.add(normalized.id);
+    return [normalized];
   });
 }
 
 /**
- * Студийные имена, которые в плеере являются названием озвучки, а не
- * источником: AniLibria (включая прежнее написание AniLiberty) и
- * AnimeVost во всех вариантах написания и с доменными/служебными
- * суффиксами. Возвращает каноничное название, пометка «(субтитры)»
- * сохраняется. Только плеер: карточки и расписание эти имена по-прежнему
- * прячут через visibleDubLabel.
+ * Подпись озвучки для участника: студия из подписи, иначе null.
+ * AniLibria и AnimeVost показываются названием, контейнеры и провайдеры
+ * (включая составные подписи и кириллицу) — никогда.
  */
-function playerStudioName(label: string): string | null {
-  let dub = label.trim().replace(/\s+/g, ' ');
-  let subs = false;
-  const subsMarker = /\s*[\[(]?(?:субтитры|subs?|subtitles)[\])]?\s*$/i;
-  if (subsMarker.test(dub) && dub.replace(subsMarker, '').trim()) {
-    subs = true;
-    dub = dub.replace(subsMarker, '').trim();
-  }
-  const compact = dub.toLowerCase().replace(/[^a-zа-яё0-9]/g, '');
-  const suffix = '(?:tv|тв|online|онлайн|club|top|org|me|ru|info|com|site|xyz|team|studio|player|dub|voice|озвучка|\d)*';
-  const prefix = '(?:www|studio|team)?';
-  let studio: string | null = null;
-  if (new RegExp(`^${prefix}(?:anilib(?:erty|ria|erti)|анили(?:брия|берти))${suffix}$`).test(compact)) {
-    studio = 'AniLibria';
-  } else if (new RegExp(`^${prefix}(?:animevost|анимевост)${suffix}$`).test(compact)) {
-    studio = 'AnimeVost';
-  }
-  return studio ? `${studio}${subs ? ' (субтитры)' : ''}` : null;
+export function visibleDubLabel(label: string | null | undefined): string | null {
+  return normalizeVoiceLabels(label)[0]?.name ?? null;
+}
+
+/** Подписи озвучек для участника: без пустых, без дублей, без внутренних. */
+export function visibleDubLabels(
+  releases: readonly { dubLabel: string | null }[],
+): string[] {
+  return aggregateCardVoices(releases).map((voice) => voice.name);
 }
 
 /**
- * Имена озвучек плеера для меню, заголовка и доступного имени: всегда
- * название озвучки — студия канонично (playerStudioName), обычная
- * команда как есть. Контейнерное/провайдерное имя и пустое название
- * участнику не показываются: вместо номера — честная подпись
- * «Озвучка без названия» (одинаковые подписи схлопывает dedupeVoices).
+ * Агрегат озвучек карточки по релизам снимка — тот же порядок, что у
+ * плеера: полнота серий, дубляж выше субтитров при равенстве, приоритет
+ * студии, затем имя. Контейнеры и провайдеры в агрегат не попадают.
+ */
+export function aggregateCardVoices(
+  releases: readonly { dubLabel: string | null; episodesTotal?: number | null }[],
+): Voice[] {
+  const byId = new Map<string, Voice>();
+  for (const release of releases) {
+    for (const normalized of normalizeVoiceLabels(release.dubLabel)) {
+      const existing = byId.get(normalized.id);
+      const episodeCount = release.episodesTotal ?? 0;
+      if (!existing) {
+        byId.set(normalized.id, { ...normalized, episodeCount });
+      } else if (episodeCount > existing.episodeCount) {
+        existing.episodeCount = episodeCount;
+      }
+    }
+  }
+  return sortVoices([...byId.values()]);
+}
+
+/** Порядок озвучек: полнота, дубляж выше субтитров, приоритет студии, имя. */
+export function sortVoices(voices: Voice[]): Voice[] {
+  return [...voices].sort((a, b) =>
+    b.episodeCount - a.episodeCount
+    || Number(a.trackType === 'subs') - Number(b.trackType === 'subs')
+    || (STUDIO_PRIORITY[a.id.replace(/-subs$/, '')] ?? 50)
+      - (STUDIO_PRIORITY[b.id.replace(/-subs$/, '')] ?? 50)
+    || a.name.localeCompare(b.name, 'ru'));
+}
+
+/**
+ * Имена озвучек плеера: всегда название озвучки — студия канонично по
+ * словарю алиасов, обычная команда как есть, составная подпись сведена к
+ * студии. Контейнерное/провайдерное имя участнику не показывается:
+ * вместо номера — «Озвучка без названия».
  */
 export function displayVoiceNames(
-  voices: readonly { name: string }[],
+  voices: readonly { name: string; studio?: string; trackType?: VoiceTrackType }[],
 ): string[] {
-  return voices.map((voice) => (
-    playerStudioName(voice.name ?? '')
-    ?? visibleDubLabel(voice.name)
-    ?? 'Озвучка без названия'
-  ));
+  return voices.map((voice) => {
+    if (voice.studio) {
+      const normalized = normalizeVoiceLabels(voice.studio)[0];
+      const studio = normalized?.studio ?? voice.studio;
+      return voice.trackType === 'subs' && studio !== 'Субтитры'
+        ? `${studio} (субтитры)` : studio;
+    }
+    return normalizeVoiceLabels(voice.name ?? '')[0]?.name ?? 'Озвучка без названия';
+  });
 }
 
 const TYPE_LABELS: Record<string, string> = {

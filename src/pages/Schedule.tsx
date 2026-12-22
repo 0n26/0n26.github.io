@@ -49,6 +49,15 @@ function ScheduleCard({ item, now, upcomingId, priority }: {
         <span className="schedule-meta">
           <time dateTime={item.nextEpisodeAt}>{formatScheduleTime(at)}</time>
           {' · '}{nextEpisodeLabel(item)}
+          {item.voices && item.voices.length > 0 ? (
+            <>
+              {' · '}
+              <span aria-label={`Озвучки: ${item.voices.map((v) => v.name).join(', ')}`}>
+                {item.voices[0].name}
+                {item.voices.length > 1 ? ` +${item.voices.length - 1}` : ''}
+              </span>
+            </>
+          ) : null}
         </span>
         <span className="schedule-timing">{timing}</span>
       </span>

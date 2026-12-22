@@ -17,7 +17,8 @@ import {
   type WatchPosition,
 } from '../app/positions';
 import {
-  formatRate, loadPlayerSettings, PLAYBACK_RATES, savePlayerSettings,
+  formatRate, KNOWN_VOICE_STUDIOS, loadPlayerSettings, PLAYBACK_RATES,
+  savePlayerSettings,
   setThemeChoice, subscribeThemeChoice,
   type PlaybackRate, type PlayerSettings,
 } from '../app/settings';
@@ -133,6 +134,25 @@ function SettingsCard() {
           Включено по умолчанию: в конце серии плеер сам открывает следующую.
           Выключите, чтобы плеер останавливался и не подгружал следующую
           заранее; вручную перейти можно кнопкой «Следующая серия» и в меню серий.
+        </p>
+        <label className="field">
+          <span className="field-label">Предпочтительная озвучка</span>
+          <select
+            className="input settings-select"
+            value={player.preferredVoice ?? ''}
+            onChange={(event) => updatePlayer({
+              preferredVoice: event.currentTarget.value || null,
+            })}
+          >
+            <option value="">Автоматически</option>
+            {KNOWN_VOICE_STUDIOS.map((voice) => (
+              <option key={voice.id} value={voice.id}>{voice.studio}</option>
+            ))}
+          </select>
+        </label>
+        <p className="muted small settings-hint">
+          Новый тайтл откроется с этой студии, если она у него есть.
+          Продолжение просмотра остаётся на своей озвучке.
         </p>
         <label className="field">
           <span className="field-label">Скорость по умолчанию</span>

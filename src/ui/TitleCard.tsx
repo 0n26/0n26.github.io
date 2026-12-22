@@ -1,8 +1,8 @@
 import { memo } from 'preact/compat';
 import { useRef, useState } from 'preact/hooks';
 import {
-  cardEpisodesLabel, statusLabel, titleAltName, titleName, typeLabel,
-  visibleDubLabels, visibleRating, type CanonicalTitle,
+  aggregateCardVoices, cardEpisodesLabel, statusLabel, titleAltName, titleName,
+  typeLabel, visibleRating, type CanonicalTitle,
 } from '../app/catalog';
 import { animePath } from '../app/router';
 
@@ -70,9 +70,9 @@ export const TitleCard = memo(function TitleCard({ title, priority = false }: { 
     typeLabel(title.type),
     statusLabel(title.status),
   ].filter(Boolean).join(' · ');
-  // Озвучка, названная внутренним именем, бейджем не показывается:
-  // фильтрация visibleDubLabels.
-  const dubs = visibleDubLabels(title.releases);
+  // Агрегат озвучек, как у плеера: студии названием (AniLibria и
+  // AnimeVost включительно), контейнеры и провайдеры скрыты.
+  const dubs = aggregateCardVoices(title.releases);
   const rating = visibleRating(title.rating);
   // Серии первым бейджем: дубли одного названия различимы по году, типу
   // и сериям без открытия, озвучки не вытесняют эту подпись за край.
@@ -108,9 +108,15 @@ export const TitleCard = memo(function TitleCard({ title, priority = false }: { 
             {episodes}
           </span>
         ) : null}
-        {dubs.slice(0, episodes ? 1 : 2).map((dub) => (
-          <span key={dub} className="badge badge-dub">{dub}</span>
+        {dubs.slice(0, 1).map((dub) => (
+          <span key={dub.id} className="badge badge-dub"
+            aria-label={`Озвучки: ${dubs.map((v) => v.name).join(', ')}`}>
+            {dub.name}
+          </span>
         ))}
+        {dubs.length > 1 ? (
+          <span className="badge badge-dub" aria-hidden="true">+{dubs.length - 1}</span>
+        ) : null}
       </span>
     </a>
   );
