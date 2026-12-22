@@ -398,6 +398,18 @@ describe('voices and stream normalization (player rebuild)', () => {
       { id: 'v2', name: 'aniliberty', episodeCount: 28 },
       { id: 'v3', name: 'AnimeVost', episodeCount: 10 },
     ]);
+    // Прежнее и каноничное написание одной студии — один пункт меню,
+    // безымянные контейнеры схлопываются в одну подпись без номера.
+    expect(dedupeVoices([
+      { id: 'a', name: 'AniLiberty', episodeCount: 12 },
+      { id: 'b', name: 'AniLibria.TV', episodeCount: 28 },
+      { id: 'c', name: 'AnimeLIB', episodeCount: 10 },
+      { id: 'd', name: 'YummyAnime', episodeCount: 28 },
+      { id: 'e', name: '', episodeCount: 3 },
+    ])).toEqual([
+      { id: 'b', name: 'AniLibria.TV', episodeCount: 28 },
+      { id: 'd', name: 'YummyAnime', episodeCount: 28 },
+    ]);
     expect(dedupeVoices(undefined)).toEqual([]);
     expect(dedupeVoices(null)).toEqual([]);
   });

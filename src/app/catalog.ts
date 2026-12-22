@@ -160,8 +160,9 @@ export function normalizeStreams(raw: unknown): Stream[] {
 }
 
 /**
- * Озвучки без дублей: один id — одна запись; одно имя (без учёта регистра и
- * пробелов) — одна запись с наибольшим числом серий, порядок первой встречи.
+ * Озвучки без дублей: один id — одна запись; одна подпись плеера
+ * (displayVoiceNames, без учёта регистра) — одна запись с наибольшим
+ * числом серий, порядок первой встречи.
  */
 export function dedupeVoices(voices: Voice[] | null | undefined): Voice[] {
   if (!voices) return [];
@@ -172,7 +173,7 @@ export function dedupeVoices(voices: Voice[] | null | undefined): Voice[] {
     if (!voice || typeof voice.id !== 'string' || !voice.id) continue;
     if (byId.has(voice.id)) continue;
     byId.add(voice.id);
-    const name = typeof voice.name === 'string' && voice.name.trim() ? voice.name.trim() : 'Озвучка';
+    const name = typeof voice.name === 'string' && voice.name.trim() ? voice.name.trim() : 'Озвучка без названия';
     const normalized: Voice = {
       id: voice.id,
       name,
@@ -180,7 +181,9 @@ export function dedupeVoices(voices: Voice[] | null | undefined): Voice[] {
         ? Math.floor(voice.episodeCount)
         : 0,
     };
-    const nameKey = name.toLowerCase().replace(/\s+/g, ' ');
+    // Ключ — подпись плеера: прежнее и каноничное написание одной студии
+    // и безымянные контейнеры не дают двух одинаковых пунктов меню.
+    const nameKey = displayVoiceNames([{ name }])[0].toLowerCase();
     const existing = indexByName.get(nameKey);
     if (existing === undefined) {
       indexByName.set(nameKey, result.length);
@@ -676,7 +679,8 @@ export function rejectMatch(source: string, sourceId: string): Promise<unknown> 
  * прежнее AniLibria и кириллицу) с доменными и служебными суффиксами вида
  * .TV, .top, Team, Dub. Обычная студия, где такое слово лишь часть другого
  * названия, не скрывается: совпадение обязано покрывать всю подпись.
- * Одна фильтрация на карточки, расписание и плеер.
+ * Одна фильтрация на карточки и расписание; в плеере поверх неё
+ * displayVoiceNames разрешает студийные названия озвучки.
  */
 export function visibleDubLabel(label: string | null | undefined): string | null {
   const dub = label?.trim().replace(/\s+/g, ' ') ?? '';
@@ -701,33 +705,48 @@ export function visibleDubLabels(
 }
 
 /**
- * Имена озвучек плеера для меню, заголовка и доступного имени: обычная
- * студия показывается как есть, внутреннее название заменяется нейтральной
- * «Озвучкой». Скрытых несколько — они нумеруются, чтобы пункты меню не
- * сливались; одна скрытая номера не получает. Замена не совпадает с
- * видимым именем студии: при столкновении номер сдвигается.
+ * Студийные имена, которые в плеере являются названием озвучки, а не
+ * источником: AniLibria (включая прежнее написание AniLiberty) и
+ * AnimeVost во всех вариантах написания и с доменными/служебными
+ * суффиксами. Возвращает каноничное название, пометка «(субтитры)»
+ * сохраняется. Только плеер: карточки и расписание эти имена по-прежнему
+ * прячут через visibleDubLabel.
+ */
+function playerStudioName(label: string): string | null {
+  let dub = label.trim().replace(/\s+/g, ' ');
+  let subs = false;
+  const subsMarker = /\s*[\[(]?(?:субтитры|subs?|subtitles)[\])]?\s*$/i;
+  if (subsMarker.test(dub) && dub.replace(subsMarker, '').trim()) {
+    subs = true;
+    dub = dub.replace(subsMarker, '').trim();
+  }
+  const compact = dub.toLowerCase().replace(/[^a-zа-яё0-9]/g, '');
+  const suffix = '(?:tv|тв|online|онлайн|club|top|org|me|ru|info|com|site|xyz|team|studio|player|dub|voice|озвучка|\d)*';
+  const prefix = '(?:www|studio|team)?';
+  let studio: string | null = null;
+  if (new RegExp(`^${prefix}(?:anilib(?:erty|ria|erti)|анили(?:брия|берти))${suffix}$`).test(compact)) {
+    studio = 'AniLibria';
+  } else if (new RegExp(`^${prefix}(?:animevost|анимевост)${suffix}$`).test(compact)) {
+    studio = 'AnimeVost';
+  }
+  return studio ? `${studio}${subs ? ' (субтитры)' : ''}` : null;
+}
+
+/**
+ * Имена озвучек плеера для меню, заголовка и доступного имени: всегда
+ * название озвучки — студия канонично (playerStudioName), обычная
+ * команда как есть. Контейнерное/провайдерное имя и пустое название
+ * участнику не показываются: вместо номера — честная подпись
+ * «Озвучка без названия» (одинаковые подписи схлопывает dedupeVoices).
  */
 export function displayVoiceNames(
   voices: readonly { name: string }[],
 ): string[] {
-  const visible = voices.map((voice) => visibleDubLabel(voice.name));
-  const hiddenCount = visible.filter((name) => name === null).length;
-  const taken = new Set(
-    visible.flatMap((name) => (name ? [name.toLowerCase()] : [])),
-  );
-  let hiddenIndex = 0;
-  return visible.map((name) => {
-    if (name) return name;
-    hiddenIndex += 1;
-    let number = hiddenCount === 1 ? 1 : hiddenIndex;
-    let candidate = hiddenCount === 1 ? 'Озвучка' : `Озвучка ${number}`;
-    while (taken.has(candidate.toLowerCase())) {
-      number += 1;
-      candidate = `Озвучка ${number}`;
-    }
-    taken.add(candidate.toLowerCase());
-    return candidate;
-  });
+  return voices.map((voice) => (
+    playerStudioName(voice.name ?? '')
+    ?? visibleDubLabel(voice.name)
+    ?? 'Озвучка без названия'
+  ));
 }
 
 const TYPE_LABELS: Record<string, string> = {
