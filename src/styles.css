@@ -2461,6 +2461,12 @@ a.community-actor:hover .community-actor-name { color: var(--accent); }
 .catalog-toolbar > .field { min-width: 0; }
 .catalog-toolbar > .field:not(.grow) { flex: 0 1 168px; }
 .catalog-toolbar > .field.grow { flex: 1 1 220px; min-width: 180px; }
+/* Подписи фасетов со счётчиками («Боевые искусства (1 234)») не распирают
+   триггер: значение обрезается многоточием, полное имя — в aria-label. */
+.catalog-toolbar .select-trigger { min-width: 0; }
+.catalog-toolbar .select-trigger [data-part="value-text"] {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+}
 @media (max-width: 640px) {
   .recommendations-shelf { margin-top: 32px; }
   .recommendation-actions .btn { flex: 1 1 100%; }
