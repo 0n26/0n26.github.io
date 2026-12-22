@@ -301,16 +301,17 @@ jobs:
         run: |
           since=$(date -u -d '30 days ago' +%Y-%m-%dT%H:%M:%SZ)
           count=0
-          for page in 1 2 3 4 5; do
+          for page in $(seq 1 20); do
             response=$(curl -sf -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/0n26/deployments?env=preview&per_page=100&page=$page") || {
+              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/0n26/deployments?env=preview&page=$page") || {
               echo '::warning::Не удалось прочитать деплойменты Pages — квота сборок не проверена.'
               exit 0
             }
             page_count=$(jq --arg since "$since" \
               '[.result[] | select(.created_on >= $since)] | length' <<<"$response")
             count=$((count + page_count))
-            [[ "$page_count" -lt 100 ]] && break
+            oldest=$(jq -r '.result[-1].created_on // ""' <<<"$response")
+            [[ -z "$oldest" || "$oldest" < "$since" ]] && break
           done
           echo "preview deployments in 30 days: $count (budget 500, warn at 400)"
           if [[ "$count" -ge 400 ]]; then
