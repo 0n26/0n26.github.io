@@ -245,3 +245,8 @@ export function InstallPrompt({ force = false }: { force?: boolean } = {}) {
     </section>
   );
 }
+
+/** Обёртка без пропсов для ленивой оболочки App. */
+export function InstallPromptShell() {
+  return <InstallPrompt />;
+}

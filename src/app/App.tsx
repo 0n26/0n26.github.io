@@ -5,27 +5,28 @@ import { applyTheme, loadThemeChoice, type ThemeChoice } from '../theme/theme';
 import { setThemeChoice, subscribeThemeChoice } from './settings';
 import { APP_VERSION_LABEL } from './version';
 import { handleLinkClick, matchRoute, navigate, parseAnimeId, parseMemberId, titleFor, type RoutePath } from './router';
+import { navigationScrollAction, parseCatalogReturnState } from './catalog-return';
+import { CATALOG_PAGE_SIZE } from './catalog-pagination';
 import { SESSION_EVENT, SESSION_KEY, getSession, logout, me, type User } from './api';
 import { adminHomePath } from './admin-home';
 import { AppMenu } from '../ui/overlays/Menu';
 import { AppDrawer } from '../ui/overlays/Drawer';
 import { CatalogPage } from '../pages/Catalog';
-import { SchedulePage } from '../pages/Schedule';
 import { TitlePage } from '../pages/Title';
-import { NotFoundPage } from '../pages/Empty';
 // Тяжёлые разделы — ленивыми чанками (бюджет главного чанка), см. lazy-pages.
 import {
   AboutPage, AdminCatalogPage, AdminMatchingPage, AdminOverviewPage,
   AdminPeoplePage, AdminReportsPage, AdminSystemPage, AdminVersionsPage, ChangelogPage, DiscordCallbackPage,
   FeedPage, InventoryPage, LoginPage, MarketPage, MemberProfilePage, MembersPage,
-  ProfilePage, RecommendationsPage, RegisterPage, ShopPage, ShikimoriCallbackPage,
+  NotFoundPage,
+  ProfilePage, RecommendationsPage, RegisterPage, SchedulePage, ShopPage,
+  ShikimoriCallbackPage,
 } from './lazy-pages';
 import {
   CARD_DROP_EVENT, ECONOMY_EVENT, fetchEconomyMe, formatPoints, rarityLabel,
   type DroppedCard,
 } from './economy-header';
 import { displayNameOf } from './display-name';
-import { OfflineBanner } from '../ui/OfflineBanner';
 import type { ComponentType } from 'preact';
 import { MobileNav } from '../ui/MobileNav';
 
@@ -50,7 +51,10 @@ const themeLabel: Record<ThemeChoice, { icon: string; text: string }> = {
   system: { icon: '◐', text: 'Системная' },
 };
 
-interface RouteState { path: RoutePath | null; animeId: number | null; memberId: string | null; location: string }
+interface RouteState {
+  path: RoutePath | null; animeId: number | null; memberId: string | null;
+  location: string; seq: number; restoreCatalog: boolean;
+}
 
 function currentRoute(): RouteState {
   return {
@@ -58,21 +62,40 @@ function currentRoute(): RouteState {
     animeId: parseAnimeId(window.location.pathname),
     memberId: parseMemberId(window.location.pathname),
     location: window.location.pathname + window.location.search,
+    seq: 0,
+    // Перезагрузка записи каталога с состоянием: место восстанавливаем,
+    // как при Back. Свежая запись состояния не несёт.
+    restoreCatalog: window.location.pathname === '/'
+      && parseCatalogReturnState(window.history.state, CATALOG_PAGE_SIZE) !== null,
   };
 }
 
 function useRoute(): RouteState {
   const [route, setRoute] = useState<RouteState>(currentRoute);
   useEffect(() => {
-    const onPop = () => {
+    const onPop = (event: PopStateEvent) => {
       const next = currentRoute();
+      let action: ReturnType<typeof navigationScrollAction> = 'top';
       setRoute((prev) => {
-        if (prev.location.split('?')[0] !== next.location.split('?')[0]) window.scrollTo(0, 0);
-        return next;
+        action = navigationScrollAction(
+          event.isTrusted,
+          prev.location.split('?')[0],
+          next.location.split('?')[0],
+          window.location.hash,
+          event.state ?? window.history.state,
+          CATALOG_PAGE_SIZE,
+        );
+        if (action === 'top') window.scrollTo(0, 0);
+        return { ...next, seq: prev.seq + 1, restoreCatalog: action === 'restore' };
       });
       document.title = titleFor(next.path);
-      // SPA-навигация: фокус в содержимое, иначе он падает в body (WCAG 2.4.3).
-      requestAnimationFrame(() => document.getElementById('content')?.focus({ preventScroll: true }));
+      // Back в каталог и к якорю тайтла место восстанавливают сами
+      // (каталог ставит фокус на карточку): фокус в содержимое там
+      // уводил бы от места. Остальная SPA-навигация: фокус в
+      // содержимое, иначе он падает в body (WCAG 2.4.3).
+      if (action === 'top') {
+        requestAnimationFrame(() => document.getElementById('content')?.focus({ preventScroll: true }));
+      }
     };
     document.title = titleFor(matchRoute(window.location.pathname));
     window.addEventListener('popstate', onPop);
@@ -303,38 +326,29 @@ function Footer() {
   );
 }
 
-/** Prompt обновления PWA: ленивый чанк менеджера версий после рендера. */
-function LazyPwaUpdatePrompt() {
-  const [Prompt, setPrompt] = useState<ComponentType | null>(null);
-  useEffect(() => {
-    let alive = true;
-    import('./pwa-update')
-      .then((mod) => { if (alive) setPrompt(() => mod.PwaUpdatePrompt); })
-      .catch(() => { /* без менеджера приложение работает, SW обновится при запуске */ });
-    return () => { alive = false; };
-  }, []);
-  return Prompt ? <Prompt /> : null;
-}
-
 /**
- * Онбординг установки PWA: ленивый чанк после рендера (главный чанк в
- * бюджете 150 KiB). Событие beforeinstallprompt main.tsx перехватывает
- * рано и прячет, компонент заберёт его при монтировании.
+ * Ленивые куски оболочки после рендера (главный чанк в бюджете 150 KiB):
+ * prompt обновления PWA, онбординг установки (beforeinstallprompt
+ * main.tsx перехватывает рано и прячет, компонент заберёт его при
+ * монтировании) и офлайн-баннер. Без них приложение работает: SW
+ * обновится при запуске, установка доступна из профиля.
  */
-function LazyInstallPrompt() {
-  const [Prompt, setPrompt] = useState<ComponentType | null>(null);
+function LazyShell({ load }: { load: () => Promise<ComponentType> }) {
+  const [Shell, setShell] = useState<ComponentType | null>(null);
   useEffect(() => {
     let alive = true;
-    import('../ui/InstallPrompt')
-      .then((mod) => { if (alive) setPrompt(() => mod.InstallPrompt); })
-      .catch(() => { /* без онбординга приложение работает, установка — из профиля */ });
+    load()
+      .then((component) => { if (alive) setShell(() => component); })
+      .catch(() => { /* ленивый кусок оболочки не критичен */ });
     return () => { alive = false; };
+    // load задаётся один раз при монтировании оболочки.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  return Prompt ? <Prompt /> : null;
+  return Shell ? <Shell /> : null;
 }
 
 export function App() {
-  const { path, animeId, memberId } = useRoute();
+  const { path, animeId, memberId, seq, restoreCatalog } = useRoute();
   const [theme, setTheme] = useState<ThemeChoice>(() => loadThemeChoice());
   const user = useSessionUser();
 
@@ -371,15 +385,15 @@ export function App() {
     <ChakraProvider value={system}>
       <a className="skip-link" href="#content">К содержимому</a>
       <Header path={path} theme={theme} onTheme={changeTheme} user={user} />
-      <OfflineBanner />
+      <LazyShell load={() => import('../ui/OfflineBanner').then((m) => m.OfflineBanner)} />
       {user && path !== '/login' && path !== '/register'
         && path !== '/auth/callback' && path !== '/auth/shikimori/callback' ? (
           <div className="container">
-            <LazyInstallPrompt />
+            <LazyShell load={() => import('../ui/InstallPrompt').then((m) => m.InstallPromptShell)} />
           </div>
         ) : null}
       <div id="content" tabIndex={-1}>
-        {path === '/' && <CatalogPage />}
+        {path === '/' && <CatalogPage key={seq} restorePlace={restoreCatalog} />}
         {path === '/recommendations' && <RecommendationsPage />}
         {path === '/schedule' && <SchedulePage />}
         {path === '/anime/:shikimoriId' && animeId !== null && <TitlePage shikimoriId={animeId} />}
@@ -406,7 +420,7 @@ export function App() {
         {path === null && <NotFoundPage />}
       </div>
       <CardDropToast />
-      <LazyPwaUpdatePrompt />
+      <LazyShell load={() => import('./pwa-update').then((m) => m.PwaUpdatePrompt)} />
       <Footer />
       <MobileNav path={path} />
     </ChakraProvider>
