@@ -745,6 +745,41 @@ export function episodesLabel(
   return aired > 0 ? `Вышло серий: ${aired}` : null;
 }
 
+function episodesWord(count: number): string {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return 'серия';
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return 'серии';
+  return 'серий';
+}
+
+/**
+ * Компактная подпись серий для карточки каталога: дубли одного названия
+ * различимы без открытия по году, типу и сериям. Онгоинг показывает
+ * вышедшие из запланированных («5 из 12 серий»), завершённый — итог
+ * («28 серий», episodesAired у Shikimori для него ненадёжен), анонс —
+ * запланированные. Фильм и промо-типы бейджа не получают: их тип уже
+ * всё говорит, а «1 серия» только шумит. Нет данных — null, бейджа нет.
+ */
+export function cardEpisodesLabel(
+  title: Pick<CanonicalTitle, 'status' | 'type' | 'episodes' | 'episodesAired'>,
+): string | null {
+  const type = title.type?.toLowerCase() ?? '';
+  if (type === 'movie' || type === 'pv' || type === 'cm' || type === 'music') return null;
+  const total = title.episodes && title.episodes > 0 ? title.episodes : null;
+  const aired = title.episodesAired && title.episodesAired > 0
+    ? Math.min(title.episodesAired, total ?? title.episodesAired)
+    : null;
+  if (title.status?.toLowerCase() === 'ongoing') {
+    if (aired !== null && total !== null && aired < total) {
+      return `${aired} из ${total} ${episodesWord(total)}`;
+    }
+    if (aired !== null && total === null) return `Вышло серий: ${aired}`;
+    return total !== null ? `${total} ${episodesWord(total)}` : null;
+  }
+  return total !== null ? `${total} ${episodesWord(total)}` : null;
+}
+
 /** Основное название: русское, иначе английское, иначе оригинал. */
 export function titleName(titles: Titles | null | undefined): string {
   return titles?.ru || titles?.en || titles?.original || 'Без названия';

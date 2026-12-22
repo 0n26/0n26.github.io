@@ -45,6 +45,46 @@ export const FALLBACK_GENRES = [
   'Игры', 'Пародия', 'Сёнен', 'Сёдзё', 'Сэйнэн', 'Дзёсэй',
 ];
 
+export interface CatalogSeason {
+  /** Название сезона по-русски: Зима/Весна/Лето/Осень. */
+  name: string;
+  year: number;
+  /** Подпись пресета: «Осень 2026». */
+  label: string;
+}
+
+/**
+ * Текущий аниме-сезон по календарным кварталам: зима — январь–март,
+ * весна — апрель–июнь, лето — июль–сентябрь, осень — октябрь–декабрь.
+ * Год сезона всегда календарный год его месяцев, поэтому пресет сезона
+ * отбирает онгоинги этого года и старые PV/ONA прошлых лет в него не
+ * попадают, даже если их статус в данных до сих пор ongoing.
+ */
+export function currentCatalogSeason(now = new Date()): CatalogSeason {
+  const names = ['Зима', 'Весна', 'Лето', 'Осень'];
+  const name = names[Math.floor(now.getMonth() / 3)];
+  const year = now.getFullYear();
+  return { name, year, label: `${name} ${year}` };
+}
+
+/**
+ * Типы, которые не являются выходящим сериалом сезона: промо-ролики,
+ * рекламные ролики и музыкальные клипы. Пресет онгоингов сезона их
+ * исключает; по отдельности каждый тип выбирается фильтром «Тип».
+ */
+export const SEASON_ONGOING_EXCLUDED_TYPES = ['pv', 'cm', 'music'] as const;
+
+/** Тайтл подходит пресету «Онгоинги сезона» на указанную дату. */
+export function isSeasonOngoingTitle(
+  title: { status: string | null; year: number | null; type: string | null },
+  now = new Date(),
+): boolean {
+  return title.status?.toLowerCase() === 'ongoing'
+    && title.year === currentCatalogSeason(now).year
+    && !(SEASON_ONGOING_EXCLUDED_TYPES as readonly string[])
+      .includes(title.type?.toLowerCase() ?? '');
+}
+
 /** Запасные годы до снимка: текущий и вниз до 1980, как раньше. */
 export function fallbackYearItems(
   currentYear = new Date().getFullYear(),

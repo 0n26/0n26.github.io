@@ -2726,6 +2726,16 @@ button.character-card:hover { border-color: var(--accent); transform: translateY
 .catalog-toolbar .field-label { font-size: 13px; }
 .catalog-active-filters { margin: 0 0 12px; }
 .catalog-count { margin: 0 0 12px; font-variant-numeric: tabular-nums; }
+.catalog-presets {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  margin: 16px 0 0;
+}
+.catalog-preset { min-height: 40px; padding: 8px 16px; }
+.badge-episodes {
+  color: var(--text); border-color: var(--border-strong);
+  font-variant-numeric: tabular-nums; flex: 0 0 auto;
+}
+.title-card .badge-dub { min-width: 0; }
 .poster-grid { grid-template-columns: repeat(auto-fill, minmax(152px, 1fr)); gap: 16px; }
 .poster-grid > .title-card { height: 100%; }
 .title-card-name-wrap { position: relative; display: block; }
