@@ -146,13 +146,13 @@ export function InventoryPage() {
               </div>
             ) : (
               <ul className="economy-grid">
-                {data.items.map((item) => {
+                {data.items.map((item, index) => {
                   const equippable = item.kind === 'background'
                     || item.kind === 'frame' || item.kind === 'badge';
                   return (
                     <li key={item.instanceId} className="economy-card">
                       <ItemPreview kind={item.kind} name={item.name}
-                        rarity={item.rarity} data={item.data} large />
+                        rarity={item.rarity} data={item.data} large priority={index < 4} />
                       <div className="economy-card-body">
                         <h3 className="economy-card-name" title={item.name}>{item.name}</h3>
                         <KindLine kind={item.kind} rarity={item.rarity} />
@@ -247,7 +247,7 @@ export function InventoryPage() {
                       aria-label={`Прогресс набора ${titleName}`}
                       aria-valuemin={0} aria-valuemax={total} aria-valuenow={owned}
                     >
-                      <span style={{ width: `${total > 0 ? Math.min(100, (owned / total) * 100) : 0}%` }} />
+                      <span style={{ transform: `scaleX(${total > 0 ? Math.min(1, owned / total) : 0})` }} />
                     </div>
                     <ul className="economy-card-row">
                       {[...cards].sort((a, b) => a.cardNo - b.cardNo).map((card) => (

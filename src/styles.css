@@ -1788,7 +1788,7 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
 @media (prefers-reduced-motion: no-preference) {
   .steam-skeleton-avatar, .steam-skeleton-line,
   .steam-skeleton-level, .steam-skeleton-card {
-    animation: pulse-opacity 1.6s ease-in-out infinite;
+    animation: pulse-opacity 1.2s ease-in-out infinite;
   }
 }
 
@@ -1834,6 +1834,7 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
   background: var(--surface); border: 1px solid var(--border);
   border-radius: 16px; padding: 16px 20px 20px; min-width: 0;
   scroll-margin-top: 80px;
+  content-visibility: auto; contain-intrinsic-size: auto 260px;
 }
 .steam-showcase-wide { grid-column: 1 / -1; }
 .steam-showcase-slot-empty { border-style: dashed; background: var(--bg); }
@@ -2161,6 +2162,7 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
 .economy-card {
   background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
   overflow: hidden; display: flex; flex-direction: column;
+  content-visibility: auto; contain-intrinsic-size: auto 340px;
 }
 .economy-card-body { padding: 16px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
 .economy-card-name {
@@ -2243,7 +2245,7 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
   height: 8px; border-radius: 999px; background: var(--surface-muted);
   overflow: hidden; margin-bottom: 16px;
 }
-.economy-progress span { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
+.economy-progress span { display: block; height: 100%; width: 100%; transform-origin: left; background: var(--accent); border-radius: 999px; }
 .economy-card-row {
   list-style: none; margin: 0; padding: 0;
   display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px;
@@ -2272,6 +2274,7 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
 .ledger-row {
   display: flex; align-items: center; gap: 16px; padding: 12px 4px;
   border-bottom: 1px solid var(--border);
+  content-visibility: auto; contain-intrinsic-size: auto 57px;
 }
 .ledger-main { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .ledger-reason { font-weight: 600; overflow-wrap: anywhere; }
@@ -2599,7 +2602,7 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
 @media (prefers-reduced-motion: no-preference) {
   .feed-skeleton-avatar, .feed-skeleton-name, .feed-skeleton-marker,
   .feed-skeleton-text, .feed-skeleton-like, .feed-skeleton-poster {
-    animation: pulse-opacity 1.4s ease-in-out infinite;
+    animation: pulse-opacity 1.2s ease-in-out infinite;
   }
 }
 @media (max-width: 480px) {

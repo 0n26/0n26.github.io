@@ -159,14 +159,14 @@ export function ShopPage() {
         </div>
       ) : (
         <ul className="economy-grid">
-          {visible.map((item) => {
+          {visible.map((item, index) => {
             // Нехватка видна до нажатия и пересчитывается с балансом:
             // кнопка честно disabled, цифра — рядом с ней, а не в тосте.
             const missing = balance !== null ? missingPoints(balance, item.price) : 0;
             const missingId = `shop-missing-${item.id.replace(/[^a-z0-9_-]/gi, '-')}`;
             return (
             <li key={item.id} className="economy-card">
-              <ItemPreview kind={item.kind} name={item.name} rarity={item.rarity} data={item.data} large />
+              <ItemPreview kind={item.kind} name={item.name} rarity={item.rarity} data={item.data} large priority={index < 4} />
               <div className="economy-card-body">
                 <h2 className="economy-card-name" title={item.name}>{item.name}</h2>
                 <KindLine kind={item.kind} rarity={item.rarity} />
