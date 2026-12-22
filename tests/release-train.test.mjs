@@ -1,10 +1,11 @@
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   assertMonotonic, completeActive, createLedger, enqueueRelease,
-  auditChangelog, evaluateGate, freezeAccumulation, partitionChanges,
+  auditChangelog, evaluateGate, freezeAccumulation, freezeFromGit, partitionChanges,
   planPublish, renderDigest,
   renderTrainLedger, simulatePublish, smokeArtifact, transition, verifyPublish,
 } from '../scripts/release-train.mjs';
@@ -100,6 +101,125 @@ describe('release train: заморозка snapshot SHA', () => {
       now,
       stageReady: true,
     })).toThrow(/frozen SHA/);
+  });
+});
+
+describe('release train: resume существующего тега того же frozen SHA', () => {
+  // Настоящий git: база, набор, snapshot-тег кандидата на frozen SHA.
+  // Повторная заморозка того же SHA обязана восстановить исходный
+  // релиз, а не пустое накопление от тега кандидата.
+  const repo = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'train-resume-'));
+    const git = (...args) => execFileSync('git', args, {
+      cwd: dir, encoding: 'utf8',
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.test',
+        GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@example.test',
+      },
+    }).trim();
+    git('init', '-q', '-b', 'main');
+    const commit = (file, content, subject, date) => {
+      writeFileSync(join(dir, file), content);
+      git('add', file);
+      execFileSync('git', ['commit', '-q', '-m', subject], {
+        cwd: dir,
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.test',
+          GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@example.test',
+          GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date,
+        },
+      });
+      return git('rev-parse', 'HEAD');
+    };
+    const base = commit('changelog.md',
+      '# Changelog\n\n## [2.28.3](https://github.com/0n26/0n26.github.io/compare/v2.28.2...v2.28.3) (2026-12-21)\n\n* база\n',
+      'fix(site): база (#100)', '2026-12-21T00:00:00Z');
+    git('tag', 'v2.28.3', base);
+    const first = commit('a.txt', 'a', 'feat(player): автопереход (#101)', '2026-12-22T00:00:00Z');
+    const frozenSha = commit('b.txt', 'b', 'fix(catalog): подписи (#102)', '2026-12-22T01:00:00Z');
+    const snapshot = (tag, compareBase, date = '2026-12-22T02:00:00Z') => {
+      writeFileSync(join(dir, 'changelog.md'),
+        `# Changelog\n\n## [${tag.slice(1)}](https://github.com/0n26/0n26.github.io/compare/v${compareBase}...${tag}) (2026-12-22)\n\n* релиз\n\n## [2.28.3](https://example.test) (2026-12-21)\n\n* база\n`);
+      git('add', 'changelog.md');
+      const tree = git('write-tree');
+      const sha = execFileSync('git', ['commit-tree', tree, '-p', frozenSha, '-m', `Release snapshot: ${tag}`], {
+        cwd: dir, encoding: 'utf8',
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.test',
+          GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@example.test',
+          GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date,
+        },
+      }).trim();
+      git('tag', '-f', tag, sha);
+      git('reset', '-q', '--hard', frozenSha);
+      return sha;
+    };
+    return { dir, git, base, first, frozenSha, snapshot };
+  };
+  const inRepo = (dir, fn) => {
+    const cwd = process.cwd();
+    process.chdir(dir);
+    try { return fn(); } finally { process.chdir(cwd); }
+  };
+
+  it('тег кандидата на frozen SHA восстанавливает базу, набор и номер без stage-флага', () => {
+    const { dir, first, frozenSha, snapshot } = repo();
+    snapshot('v2.29.0', '2.28.3');
+    const frozen = inRepo(dir, () => freezeFromGit({
+      frozenSha, now: '2026-12-25T00:00:00.000Z', stageReady: false,
+    }));
+    expect(frozen.resume).toBe(true);
+    expect(frozen.resumedTag).toBe('v2.29.0');
+    expect(frozen.baseTag).toBe('v2.28.3');
+    expect(frozen.candidate).toBe('2.29.0');
+    expect(frozen.changes.map((c) => c.sha)).toEqual([first, frozenSha]);
+    expect(frozen.userCount).toBe(2);
+    expect(frozen.trigger).toBe('stage');
+    // Дата заморозки — из snapshot-тега, артефакт resume тот же.
+    expect(frozen.frozenAt).toBe('2026-12-22T02:00:00.000Z');
+    expect(frozen.idempotencyKey).toBe(`v2.28.3..${frozenSha}->v2.29.0`);
+    const ledger = createLedger(frozen);
+    expect(renderTrainLedger(ledger, now)).toContain('Resume существующего тега v2.29.0');
+    expect(ledger.history[0].detail).toContain('resume v2.29.0');
+  });
+
+  it('кандидат после резерва восстанавливается без пересчёта резерва', () => {
+    const { dir, git, base, frozenSha, snapshot } = repo();
+    // Резервный hotfix вне истории main: его номер занят, кандидат
+    // при первой заморозке пересчитался 2.29.0 -> 2.30.0.
+    const orphan = execFileSync('git', ['commit-tree', git('rev-parse', `${base}^{tree}`), '-m', 'hotfix'], {
+      cwd: dir, encoding: 'utf8',
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 'test', GIT_AUTHOR_EMAIL: 'test@example.test',
+        GIT_COMMITTER_NAME: 'test', GIT_COMMITTER_EMAIL: 'test@example.test',
+      },
+    }).trim();
+    git('tag', 'v2.29.0', orphan);
+    snapshot('v2.30.0', '2.29.0');
+    const frozen = inRepo(dir, () => freezeFromGit({
+      frozenSha, now: '2026-12-25T00:00:00.000Z',
+    }));
+    expect(frozen.baseTag).toBe('v2.28.3');
+    expect(frozen.candidate).toBe('2.30.0');
+    expect(frozen.previousCandidate).toBe('2.29.0');
+    expect(frozen.reservedVersions).toEqual(['2.29.0']);
+    expect(createLedger(frozen).previousCandidate).toBe('2.29.0');
+  });
+
+  it('чужой тег на frozen SHA и чужая база — стоп, а не resume', () => {
+    const { dir, frozenSha, snapshot } = repo();
+    snapshot('v2.30.0', '2.28.3');
+    expect(() => inRepo(dir, () => freezeFromGit({ frozenSha, now })))
+      .toThrow(/чужой тег/);
+    const second = repo();
+    second.snapshot('v2.29.0', '2.28.3');
+    expect(() => inRepo(second.dir, () => freezeFromGit({
+      frozenSha: second.frozenSha, baseTag: 'v2.29.0', now,
+    }))).toThrow(/восстанавливает базу v2\.28\.3/);
   });
 });
 
@@ -284,6 +404,39 @@ describe('release train: финальный gate', () => {
     const gate = workflow.slice(workflow.indexOf('\n  gate:'), workflow.indexOf('\n  dry-run:'));
     expect(gate).not.toContain('secrets.');
   });
+
+  it('GitHub Pages: upload и deploy в разных job, retry не плодит второй артефакт', () => {
+    const workflow = readFileSync(
+      new URL('../.github/workflows/release-train.yml', import.meta.url), 'utf8',
+    );
+    const job = (id, next) => workflow.slice(
+      workflow.indexOf(`\n  ${id}:`), workflow.indexOf(`\n  ${next}:`),
+    );
+    const upload = job('upload-github-pages', 'deploy-github');
+    const deploy = job('deploy-github', 'smoke');
+    // Задержка видимости артефакта внутри одного job уронила первый
+    // живой релиз: upload завершается отдельным job до deploy.
+    expect(upload).toContain('actions/upload-pages-artifact@');
+    expect(upload).not.toContain('actions/deploy-pages@');
+    expect(deploy).toContain('actions/deploy-pages@');
+    expect(deploy).not.toContain('actions/upload-pages-artifact@');
+    expect(deploy).toContain('upload-github-pages');
+    expect(workflow.match(/actions\/upload-pages-artifact@/g)).toHaveLength(1);
+    // Детерминированное имя кандидата+frozen SHA, существующий
+    // артефакт того же run переиспользуется, deploy ждёт видимость
+    // ровно одного артефакта и называет его явно.
+    expect(upload).toContain(
+      'name: github-pages-${{ needs.freeze.outputs.candidate }}-${{ needs.freeze.outputs.frozen_sha }}',
+    );
+    expect(upload).toContain('Check Pages artifact already uploaded in this run');
+    expect(upload).toContain("steps.artifact.outputs.exists == 'false'");
+    expect(deploy).toContain('Wait for Pages artifact visibility');
+    expect(deploy).toContain(
+      'artifact_name: ${{ needs.upload-github-pages.outputs.artifact_name }}',
+    );
+    expect(upload).toContain('actions: read');
+    expect(deploy).toContain('actions: read');
+  });
 });
 
 describe('release train: тег и продвижение артефакта', () => {
@@ -408,5 +561,16 @@ describe('release train: перепроверка перед тегом', () => 
       productionVersion: '2.28.4',
       tag: { exists: true, parentSha: sha(9), changelogVersion: '2.28.4' },
     })).toEqual({ resume: true });
+    // Resume не откатывает релиз, уже уехавший дальше кандидата.
+    expect(() => verifyPublish(readyLedger(), {
+      latestBaseTag: 'v2.29.0',
+      productionVersion: '2.28.4',
+      tag: { exists: true, parentSha: sha(9), changelogVersion: '2.28.4' },
+    })).toThrow(/последний релиз уже v2\.29\.0/);
+    expect(() => verifyPublish(readyLedger(), {
+      latestBaseTag: 'v2.28.4',
+      productionVersion: '2.29.0',
+      tag: { exists: true, parentSha: sha(9), changelogVersion: '2.28.4' },
+    })).toThrow(/production уже на 2\.29\.0/);
   });
 });
