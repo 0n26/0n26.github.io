@@ -22,6 +22,7 @@ const identity = {
     catalog: 2, settings: 1, positions: 1, theme: 1, session: 1, pointer: 1,
     install: 1, aniskip: 1, adminBadges: 1, returnTo: 1,
     policyObservation: 1, updateEvents: 1, tabLock: 1, updatePrompt: 1,
+    communityDrafts: 1,
   },
 };
 
@@ -69,7 +70,7 @@ describe('идентичность сборки', () => {
       .toBe(
         'catalog=2,settings=1,positions=1,theme=1,session=1,pointer=1,'
         + 'install=1,aniskip=1,adminBadges=1,returnTo=1,policyObservation=1,'
-        + 'updateEvents=1,tabLock=1,updatePrompt=1',
+        + 'updateEvents=1,tabLock=1,updatePrompt=1,communityDrafts=1',
       );
     const headers = clientIdentityHeaders(identity);
     expect(headers).toMatchObject({
@@ -91,7 +92,7 @@ describe('идентичность сборки', () => {
       schemas: { catalog: 2, settings: 1, positions: 1, theme: 1, session: 1 },
     }));
     expect(previous?.schemas).toMatchObject({
-      catalog: 2, pointer: 0, tabLock: 0, updatePrompt: 0,
+      catalog: 2, pointer: 0, tabLock: 0, updatePrompt: 0, communityDrafts: 0,
     });
     // Будущая генерация с лишним ключом читается, лишний игнорируется.
     const future = parseClientIdentityMeta(JSON.stringify({

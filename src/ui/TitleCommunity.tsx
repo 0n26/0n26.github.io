@@ -6,6 +6,9 @@ import { ApiError, getSession } from '../app/api';
 import { adjustReviewSummary, canModerateCommunity, communityErrorMessage, createComment, createReview, createReviewReply, deleteComment, deleteReview, deleteReviewReply, fetchComments, fetchReviewReplies, fetchReviews, formatFullDate, formatRelativeTime, markReplyParentDeleted, mergeMessagePage, mergeReviewPage, reviewEmptyState, reviewMatchesFilter, reviewSummaryLabel, toggleReviewHelpful, updateComment, updateReview, updateReviewReply, type CommentInput, type ReplyTo, type Review, type ReviewFilter, type ReviewInput, type ReviewReply, type ReviewSort, type ReviewSummary, type ReviewsData, type TitleComment } from '../app/community';
 import { fetchCommunitySummary, publishCommentsSummary, publishReviewSummary } from '../app/community-summary';
 import {
+  clearCommunityDraft, communityDraftKey, readCommunityDraft, saveCommunityDraft,
+} from '../app/community-drafts';
+import {
   ActorLink, CommunityError, CommunitySkeleton, ConfirmDeleteButton,
   ReportButton, SpoilerBody, ThumbIcon,
 } from './Community';
@@ -46,7 +49,35 @@ interface MessageLike {
   mine: boolean;
 }
 
-function MessageForm({ title, label, placeholder, spoilerLabel, submitLabel, initialBody, initialSpoiler, loginHref, onSubmit, onCancel }: {
+/** Подтверждение отмены непустой формы в две ступени без оверлея, как удаление. */
+function CancelConfirm({ question, confirmLabel, backLabel, onConfirm, onBack }: {
+  question: string;
+  confirmLabel: string;
+  backLabel: string;
+  onConfirm: () => void;
+  onBack: () => void;
+}) {
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => { confirmRef.current?.focus(); }, []);
+  return (
+    <span className="community-confirm" role="group" aria-label={question}>
+      <span className="small">{question}</span>
+      <button
+        ref={confirmRef}
+        type="button"
+        className="btn btn-ghost btn-small btn-danger"
+        onClick={onConfirm}
+      >
+        {confirmLabel}
+      </button>
+      <button type="button" className="btn btn-ghost btn-small" onClick={onBack}>
+        {backLabel}
+      </button>
+    </span>
+  );
+}
+
+function MessageForm({ title, label, placeholder, spoilerLabel, submitLabel, initialBody, initialSpoiler, draftKey, loginHref, onSubmit, onCancel }: {
   title: string;
   label: string;
   placeholder: string;
@@ -54,17 +85,43 @@ function MessageForm({ title, label, placeholder, spoilerLabel, submitLabel, ini
   submitLabel: string;
   initialBody: string;
   initialSpoiler: boolean;
+  /**
+   * Ключ черновика формы создания: текст и спойлер переживают уход со
+   * страницы. У редактирования ключа нет, черновик правку не перекрывает.
+   */
+  draftKey?: string;
   loginHref: string;
   onSubmit: (input: CommentInput) => Promise<void>;
   onCancel: () => void;
 }) {
-  const [body, setBody] = useState(initialBody);
-  const [spoiler, setSpoiler] = useState(initialSpoiler);
+  const [restored] = useState(() => (draftKey ? readCommunityDraft(draftKey) : null));
+  const [body, setBody] = useState(restored?.body ?? initialBody);
+  const [spoiler, setSpoiler] = useState(restored?.spoiler ?? initialSpoiler);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [unauthorized, setUnauthorized] = useState(false);
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
   const bodyId = useId();
   const bodyRef = useRef<HTMLTextAreaElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+
+  // Черновик пишется по мере ввода; скрытие формы и уход со страницы
+  // его не трогают, успешная отправка и подтвержденная отмена чистят.
+  useEffect(() => {
+    if (draftKey) saveCommunityDraft(draftKey, { body, spoiler });
+  }, [draftKey, body, spoiler]);
+
+  const dirty = draftKey
+    ? body.trim() !== '' || spoiler
+    : body !== initialBody || spoiler !== initialSpoiler;
+  const doCancel = () => {
+    if (draftKey) clearCommunityDraft(draftKey);
+    onCancel();
+  };
+  const requestCancel = () => {
+    if (dirty) setConfirmingCancel(true);
+    else doCancel();
+  };
 
   // Форма появляется только по кнопке: фокус сразу в текст.
   useLayoutEffect(() => {
@@ -83,6 +140,7 @@ function MessageForm({ title, label, placeholder, spoilerLabel, submitLabel, ini
     setUnauthorized(false);
     try {
       await onSubmit({ body: body.trim(), spoiler });
+      if (draftKey) clearCommunityDraft(draftKey);
     } catch (e) {
       // Ошибка отправки форму не сбрасывает: текст и спойлер на месте.
       setError(reviewErrorMessage(e));
@@ -127,15 +185,31 @@ function MessageForm({ title, label, placeholder, spoilerLabel, submitLabel, ini
         </p>
       ) : null}
       <div className="community-form-actions">
-        <button type="submit" className="btn btn-primary btn-small" disabled={busy}>
-          {busy ? 'Отправляем…' : submitLabel}
-        </button>
-        <button
-          type="button" className="btn btn-ghost btn-small" disabled={busy}
-          onClick={onCancel}
-        >
-          Отмена
-        </button>
+        {confirmingCancel ? (
+          <CancelConfirm
+            question={draftKey ? 'Удалить черновик?' : 'Закрыть без сохранения изменений?'}
+            confirmLabel={draftKey ? 'Да, удалить' : 'Да, закрыть'}
+            backLabel={draftKey ? 'Оставить текст' : 'Продолжить редактирование'}
+            onConfirm={doCancel}
+            onBack={() => {
+              setConfirmingCancel(false);
+              window.setTimeout(() => cancelRef.current?.focus(), 0);
+            }}
+          />
+        ) : (
+          <>
+            <button type="submit" className="btn btn-primary btn-small" disabled={busy}>
+              {busy ? 'Отправляем…' : submitLabel}
+            </button>
+            <button
+              ref={cancelRef}
+              type="button" className="btn btn-ghost btn-small" disabled={busy}
+              onClick={requestCancel}
+            >
+              Отмена
+            </button>
+          </>
+        )}
       </div>
     </form>
   );
@@ -153,11 +227,13 @@ function ReplyChip({ replyTo }: { replyTo: ReplyTo }) {
   );
 }
 
-function MessageRow<T extends MessageLike>({ message, kind, loginHref, onReply, onChanged, onDeleted }: {
+function MessageRow<T extends MessageLike>({ message, kind, loginHref, replyDraftKey, onReply, onChanged, onDeleted }: {
   message: T;
   /** Контекст: комментарий тайтла или ответ к отзыву (жалобы/подписи). */
   kind: 'comment' | 'review_reply';
   loginHref: string;
+  /** Черновик ответа именно на это сообщение. */
+  replyDraftKey: string;
   /** Создание ответа на это сообщение; форма — inline под строкой. */
   onReply: (parent: T, input: CommentInput) => Promise<void>;
   onChanged: (message: T) => void;
@@ -281,6 +357,7 @@ function MessageRow<T extends MessageLike>({ message, kind, loginHref, onReply, 
               submitLabel="Отправить ответ"
               initialBody=""
               initialSpoiler={false}
+              draftKey={replyDraftKey}
               loginHref={loginHref}
               onCancel={closeReply}
               onSubmit={async (input) => {
@@ -467,6 +544,9 @@ function ReviewThread({ shikimoriId, review, loginHref, onCountDelta, onClose }:
                   message={reply}
                   kind="review_reply"
                   loginHref={loginHref}
+                  replyDraftKey={communityDraftKey(
+                    shikimoriId, 'review-reply', review.id, reply.id,
+                  )}
                   onReply={async (_parent, input) => {
                     addCreated(await createReviewReply(shikimoriId, review.id, input));
                   }}
@@ -518,6 +598,7 @@ function ReviewThread({ shikimoriId, review, loginHref, onCountDelta, onClose }:
               submitLabel="Отправить ответ"
               initialBody=""
               initialSpoiler={false}
+              draftKey={communityDraftKey(shikimoriId, 'review-reply', review.id)}
               loginHref={loginHref}
               onCancel={closeForm}
               onSubmit={async (input) => {
@@ -551,24 +632,48 @@ function reviewErrorMessage(error: unknown): string {
   return communityErrorMessage(error);
 }
 
-function ReviewForm({ initial, submitLabel, autoFocusTarget, loginHref, onSubmit, onCancel }: {
+function ReviewForm({ initial, submitLabel, autoFocusTarget, draftKey, loginHref, onSubmit, onCancel }: {
   initial: { recommended: boolean | null; body: string; spoiler: boolean };
   submitLabel: string;
   autoFocusTarget: 'choice' | 'body';
+  /** Черновик нового отзыва; у редактирования ключа нет. */
+  draftKey?: string;
   loginHref: string;
   onSubmit: (input: ReviewInput) => Promise<void>;
   onCancel?: () => void;
 }) {
-  const [recommended, setRecommended] = useState<boolean | null>(initial.recommended);
-  const [body, setBody] = useState(initial.body);
-  const [spoiler, setSpoiler] = useState(initial.spoiler);
+  const [restored] = useState(() => (draftKey ? readCommunityDraft(draftKey) : null));
+  const [recommended, setRecommended] = useState<boolean | null>(
+    restored?.recommended ?? initial.recommended,
+  );
+  const [body, setBody] = useState(restored?.body ?? initial.body);
+  const [spoiler, setSpoiler] = useState(restored?.spoiler ?? initial.spoiler);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [unauthorized, setUnauthorized] = useState(false);
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
   const bodyId = useId();
   const groupName = useId();
   const firstChoiceRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (draftKey) saveCommunityDraft(draftKey, { body, spoiler, recommended });
+  }, [draftKey, body, spoiler, recommended]);
+
+  const dirty = draftKey
+    ? body.trim() !== '' || spoiler || recommended !== null
+    : body !== initial.body || spoiler !== initial.spoiler
+      || recommended !== initial.recommended;
+  const doCancel = () => {
+    if (draftKey) clearCommunityDraft(draftKey);
+    onCancel?.();
+  };
+  const requestCancel = () => {
+    if (dirty) setConfirmingCancel(true);
+    else doCancel();
+  };
 
   // Форма появляется только по кнопке: фокус сразу уходит в неё, а не
   // остаётся на кнопке над уже открытым редактором.
@@ -595,6 +700,7 @@ function ReviewForm({ initial, submitLabel, autoFocusTarget, loginHref, onSubmit
     setUnauthorized(false);
     try {
       await onSubmit({ recommended, body: body.trim(), spoiler });
+      if (draftKey) clearCommunityDraft(draftKey);
     } catch (e) {
       // Ошибка отправки не сбрасывает форму: текст, вердикт и спойлер
       // остаются на месте для повторной попытки.
@@ -663,14 +769,33 @@ function ReviewForm({ initial, submitLabel, autoFocusTarget, loginHref, onSubmit
         </p>
       ) : null}
       <div className="community-form-actions">
-        <button type="submit" className="btn btn-primary btn-small" disabled={busy}>
-          {busy ? 'Сохраняем…' : submitLabel}
-        </button>
-        {onCancel ? (
-          <button type="button" className="btn btn-ghost btn-small" disabled={busy} onClick={onCancel}>
-            Отмена
-          </button>
-        ) : null}
+        {confirmingCancel && onCancel ? (
+          <CancelConfirm
+            question={draftKey ? 'Удалить черновик отзыва?' : 'Закрыть без сохранения изменений?'}
+            confirmLabel={draftKey ? 'Да, удалить' : 'Да, закрыть'}
+            backLabel={draftKey ? 'Оставить текст' : 'Продолжить редактирование'}
+            onConfirm={doCancel}
+            onBack={() => {
+              setConfirmingCancel(false);
+              window.setTimeout(() => cancelRef.current?.focus(), 0);
+            }}
+          />
+        ) : (
+          <>
+            <button type="submit" className="btn btn-primary btn-small" disabled={busy}>
+              {busy ? 'Сохраняем…' : submitLabel}
+            </button>
+            {onCancel ? (
+              <button
+                ref={cancelRef}
+                type="button" className="btn btn-ghost btn-small" disabled={busy}
+                onClick={requestCancel}
+              >
+                Отмена
+              </button>
+            ) : null}
+          </>
+        )}
       </div>
     </form>
   );
@@ -1300,6 +1425,7 @@ export function TitleReviews({ shikimoriId }: { shikimoriId: number }) {
             initial={{ recommended: null, body: '', spoiler: false }}
             submitLabel="Опубликовать отзыв"
             autoFocusTarget="choice"
+            draftKey={communityDraftKey(shikimoriId, 'review')}
             loginHref={loginHref}
             onCancel={closeForm}
             onSubmit={createMyReview}
@@ -1654,6 +1780,7 @@ export function TitleComments({ shikimoriId }: { shikimoriId: number }) {
             submitLabel="Отправить комментарий"
             initialBody=""
             initialSpoiler={false}
+            draftKey={communityDraftKey(shikimoriId, 'comment')}
             loginHref={loginHref}
             onCancel={closeForm}
             onSubmit={async (input) => {
@@ -1718,6 +1845,7 @@ export function TitleComments({ shikimoriId }: { shikimoriId: number }) {
                     message={comment}
                     kind="comment"
                     loginHref={loginHref}
+                    replyDraftKey={communityDraftKey(shikimoriId, 'comment', comment.id)}
                     onReply={async (_parent, input) => {
                       addCreated(await createComment(shikimoriId, input));
                     }}
