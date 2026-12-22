@@ -3,7 +3,9 @@ import {
   CONTRIBUTORS,
   commitSharePercent,
   contributorTotals,
+  contributorsUpdatedLabel,
   formatCount,
+  normalizeContributors,
 } from '../src/app/contributors';
 
 describe('contributors', () => {
@@ -46,5 +48,28 @@ describe('contributors', () => {
   it('formats counts with Russian grouping', () => {
     expect(formatCount(24528)).toMatch(/^24\s528$/);
     expect(formatCount(6)).toBe('6');
+  });
+});
+
+describe('contributors live aggregate', () => {
+  it('normalizes live data and excludes bots/no merged PR', () => {
+    const data = normalizeContributors({
+      source: 'live',
+      updatedAt: '2026-12-22T12:00:00.000Z',
+      contributors: [
+        { login: '0n26', commits: 300, mergedPullRequests: 270, linesAdded: 10, linesDeleted: 2 },
+        { login: 'dependabot[bot]', commits: 99, mergedPullRequests: 99, linesAdded: 99, linesDeleted: 0 },
+        { login: 'no-pr', commits: 2, mergedPullRequests: 0, linesAdded: 2, linesDeleted: 0 },
+      ],
+    });
+    expect(data?.source).toBe('live');
+    expect(data?.contributors.map((c) => c.login)).toEqual(['0n26']);
+    expect(data?.totals.commits).toBe(300);
+    expect(contributorsUpdatedLabel(data!)).toContain('обновлено');
+  });
+
+  it('broken aggregate falls back instead of inventing people', () => {
+    expect(normalizeContributors({ contributors: [] })).toBeNull();
+    expect(normalizeContributors(null)).toBeNull();
   });
 });

@@ -1,9 +1,11 @@
+import { useEffect, useState } from 'preact/hooks';
 import {
-  CONTRIBUTORS,
-  CONTRIBUTORS_SNAPSHOT_DATE,
+  CONTRIBUTORS_FALLBACK,
   commitSharePercent,
-  contributorTotals,
+  contributorsUpdatedLabel,
+  fetchContributors,
   formatCount,
+  type ContributorsData,
 } from '../app/contributors';
 import { APP_VERSION_LABEL } from '../app/version';
 import { LazyScene } from '../ui/LazyScene';
@@ -11,7 +13,19 @@ import { LazyScene } from '../ui/LazyScene';
 const CATALOG_TITLES = 24528;
 
 export function AboutPage() {
-  const totals = contributorTotals();
+  const [data, setData] = useState<ContributorsData>(CONTRIBUTORS_FALLBACK);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    void fetchContributors().then((fresh) => {
+      if (alive) {
+        setData(fresh);
+        setLoading(false);
+      }
+    });
+    return () => { alive = false; };
+  }, []);
+  const totals = data.totals;
 
   return (
     <main className="container page">
@@ -65,13 +79,14 @@ export function AboutPage() {
         <p>
           Проект делают люди ниже. Учтены только реальные участники без ботов:
           коммиты в основных ветках сайта и backend, слитые pull request и строки
-          кода на {CONTRIBUTORS_SNAPSHOT_DATE}. Всего {formatCount(totals.commits)}{' '}
+          кода, {contributorsUpdatedLabel(data)}
+          {loading ? ' · проверяем свежие данные…' : ''}. Всего {formatCount(totals.commits)}{' '}
           коммитов, {formatCount(totals.mergedPullRequests)} слитых pull request,{' '}
           +{formatCount(totals.linesAdded)} / −{formatCount(totals.linesDeleted)} строк.
         </p>
       </div>
       <ul className="contributor-grid">
-        {CONTRIBUTORS.map((contributor) => {
+        {data.contributors.map((contributor) => {
           const share = commitSharePercent(contributor, totals);
           return (
             <li key={contributor.login} className="contributor-card">
