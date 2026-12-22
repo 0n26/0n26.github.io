@@ -33,6 +33,7 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
   const [error, setError] = useState<unknown>(null);
   const [Player, setPlayer] = useState<ComponentType<PlayerProps> | null>(null);
   const [playerError, setPlayerError] = useState(false);
+  const [playerAttempt, setPlayerAttempt] = useState(0);
   const [Community, setCommunity] = useState<ComponentType<CommunityProps> | null>(null);
   const [communityError, setCommunityError] = useState(false);
   const [Characters, setCharacters] = useState<ComponentType<CharactersProps> | null>(null);
@@ -70,7 +71,14 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
       .then((mod) => { if (!cancelled) setPlayer(() => mod.Player); })
       .catch(() => { if (!cancelled && hasVoices) setPlayerError(true); });
     return () => { cancelled = true; };
-  }, [hasSession, hasVoices, Player]);
+  }, [hasSession, hasVoices, Player, playerAttempt]);
+
+  // Повтор после ошибки чанка: импорт запускается заново, страница и
+  // позиция чтения не теряются; снова ошибка — кнопка остаётся на месте.
+  const retryPlayerChunk = () => {
+    setPlayerError(false);
+    setPlayerAttempt((value) => value + 1);
+  };
 
   // Отзывы и комментарии — отдельный ленивый чанк: главный бандл не растёт,
   // плеер и каталог от соцслоя не зависят.
@@ -147,17 +155,51 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
   }
 
   if (!title) {
+    // Скелетон повторяет геометрию готовой страницы (шапка, описание с
+    // быстрыми переходами, список, плеер), чтобы ответ gateway не сдвигал
+    // уже видимый контент и подвал: высоты резерва — в styles.css.
     return (
-      <main className="container page">
-        <h1 className="page-title">Аниме</h1>
-        <p className="muted" role="status">Загружаем тайтл…</p>
+      <main className="container page" aria-busy="true">
+        <p className="small"><a className="back-link" href="/">← Каталог</a></p>
+        <h1 className="sr-only">Аниме</h1>
+        <p className="sr-only" role="status">Загружаем тайтл…</p>
         <div className="title-head" aria-hidden="true">
           <div className="poster title-poster skeleton-poster" />
-          <div className="title-main">
+          <div className="title-main title-skeleton-main">
+            <div className="skeleton-line title-skeleton-name" />
+            <div className="skeleton-line short" />
+            <div className="skeleton-line title-skeleton-meta" />
+            <div className="title-skeleton-badges">
+              <span /><span /><span /><span />
+            </div>
+          </div>
+        </div>
+        <div className="title-intro" aria-hidden="true">
+          <div className="title-description-card title-skeleton-description">
+            <div className="skeleton-line title-skeleton-heading" />
+            <div className="skeleton-line" />
+            <div className="skeleton-line" />
+            <div className="skeleton-line" />
             <div className="skeleton-line" />
             <div className="skeleton-line short" />
           </div>
+          <div className="title-quick-wrap">
+            <div className="title-quick">
+              <div className="title-quick-link title-skeleton-quick" />
+              <div className="title-quick-link title-skeleton-quick" />
+            </div>
+          </div>
         </div>
+        <div className="card list-control title-skeleton-list" aria-hidden="true">
+          <div className="skeleton-line title-skeleton-heading" />
+          <div className="skeleton-line title-skeleton-list-row" />
+        </div>
+        <section aria-labelledby="player-title" className="title-section">
+          <h2 id="player-title" className="section-title">Смотреть</h2>
+          <div className="player-block" aria-hidden="true">
+            <div className="player-frame title-skeleton-player" />
+          </div>
+        </section>
       </main>
     );
   }
@@ -179,7 +221,9 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
       <p className="small"><a className="back-link" href="/">← Каталог</a></p>
       <div className="title-head">
         <span className="poster title-poster">
-          <Poster url={title.posterUrl} name={name} />
+          {/* Постер — главный визуал первого экрана: eager с высоким
+              приоритетом, а не lazy как карточки каталога. */}
+          <Poster url={title.posterUrl} name={name} priority />
           {rating !== null ? (
             <span className="rating-badge">★ {rating.toFixed(2)}</span>
           ) : null}
@@ -240,7 +284,15 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
         ) : playerError ? (
           <div className="empty-state" role="alert">
             <strong>Плеер не загрузился.</strong>
-            <span>Обновите страницу и попробуйте ещё раз.</span>
+            <span>Проверьте соединение и попробуйте ещё раз.</span>
+            <button
+              type="button"
+              className="btn btn-primary"
+              data-testid="player-chunk-retry"
+              onClick={retryPlayerChunk}
+            >
+              Повторить
+            </button>
           </div>
         ) : Player ? (
           <Player
