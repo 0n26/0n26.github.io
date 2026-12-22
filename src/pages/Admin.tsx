@@ -15,8 +15,8 @@ import {
   fetchAdminSystem, normalizeRole, overviewHealth, overviewProblemBadges,
   personDisplayName, rebuildCatalog, roleLabel,
   systemProblemBadges, updatePersonRole,
-  type AdminCatalog, type AdminOverview, type AdminPeople, type AdminPerson,
-  type AdminStorage, type AdminSystem, type Count,
+  type AdminCatalog, type AdminCloudflare, type AdminOverview, type AdminPeople,
+  type AdminPerson, type AdminStorage, type AdminSystem, type Count,
 } from '../app/admin';
 import { publishAdminBadges } from '../app/admin-badges';
 import {
@@ -398,6 +398,171 @@ function MatchingSummary({ catalog }: { catalog: CatalogAnalytics }) {
 
 // --- обзор ---
 
+
+function cloudflareReason(reason: string | null): string {
+  switch (reason) {
+    case 'not_configured': return 'токен аналитики ещё не установлен в сервисе телеметрии';
+    case 'unauthorized': return 'токен аналитики отклонён Cloudflare';
+    case 'rate_limited': return 'Cloudflare ограничил частоту запросов аналитики';
+    default: return 'Cloudflare Analytics сейчас недоступна';
+  }
+}
+
+function CloudflareSummary({ data }: { data: AdminCloudflare | null }) {
+  if (!data) return <NoData what="блок Cloudflare в ответе отсутствует" />;
+  if (!data.available || !data.summary) {
+    return (
+      <p className="alert" role="status" data-testid="admin-cloudflare-unavailable">
+        Реальные данные Cloudflare недоступны: {cloudflareReason(data.reason)}.
+        Цифры не заменяются нулями.
+      </p>
+    );
+  }
+  const summary = data.summary;
+  return (
+    <>
+      <div className="analytics-stats" data-testid="admin-cloudflare-summary">
+        <Stat label="Workers AnHub за 24 часа"
+          value={formatCount(summary.workersRequests)}
+          hint={`ошибок ${formatCount(summary.workersErrors)} · подзапросов ${formatCount(summary.workersSubrequests)}`} />
+        <Stat label="Workers всего по аккаунту"
+          value={formatCount(summary.accountWorkersRequests)}
+          hint="итог квоты, включая воркеры вне AnHub" />
+        <Stat label="Cron-запусков AnHub"
+          value={formatCount(summary.workersScheduled)}
+          hint={`с ошибкой ${formatCount(summary.workersScheduledErrors)}`} />
+        <Stat label="KV сегодня (UTC)"
+          value={`${formatCount(summary.kvReads)} чтений`}
+          hint={`записей ${formatCount(summary.kvWrites)} · удалений ${formatCount(summary.kvDeletes)} · списков ${formatCount(summary.kvLists)}`} />
+        <Stat label="D1 сегодня (UTC)"
+          value={`${formatCount(summary.d1RowsRead)} строк чтения`}
+          hint={`строк записи ${formatCount(summary.d1RowsWritten)} · запросов ${formatCount(summary.d1ReadQueries)}/${formatCount(summary.d1WriteQueries)}`} />
+        <Stat label="Обновлено"
+          value={formatDateTime(data.generatedAt)}
+          hint={data.stale ? 'показаны последние успешные данные, Cloudflare сейчас не отвечает' : 'кэш телеметрии до 5 минут'} />
+      </div>
+      {data.unavailableBlocks.length > 0 ? (
+        <p className="hint">Не ответили части Cloudflare: {data.unavailableBlocks.join(', ')}.</p>
+      ) : null}
+    </>
+  );
+}
+
+function formatCpuUs(value: Count): string {
+  if (value === null) return '—';
+  return `${(value / 1000).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} мс`;
+}
+
+function CloudflareFull({ data }: { data: AdminCloudflare | null }) {
+  if (!data?.available || !data.summary) return <CloudflareSummary data={data} />;
+  return (
+    <>
+      <CloudflareSummary data={data} />
+      <h3 className="admin-subhead">Воркеры AnHub</h3>
+      <div className="analytics-table-wrap" tabIndex={0} role="region"
+        aria-label="Таблица: Воркеры AnHub в Cloudflare. Прокручивается по горизонтали">
+        <table className="analytics-table">
+          <caption className="sr-only">Воркеры AnHub в Cloudflare за 24 часа</caption>
+          <thead>
+            <tr>
+              <th scope="col">Воркер</th>
+              <th scope="col" className="num">Запросы</th>
+              <th scope="col" className="num">Ошибки</th>
+              <th scope="col" className="num">Подзапросы</th>
+              <th scope="col" className="num">CPU p50</th>
+              <th scope="col" className="num">CPU p99</th>
+              <th scope="col" className="num">Cron</th>
+              <th scope="col">Расписания</th>
+              <th scope="col">Изменён</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.workers.map((worker) => (
+              <tr key={worker.name}>
+                <td>{worker.name}</td>
+                <td className="num">{formatCount(worker.requests)}</td>
+                <td className="num">{formatCount(worker.errors)}</td>
+                <td className="num">{formatCount(worker.subrequests)}</td>
+                <td className="num">{formatCpuUs(worker.cpuP50Us)}</td>
+                <td className="num">{formatCpuUs(worker.cpuP99Us)}</td>
+                <td className="num">
+                  {formatCount(worker.scheduled)}
+                  {(worker.scheduledErrors ?? 0) > 0
+                    ? ` (${formatCount(worker.scheduledErrors)} с ошибкой)` : ''}
+                </td>
+                <td>{worker.schedules.length ? worker.schedules.join(', ') : '—'}</td>
+                <td>{formatDateTime(worker.modifiedAt)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <h3 className="admin-subhead">KV, D1 и Pages</h3>
+      <div className="analytics-table-wrap" tabIndex={0} role="region"
+        aria-label="Таблица: KV, D1 и Pages в Cloudflare. Прокручивается по горизонтали">
+        <table className="analytics-table">
+          <caption className="sr-only">KV, D1 и Pages в Cloudflare</caption>
+          <thead>
+            <tr>
+              <th scope="col">Ресурс</th>
+              <th scope="col">Использование</th>
+              <th scope="col">Состояние</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.kv.map((row) => (
+              <tr key={row.title}>
+                <td>KV {row.title}</td>
+                <td>
+                  чтений {formatCount(row.reads)} · записей {formatCount(row.writes)}
+                  {' · '}удалений {formatCount(row.deletes)} · списков {formatCount(row.lists)}
+                </td>
+                <td>{row.storedBytes === null ? 'размер из аналитики не отдаётся' : formatBytes(row.storedBytes)}</td>
+              </tr>
+            ))}
+            {data.d1.map((row) => (
+              <tr key={row.name}>
+                <td>D1 {row.name}</td>
+                <td>
+                  строк чтения {formatCount(row.rowsRead)} · записи {formatCount(row.rowsWritten)}
+                  {' · '}запросов {formatCount(row.readQueries)}/{formatCount(row.writeQueries)}
+                </td>
+                <td>
+                  {formatBytes(row.sizeBytes)}
+                  {row.tables !== null ? ` · таблиц ${formatCount(row.tables)}` : ''}
+                </td>
+              </tr>
+            ))}
+            {data.pages.map((row) => (
+              <tr key={row.name}>
+                <td>Pages {row.name}</td>
+                <td>запросы Functions аналитика аккаунта не отдаёт</td>
+                <td>
+                  ветка {row.productionBranch ?? '—'} · деплой{' '}
+                  {formatDateTime(row.latestDeploymentAt)}
+                  {row.latestDeploymentStatus ? ` · ${row.latestDeploymentStatus}` : ''}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="hint">
+        Токен аналитики read-only и живёт только в сервисе телеметрии.
+        {data.tokenExpiresAt
+          ? ` Срок токена: ${formatDateTime(data.tokenExpiresAt)}.`
+          : ' Срок токена в конфигурации не указан.'}
+      </p>
+      {data.gaps.length > 0 ? (
+        <ul className="analytics-list muted small">
+          {data.gaps.map((gap) => <li key={gap}>{gap}</li>)}
+        </ul>
+      ) : null}
+    </>
+  );
+}
+
 function OverviewContent() {
   const { data, error, loading, reload } = useLoader<AdminOverview>(fetchAdminOverview);
   useEffect(() => {
@@ -625,6 +790,11 @@ function OverviewBody({ data }: { data: AdminOverview }) {
         <p className="admin-block-link">
           <a className="btn btn-ghost" href="/admin/people">Открыть раздел «Люди»</a>
         </p>
+      </Block>
+
+      <Block title="Cloudflare" testId="admin-overview-cloudflare" wide
+        hint="Реальные запросы воркеров за 24 часа и операции KV/D1 за текущие сутки UTC.">
+        <CloudflareSummary data={data.cloudflare} />
       </Block>
 
       <Boundaries unavailableBlocks={data.unavailableBlocks} gaps={data.gaps} />
@@ -1127,14 +1297,19 @@ function StorageBody({ data }: { data: AdminStorage }) {
         />
         <Stat
           label="Workers: запросы и CPU"
-          value={data.workers.available === null
-            ? '—'
-            : data.workers.available ? 'доступно' : 'не видно изнутри'}
+          value={data.cloudflare?.summary
+            ? formatCount(data.cloudflare.summary.accountWorkersRequests)
+            : data.workers.available === null
+              ? '—'
+              : data.workers.available ? 'доступно' : 'недоступно'}
           hint={data.workers.available === null
             ? 'доступность телеметрии не отдана'
-            : `лимит ${formatCount(data.workers.limits.requestsPerDay)} запросов/день, ${formatCount(data.workers.limits.cpuMsPerRequest)} мс CPU`}
+            : `всего по аккаунту за 24 часа · лимит ${formatCount(data.workers.limits.requestsPerDay)} запросов/день, ${formatCount(data.workers.limits.cpuMsPerRequest)} мс CPU`}
         />
       </div>
+
+      <h3 className="admin-subhead">Cloudflare сегодня</h3>
+      <CloudflareSummary data={data.cloudflare} />
 
       <h3 className="admin-subhead">KV по группам ключей</h3>
       {data.kv.groups.length === 0 ? (
@@ -1231,9 +1406,9 @@ function StorageBody({ data }: { data: AdminStorage }) {
 
       <h3 className="admin-subhead">Лимиты free-плана</h3>
       <p className="hint">
-        Лимиты — справочные границы плана. Дневное потребление операций изнутри
-        воркера не видно, поэтому в колонке использования честно указано, где
-        цифры нет, а не подставлен ноль.
+        Лимиты — справочные границы плана. Использование KV/D1 — текущие
+        сутки UTC из Cloudflare Analytics, Workers — последние 24 часа по
+        всему аккаунту. Где цифры нет, честно указан прочерк, а не ноль.
       </p>
       <div className="analytics-table-wrap" tabIndex={0} role="region"
         aria-label="Таблица: Лимиты бесплатного плана. Прокручивается по горизонтали">
@@ -1254,19 +1429,25 @@ function StorageBody({ data }: { data: AdminStorage }) {
                 : undefined} />
             <LimitRow name="KV: размер значения" limit={formatBytes(kv.limits.valueBytes)}
               usage="по ключам снимка выше" />
-            <LimitRow name="KV: чтения в день" limit={formatCount(kv.limits.readsPerDay)} />
-            <LimitRow name="KV: записи в день" limit={formatCount(kv.limits.writesPerDay)} />
-            <LimitRow name="KV: удаления в день" limit={formatCount(kv.limits.deletesPerDay)} />
-            <LimitRow name="KV: списки в день" limit={formatCount(kv.limits.listsPerDay)} />
+            <LimitRow name="KV: чтения в день" limit={formatCount(kv.limits.readsPerDay)}
+              usage={data.cloudflare?.summary ? `${formatCount(data.cloudflare.summary.kvReads)} сегодня · ${percentOfLimit(data.cloudflare.summary.kvReads, kv.limits.readsPerDay) ?? ''}` : undefined} />
+            <LimitRow name="KV: записи в день" limit={formatCount(kv.limits.writesPerDay)}
+              usage={data.cloudflare?.summary ? `${formatCount(data.cloudflare.summary.kvWrites)} сегодня · ${percentOfLimit(data.cloudflare.summary.kvWrites, kv.limits.writesPerDay) ?? ''}` : undefined} />
+            <LimitRow name="KV: удаления в день" limit={formatCount(kv.limits.deletesPerDay)}
+              usage={data.cloudflare?.summary ? `${formatCount(data.cloudflare.summary.kvDeletes)} сегодня · ${percentOfLimit(data.cloudflare.summary.kvDeletes, kv.limits.deletesPerDay) ?? ''}` : undefined} />
+            <LimitRow name="KV: списки в день" limit={formatCount(kv.limits.listsPerDay)}
+              usage={data.cloudflare?.summary ? `${formatCount(data.cloudflare.summary.kvLists)} сегодня · ${percentOfLimit(data.cloudflare.summary.kvLists, kv.limits.listsPerDay) ?? ''}` : undefined} />
             <LimitRow name="D1: размер базы" limit={formatBytes(d1.limits.databaseBytes)}
               usage={d1.sizeBytes !== null
                 ? `${formatBytes(d1.sizeBytes)} · ${percentOfLimit(d1.sizeBytes, d1.limits.databaseBytes) ?? 'доля неизвестна'}`
                 : undefined} />
             <LimitRow name="D1: размер по аккаунту" limit={formatBytes(d1.limits.accountBytes)} />
             <LimitRow name="D1: строк чтения в день"
-              limit={formatCount(d1.limits.rowsReadPerDay)} />
+              limit={formatCount(d1.limits.rowsReadPerDay)}
+              usage={data.cloudflare?.summary ? `${formatCount(data.cloudflare.summary.d1RowsRead)} сегодня · ${percentOfLimit(data.cloudflare.summary.d1RowsRead, d1.limits.rowsReadPerDay) ?? ''}` : undefined} />
             <LimitRow name="D1: строк записи в день"
-              limit={formatCount(d1.limits.rowsWrittenPerDay)} />
+              limit={formatCount(d1.limits.rowsWrittenPerDay)}
+              usage={data.cloudflare?.summary ? `${formatCount(data.cloudflare.summary.d1RowsWritten)} сегодня · ${percentOfLimit(data.cloudflare.summary.d1RowsWritten, d1.limits.rowsWrittenPerDay) ?? ''}` : undefined} />
             <LimitRow name="R2: хранение в месяц"
               limit={formatBytes(data.r2.limits.storageBytesMonth)}
               usage={data.r2.enabled === false ? 'R2 не включён' : undefined} />
@@ -1277,7 +1458,8 @@ function StorageBody({ data }: { data: AdminStorage }) {
               limit={formatCount(data.r2.limits.classBPerMonth)}
               usage={data.r2.enabled === false ? 'R2 не включён' : undefined} />
             <LimitRow name="Workers: запросы в день"
-              limit={formatCount(data.workers.limits.requestsPerDay)} />
+              limit={formatCount(data.workers.limits.requestsPerDay)}
+              usage={data.cloudflare?.summary ? `${formatCount(data.cloudflare.summary.accountWorkersRequests)} по аккаунту за 24 часа · ${percentOfLimit(data.cloudflare.summary.accountWorkersRequests, data.workers.limits.requestsPerDay) ?? ''}` : undefined} />
             <LimitRow name="Workers: CPU на запрос, мс"
               limit={formatCount(data.workers.limits.cpuMsPerRequest)} />
           </tbody>
@@ -1302,7 +1484,7 @@ function StorageBlock() {
   const { data, error, loading, reload } = useLoader<AdminStorage>(fetchAdminStorage);
   return (
     <Block title="Хранилище и free-лимиты Cloudflare" testId="admin-catalog-storage" wide
-      hint="Только то, что видно изнутри воркера: размеры, группы ключей и границы плана.">
+      hint="Размеры и группы ключей изнутри, операции и запросы — реальная аналитика Cloudflare.">
       <StatusBar
         generatedAt={data?.generatedAt ?? null}
         loading={loading}
@@ -1998,6 +2180,11 @@ function SystemBody({ data }: { data: AdminSystem }) {
         )}
       </Block>
 
+      <Block title="Cloudflare" testId="admin-system-cloudflare" wide
+        hint="Полная таблица только для разработчика: воркеры AnHub, KV, D1 и Pages.">
+        <CloudflareFull data={data.cloudflare} />
+      </Block>
+
       {catalog?.hasSnapshot ? (
         <Block title="Снимок каталога" testId="admin-system-snapshot" wide>
           <SnapshotStats catalog={catalog} />
@@ -2008,7 +2195,7 @@ function SystemBody({ data }: { data: AdminSystem }) {
         unavailableBlocks={data.unavailableBlocks}
         gaps={data.gaps}
         extra={[
-          'Телеметрии воркеров и cron здесь нет: запросы, CPU-время, ошибки ресурсов и расписания изнутри воркера не видны, поэтому цифры по ним не показываются и не выдумываются. Смотреть их нужно в дашборде Cloudflare.',
+          'Телеметрия Cloudflare показывает только воркеры AnHub и аккаунтный итог квоты; чужие воркеры аккаунта в таблицу не попадают.',
           'Здесь только агрегаты и счётчики, без персональных данных и секретов.',
         ]}
       />

@@ -221,6 +221,54 @@ export interface AdminCatalogData extends CatalogAnalytics {
   sourcesSummary: { total: Count; degraded: string[]; disabled: string[] } | null;
 }
 
+/** Реальные агрегаты Cloudflare; summary у admin, полные массивы только developer. */
+export interface AdminCloudflare {
+  available: boolean;
+  generatedAt: string | null;
+  stale: boolean;
+  reason: string | null;
+  period: { from: string | null; to: string | null };
+  tokenExpiresAt: string | null;
+  summary: {
+    workersRequests: Count;
+    accountWorkersRequests: Count;
+    workersErrors: Count;
+    workersSubrequests: Count;
+    workersScheduled: Count;
+    workersScheduledErrors: Count;
+    kvReads: Count;
+    kvWrites: Count;
+    kvDeletes: Count;
+    kvLists: Count;
+    d1RowsRead: Count;
+    d1RowsWritten: Count;
+    d1ReadQueries: Count;
+    d1WriteQueries: Count;
+    pagesRequests: Count;
+  } | null;
+  workers: {
+    name: string; requests: Count; errors: Count; subrequests: Count;
+    wallTimeUs: Count; cpuP50Us: Count; cpuP99Us: Count;
+    scheduled: Count; scheduledErrors: Count;
+    modifiedAt: string | null; schedules: string[];
+  }[];
+  kv: {
+    title: string; reads: Count; writes: Count; deletes: Count;
+    lists: Count; storedBytes: Count;
+  }[];
+  d1: {
+    name: string; rowsRead: Count; rowsWritten: Count;
+    readQueries: Count; writeQueries: Count;
+    sizeBytes: Count; tables: Count;
+  }[];
+  pages: {
+    name: string; productionBranch: string | null;
+    latestDeploymentAt: string | null; latestDeploymentStatus: string | null;
+  }[];
+  unavailableBlocks: string[];
+  gaps: string[];
+}
+
 export interface AdminOverview {
   generatedAt: string | null;
   viewerRole: Role | null;
@@ -232,6 +280,7 @@ export interface AdminOverview {
   social: SocialCounts | null;
   economy: EconomyCounts | null;
   progress: ProgressCounts | null;
+  cloudflare: AdminCloudflare | null;
   unavailableBlocks: string[];
   gaps: string[];
 }
@@ -251,6 +300,7 @@ export interface AdminSystem {
   providers: AnalyticsProviderRow[];
   errors: CatalogAnalytics['errors'];
   sessions: SessionsCounts | null;
+  cloudflare: AdminCloudflare | null;
   unavailableBlocks: string[];
   gaps: string[];
 }
@@ -293,6 +343,7 @@ export interface AdminStorage {
     note: string | null;
     limits: { requestsPerDay: Count; cpuMsPerRequest: Count };
   };
+  cloudflare: AdminCloudflare | null;
   gaps: string[];
 }
 
@@ -785,6 +836,84 @@ function unwrap(raw: unknown, key: string): Raw {
   return Object.keys(inner).length > 0 ? { ...root, ...inner } : root;
 }
 
+export function normalizeCloudflare(raw: unknown): AdminCloudflare | null {
+  const r = asRecord(raw);
+  if (typeof r.available !== 'boolean') return null;
+  const summaryRaw = r.summary && typeof r.summary === 'object' ? asRecord(r.summary) : null;
+  const period = asRecord(r.period);
+  return {
+    available: r.available,
+    generatedAt: asString(r.generatedAt),
+    stale: r.stale === true,
+    reason: asString(r.reason),
+    period: { from: asString(period.from), to: asString(period.to) },
+    tokenExpiresAt: asString(r.tokenExpiresAt),
+    summary: summaryRaw ? {
+      workersRequests: asNullableNumber(summaryRaw.workersRequests),
+      accountWorkersRequests: asNullableNumber(summaryRaw.accountWorkersRequests),
+      workersErrors: asNullableNumber(summaryRaw.workersErrors),
+      workersSubrequests: asNullableNumber(summaryRaw.workersSubrequests),
+      workersScheduled: asNullableNumber(summaryRaw.workersScheduled),
+      workersScheduledErrors: asNullableNumber(summaryRaw.workersScheduledErrors),
+      kvReads: asNullableNumber(summaryRaw.kvReads),
+      kvWrites: asNullableNumber(summaryRaw.kvWrites),
+      kvDeletes: asNullableNumber(summaryRaw.kvDeletes),
+      kvLists: asNullableNumber(summaryRaw.kvLists),
+      d1RowsRead: asNullableNumber(summaryRaw.d1RowsRead),
+      d1RowsWritten: asNullableNumber(summaryRaw.d1RowsWritten),
+      d1ReadQueries: asNullableNumber(summaryRaw.d1ReadQueries),
+      d1WriteQueries: asNullableNumber(summaryRaw.d1WriteQueries),
+      pagesRequests: asNullableNumber(summaryRaw.pagesRequests),
+    } : null,
+    workers: asArray<Raw>(r.workers)
+      .filter((w) => typeof w.name === 'string')
+      .map((w) => ({
+        name: w.name as string,
+        requests: asNullableNumber(w.requests),
+        errors: asNullableNumber(w.errors),
+        subrequests: asNullableNumber(w.subrequests),
+        wallTimeUs: asNullableNumber(w.wallTimeUs),
+        cpuP50Us: asNullableNumber(w.cpuP50Us),
+        cpuP99Us: asNullableNumber(w.cpuP99Us),
+        scheduled: asNullableNumber(w.scheduled),
+        scheduledErrors: asNullableNumber(w.scheduledErrors),
+        modifiedAt: asString(w.modifiedAt),
+        schedules: asStringArray(w.schedules),
+      })),
+    kv: asArray<Raw>(r.kv)
+      .filter((row) => typeof row.title === 'string')
+      .map((row) => ({
+        title: row.title as string,
+        reads: asNullableNumber(row.reads),
+        writes: asNullableNumber(row.writes),
+        deletes: asNullableNumber(row.deletes),
+        lists: asNullableNumber(row.lists),
+        storedBytes: asNullableNumber(row.storedBytes),
+      })),
+    d1: asArray<Raw>(r.d1)
+      .filter((row) => typeof row.name === 'string')
+      .map((row) => ({
+        name: row.name as string,
+        rowsRead: asNullableNumber(row.rowsRead),
+        rowsWritten: asNullableNumber(row.rowsWritten),
+        readQueries: asNullableNumber(row.readQueries),
+        writeQueries: asNullableNumber(row.writeQueries),
+        sizeBytes: asNullableNumber(row.sizeBytes),
+        tables: asNullableNumber(row.tables),
+      })),
+    pages: asArray<Raw>(r.pages)
+      .filter((row) => typeof row.name === 'string')
+      .map((row) => ({
+        name: row.name as string,
+        productionBranch: asString(row.productionBranch),
+        latestDeploymentAt: asString(row.latestDeploymentAt),
+        latestDeploymentStatus: asString(row.latestDeploymentStatus),
+      })),
+    unavailableBlocks: asStringArray(r.unavailableBlocks),
+    gaps: asStringArray(r.gaps),
+  };
+}
+
 export function normalizeOverview(raw: unknown): AdminOverview {
   const root = unwrap(raw, 'overview');
   return {
@@ -797,6 +926,7 @@ export function normalizeOverview(raw: unknown): AdminOverview {
     social: normalizeSocialCounts(root.social),
     economy: normalizeEconomyCounts(root.economy),
     progress: normalizeProgressCounts(root.progress),
+    cloudflare: normalizeCloudflare(root.cloudflare),
     unavailableBlocks: asStringArray(root.unavailableBlocks),
     gaps: asStringArray(root.gaps),
   };
@@ -826,6 +956,7 @@ export function normalizeSystem(raw: unknown): AdminSystem {
     providers: providers.length > 0 ? providers : (catalog?.providers.items ?? []),
     errors: errors.length > 0 ? errors : (catalog?.errors ?? []),
     sessions: normalizeSessionsCounts(root.sessions),
+    cloudflare: normalizeCloudflare(root.cloudflare),
     unavailableBlocks: asStringArray(root.unavailableBlocks),
     gaps: asStringArray(root.gaps),
   };
@@ -1036,6 +1167,7 @@ export function normalizeStorage(raw: unknown): AdminStorage {
         cpuMsPerRequest: asNullableNumber(workersLimits.cpuMsPerRequest),
       },
     },
+    cloudflare: normalizeCloudflare(root.cloudflare),
     gaps: asArray<unknown>(root.gaps).filter((g): g is string => typeof g === 'string'),
   };
 }

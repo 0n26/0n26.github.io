@@ -5,7 +5,8 @@ import {
   adminErrorMessage, adminHomePath, badgesFromCounts, canAccessAdminSection, canChangeRoles,
   canManageInvites, canRebuildCatalog, fetchAdminCatalog, fetchAdminOverview,
   fetchAdminPeople, fetchAdminSystem, filterPeople, inviteRolesFor, inviteStatus,
-  normalizeCatalog, normalizeCompleteness, normalizeInvite, normalizeOverview, normalizePeople,
+  normalizeCatalog, normalizeCloudflare, normalizeCompleteness, normalizeInvite,
+  normalizeOverview, normalizePeople,
   normalizeRole, normalizeSystem, overviewHealth, overviewProblemBadges, personDisplayName,
   rebuildCatalog, roleChangeBlockReason, roleLabel, systemProblemBadges, updatePersonRole,
   visibleAdminSections,
@@ -807,5 +808,25 @@ describe('приглашения: код только при создании, �
     }
     expect(adminErrorMessage(new ApiError('other', 'Сообщение backend', 400)))
       .toBe('Что-то пошло не так. Попробуйте ещё раз.');
+  });
+});
+
+describe('Cloudflare в админке', () => {
+  it('недоступность не превращается в нули, сводка и таблица нормализуются', () => {
+    expect(normalizeCloudflare(null)).toBeNull();
+    expect(normalizeCloudflare({ available: false, reason: 'not_configured', summary: null }))
+      .toMatchObject({ available: false, reason: 'not_configured', summary: null });
+    const full = normalizeCloudflare({
+      available: true,
+      generatedAt: '2026-12-22T12:00:00Z',
+      summary: { workersRequests: 100, accountWorkersRequests: 150, kvReads: 7 },
+      workers: [{ name: 'anhub-gateway', requests: 100, schedules: [] }],
+      kv: [{ title: 'anhub-catalog-index', reads: 7 }],
+      d1: [{ name: 'anhub-identity', rowsRead: 1000 }],
+      pages: [{ name: '0n26', productionBranch: 'main' }],
+    });
+    expect(full?.summary?.accountWorkersRequests).toBe(150);
+    expect(full?.workers[0].name).toBe('anhub-gateway');
+    expect(full?.summary?.d1RowsRead).toBeNull();
   });
 });
