@@ -24,7 +24,9 @@ function asString(value: unknown, fallback = ''): string {
  */
 const dropChecked = new Set<string>();
 
-export function maybeDropCheck(animeId: number, episode: number): void {
+export function maybeDropCheck(
+  animeId: number, episode: number, options: { allowRetry?: boolean } = {},
+): void {
   if (!getSession() || !Number.isSafeInteger(animeId) || animeId <= 0
     || !Number.isSafeInteger(episode) || episode <= 0) return;
   const key = `${animeId}:${episode}`;
@@ -35,7 +37,10 @@ export function maybeDropCheck(animeId: number, episode: number): void {
       const data = asRecord(await apiRequest('/api/economy/cards/drop-check', {
         method: 'POST', auth: true, body: { animeId, episode },
       }));
-      if (data.dropped !== true) return;
+      if (data.dropped !== true) {
+        if (options.allowRetry) dropChecked.delete(key);
+        return;
+      }
       const rawCard = asRecord(data.card);
       const card: DroppedCard = {
         animeId: typeof rawCard.animeId === 'number' ? rawCard.animeId : animeId,
@@ -46,6 +51,7 @@ export function maybeDropCheck(animeId: number, episode: number): void {
       emitEconomyChange();
       window.dispatchEvent(new CustomEvent<DroppedCard>(CARD_DROP_EVENT, { detail: card }));
     } catch {
+      if (options.allowRetry) dropChecked.delete(key);
       // Молча: нет backend/сессии/сети — просто нет карточки в этот раз.
       // Ключ не сбрасываем: повтор на каждом сохранении позиции — спам.
     }
