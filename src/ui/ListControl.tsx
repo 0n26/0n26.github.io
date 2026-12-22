@@ -127,7 +127,7 @@ export function ListControl({ shikimoriId, episodesTotal }: {
   };
 
   return (
-    <section id="my-list" className="card list-control title-anchor"
+    <section id="my-list" tabIndex={-1} className="card list-control title-anchor"
       aria-labelledby="list-control-title" data-testid="list-control">
       <h2 id="list-control-title" className="card-title">Мой список</h2>
       {!loaded ? (

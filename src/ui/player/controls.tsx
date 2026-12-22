@@ -9,6 +9,7 @@
 // автоскрытие контролов у них общие с плеером. Кастомные компоненты читают
 // состояние только через usePlayer из пресета video.
 import type { ComponentChildren } from 'preact';
+import { useEffect, useState } from 'preact/hooks';
 import {
   AirPlayButton, AudioTrackRadioGroup, BufferingIndicator, CaptionsButton,
   CaptionsRadioGroup, CastButton, Controls, FullscreenButton, Menu,
@@ -25,6 +26,7 @@ import {
   SpinnerIcon, SwitchesIcon, VolumeHighIcon, VolumeLowIcon, VolumeOffIcon,
 } from '@videojs/react/icons';
 import type { Stream, Voice, VoiceEpisode } from '../../app/catalog';
+import { isNeutralVoiceName } from './voice-label';
 import { streamLabel } from './streams';
 import { scrollTopToReveal } from './menu-scroll';
 
@@ -197,8 +199,11 @@ function VoiceMenu({ voices, voiceId, voiceName, onVoice }: Pick<
       <Menu.Trigger
         className="media-button player-menu-button player-voice-button"
         data-testid="voice-menu-trigger"
-        title={voiceName ? `Озвучка: ${voiceName}` : 'Озвучка'}
-        aria-label={`Озвучка: ${voiceName ?? 'не выбрана'}, выбрать`}
+        title={voiceName && !isNeutralVoiceName(voiceName)
+          ? `Озвучка: ${voiceName}` : voiceName ?? 'Озвучка'}
+        aria-label={voiceName
+          ? `${isNeutralVoiceName(voiceName) ? voiceName : `Озвучка: ${voiceName}`}, выбрать`
+          : 'Озвучка: не выбрана, выбрать'}
       >
         <SpeechIcon className="media-button-icon" aria-hidden="true" />
         <span className="player-menu-button-label player-voice-label">{voiceName ?? 'Озвучка'}</span>
@@ -296,16 +301,52 @@ function SettingsToggle({ testId, checked, onCheckedChange, children }: {
  * просмотровые переключатели профиля (автопропуск, автопереход): менять
  * их можно прямо в плеере, значение то же, что в профиле. На узком
  * экране сюда же переезжают действия верхнего ряда (серии, PiP, трансляция,
- * звук): верхний ряд там не помещается рядом с заголовком, а пункты меню
- * видны только в мобильной раскладке (player-menu-mobile-only).
- * Подменю Video.js сами скрываются, когда опций у медиа нет.
+ * звук): верхний ряд там не помещается рядом с заголовком. Пункты
+ * верхнего ряда рендерятся только в узкой раскладке, а не прячутся
+ * display:none: меню Video.js ведёт стрелки по всем зарегистрированным
+ * пунктам, и скрытые CSS пункты давали несколько «мёртвых» нажатий
+ * ArrowDown на широком экране (фокус будто застревал на последнем
+ * видимом пункте). Подменю Video.js сами скрываются, когда опций у
+ * медиа нет.
  */
+
+/**
+ * Узкая раскладка плеера — тот же порог, что container query скина
+ * (width < 56rem по ширине .player-skin, в fullscreen это ширина
+ * экрана). Начальное значение — по окну, дальше ResizeObserver скина
+ * поправляет на точную ширину контейнера.
+ */
+function useNarrowPlayer(): boolean {
+  const [narrow, setNarrow] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth < 928,
+  );
+  useEffect(() => {
+    const trigger = document.querySelector('[data-testid="settings-menu-trigger"]');
+    const skin = trigger?.closest('.player-skin');
+    if (!skin) return;
+    const update = () => {
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+      setNarrow(skin.getBoundingClientRect().width < 56 * rem);
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', update);
+      return () => window.removeEventListener('resize', update);
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(skin);
+    return () => observer.disconnect();
+  }, []);
+  return narrow;
+}
+
 function SettingsMenu(props: PlayerControlsProps) {
   const {
     streams, stream, enhanced, autoSkip, autoNextEpisode,
     onQuality, onEnhanced, onAutoSkip, onAutoNextEpisode,
     onPrevEpisode, onNextEpisode, onPip, pipActive,
   } = props;
+  const narrow = useNarrowPlayer();
   return (
     <Menu.Root side="top" align="end">
       <ButtonTooltip label="Настройки">
@@ -397,88 +438,92 @@ function SettingsMenu(props: PlayerControlsProps) {
           >
             Автопереход к следующей серии
           </SettingsToggle>
-          <Menu.Separator className="media-menu-separator player-menu-mobile-only" />
-          <Menu.Item
-            className="media-menu-item player-menu-mobile-only"
-            data-testid="episode-prev-menu"
-            disabled={!onPrevEpisode}
-            onSelect={() => onPrevEpisode?.()}
-          >
-            <SeekIcon
-              className="media-menu-item-icon player-episode-nav-prev"
-              aria-hidden="true"
-            />
-            Предыдущая серия
-          </Menu.Item>
-          <Menu.Item
-            className="media-menu-item player-menu-mobile-only"
-            data-testid="episode-next-menu"
-            disabled={!onNextEpisode}
-            onSelect={() => onNextEpisode?.()}
-          >
-            <SeekIcon className="media-menu-item-icon" aria-hidden="true" />
-            Следующая серия
-          </Menu.Item>
-          <MuteButton
-            role="menuitemcheckbox"
-            className="media-menu-item player-menu-mobile-only"
-            data-testid="mute-menu-toggle"
-          >
-            <VolumeOffIcon className="media-menu-item-icon" aria-hidden="true" />
-            Без звука
-            <Menu.ItemIndicator forceMount className="media-menu-checkbox-item-indicator">
-              <CheckIcon className="media-menu-checkbox-item-icon" />
-            </Menu.ItemIndicator>
-          </MuteButton>
-          {onPip ? (
+          {narrow ? (
+            <>
+            <Menu.Separator className="media-menu-separator player-menu-mobile-only" />
             <Menu.Item
-              role="menuitemcheckbox"
-              aria-checked={pipActive}
               className="media-menu-item player-menu-mobile-only"
-              data-testid="player-pip-menu"
-              onSelect={onPip}
+              data-testid="episode-prev-menu"
+              disabled={!onPrevEpisode}
+              onSelect={() => onPrevEpisode?.()}
             >
-              <PipEnterIcon className="media-menu-item-icon" aria-hidden="true" />
-              Картинка в картинке
-              {pipActive ? (
-                <Menu.ItemIndicator forceMount className="media-menu-checkbox-item-indicator">
-                  <CheckIcon className="media-menu-checkbox-item-icon" />
-                </Menu.ItemIndicator>
-              ) : null}
+              <SeekIcon
+                className="media-menu-item-icon player-episode-nav-prev"
+                aria-hidden="true"
+              />
+              Предыдущая серия
             </Menu.Item>
-          ) : (
-            <PiPButton
+            <Menu.Item
+              className="media-menu-item player-menu-mobile-only"
+              data-testid="episode-next-menu"
+              disabled={!onNextEpisode}
+              onSelect={() => onNextEpisode?.()}
+            >
+              <SeekIcon className="media-menu-item-icon" aria-hidden="true" />
+              Следующая серия
+            </Menu.Item>
+            <MuteButton
               role="menuitemcheckbox"
               className="media-menu-item player-menu-mobile-only"
-              data-testid="player-pip-menu"
+              data-testid="mute-menu-toggle"
             >
-              <PipEnterIcon className="media-menu-item-icon" aria-hidden="true" />
-              Картинка в картинке
+              <VolumeOffIcon className="media-menu-item-icon" aria-hidden="true" />
+              Без звука
               <Menu.ItemIndicator forceMount className="media-menu-checkbox-item-indicator">
                 <CheckIcon className="media-menu-checkbox-item-icon" />
               </Menu.ItemIndicator>
-            </PiPButton>
-          )}
-          <CastButton
-            role="menuitemcheckbox"
-            className="media-menu-item player-menu-mobile-only"
-          >
-            <CastEnterIcon className="media-menu-item-icon" aria-hidden="true" />
-            Трансляция
-            <Menu.ItemIndicator forceMount className="media-menu-checkbox-item-indicator">
-              <CheckIcon className="media-menu-checkbox-item-icon" />
-            </Menu.ItemIndicator>
-          </CastButton>
-          <AirPlayButton
-            role="menuitemcheckbox"
-            className="media-menu-item player-menu-mobile-only"
-          >
-            <AirPlayEnterIcon className="media-menu-item-icon" aria-hidden="true" />
-            AirPlay
-            <Menu.ItemIndicator forceMount className="media-menu-checkbox-item-indicator">
-              <CheckIcon className="media-menu-checkbox-item-icon" />
-            </Menu.ItemIndicator>
-          </AirPlayButton>
+            </MuteButton>
+            {onPip ? (
+              <Menu.Item
+                role="menuitemcheckbox"
+                aria-checked={pipActive}
+                className="media-menu-item player-menu-mobile-only"
+                data-testid="player-pip-menu"
+                onSelect={onPip}
+              >
+                <PipEnterIcon className="media-menu-item-icon" aria-hidden="true" />
+                Картинка в картинке
+                {pipActive ? (
+                  <Menu.ItemIndicator forceMount className="media-menu-checkbox-item-indicator">
+                    <CheckIcon className="media-menu-checkbox-item-icon" />
+                  </Menu.ItemIndicator>
+                ) : null}
+              </Menu.Item>
+            ) : (
+              <PiPButton
+                role="menuitemcheckbox"
+                className="media-menu-item player-menu-mobile-only"
+                data-testid="player-pip-menu"
+              >
+                <PipEnterIcon className="media-menu-item-icon" aria-hidden="true" />
+                Картинка в картинке
+                <Menu.ItemIndicator forceMount className="media-menu-checkbox-item-indicator">
+                  <CheckIcon className="media-menu-checkbox-item-icon" />
+                </Menu.ItemIndicator>
+              </PiPButton>
+            )}
+            <CastButton
+              role="menuitemcheckbox"
+              className="media-menu-item player-menu-mobile-only"
+            >
+              <CastEnterIcon className="media-menu-item-icon" aria-hidden="true" />
+              Трансляция
+              <Menu.ItemIndicator forceMount className="media-menu-checkbox-item-indicator">
+                <CheckIcon className="media-menu-checkbox-item-icon" />
+              </Menu.ItemIndicator>
+            </CastButton>
+            <AirPlayButton
+              role="menuitemcheckbox"
+              className="media-menu-item player-menu-mobile-only"
+            >
+              <AirPlayEnterIcon className="media-menu-item-icon" aria-hidden="true" />
+              AirPlay
+              <Menu.ItemIndicator forceMount className="media-menu-checkbox-item-indicator">
+                <CheckIcon className="media-menu-checkbox-item-icon" />
+              </Menu.ItemIndicator>
+            </AirPlayButton>
+            </>
+          ) : null}
         </Menu.Content>
       </Menu.Popup>
     </Menu.Root>
