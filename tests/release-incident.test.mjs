@@ -139,3 +139,63 @@ describe('backport блокирует следующий обычный рели
     expect(entry).not.toContain('Срочное исправление');
   });
 });
+
+import {
+  nextCandidateAfterRollback, planRollback, planRollbackPublish,
+  renderRollbackDigest, simulateRollback,
+} from '../scripts/release-incident.mjs';
+import { verifyPublish } from '../scripts/release-train.mjs';
+
+describe('rollback на предыдущий тег', () => {
+  const plan = () => planRollback({
+    productionVersion: '2.28.4', previousVersion: '2.28.3',
+    targetTag: 'v2.28.3', targetSha: sha(5), now, reason: 'релиз ломает вход',
+  });
+
+  it('только предыдущий тег, причина обязательна', () => {
+    expect(plan().reservedVersions).toEqual(['2.28.4']);
+    expect(() => planRollback({
+      productionVersion: '2.28.4', previousVersion: '2.28.3',
+      targetTag: 'v2.28.2', targetSha: sha(5), now, reason: 'x',
+    })).toThrow(/только на предыдущий/);
+    expect(() => planRollback({
+      productionVersion: '2.28.4', previousVersion: '2.28.3',
+      targetTag: 'v2.28.3', targetSha: sha(5), now, reason: '',
+    })).toThrow(/причину/);
+  });
+
+  it('плохой номер не переиспользуется, исправление новым patch', () => {
+    expect(nextCandidateAfterRollback({ badVersion: '2.28.4', maxImpact: 'patch' }))
+      .toMatchObject({ candidate: '2.28.5', reservedVersions: ['2.28.4'] });
+    const frozen = freezeAccumulation({
+      baseTag: 'v2.28.4', frozenSha: sha(9),
+      changes: [{ sha: sha(1), title: 'fix(site): исправление', impact: 'patch', mergedAt: now }],
+      now, stageReady: true, rolledBackFrom: 'v2.28.4',
+    });
+    expect(frozen.candidate).toBe('2.28.5');
+    expect(verifyPublish(
+      { ...frozen, state: 'ready-for-release' },
+      { latestBaseTag: 'v2.28.4', productionVersion: '2.28.3' },
+    )).toEqual({ resume: false });
+  });
+
+  it('симуляция со сбоем зеркала, план пропускает готовое, дайджест после smoke', () => {
+    const steps = planRollbackPublish(plan(), {
+      mirrors: {
+        cloudflare: { version: '2.28.3', buildId: sha(5) },
+        github: { version: '2.28.4', buildId: sha(6) },
+      },
+    });
+    expect(steps.map((x) => [x.step, x.action])).toEqual([
+      ['deploy-cloudflare', 'skip'], ['deploy-github', 'do'],
+      ['smoke', 'do'], ['digest', 'do'],
+    ]);
+    expect(() => renderRollbackDigest(plan())).toThrow(/после smoke/);
+    const done = simulateRollback(plan(), { at: now, failMirrorOnce: 'github' });
+    expect(done.state).toBe('done');
+    expect(done.mirrors).toEqual({ cloudflare: 'done', github: 'done' });
+    expect(done.attempts).toBe(1);
+    expect(renderRollbackDigest(done)).toContain('возвращён на версию 2.28.3');
+    expect(renderRollbackDigest(done)).toContain('новым номером');
+  });
+});
