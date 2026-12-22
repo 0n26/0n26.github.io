@@ -1,10 +1,10 @@
-// Контрол списка на странице тайтла: статус, прогресс серий, оценка и
+// Контрол списка на странице тайтла: статус, прогресс серий от плеера, оценка и
 // удаление. Правки оптимистичные и сохраняются фоном очередью: контролы
 // не блокируются, быстрые нажатия сливаются в один следующий запрос,
 // ошибка откатывает к последней серверной записи.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import {
-  LIST_STATUSES, LIST_STATUS_LABELS, applyListPatch, clampEpisodes,
+  LIST_PROGRESS_EVENT, LIST_STATUSES, LIST_STATUS_LABELS, applyListPatch,
   deleteMyListEntry, fetchMyListEntry, isListStatus, mergeListPatch,
   normalizeScore, putMyListEntry, socialErrorMessage,
   type ListEntry, type ListEntryPatch, type ListStatus,
@@ -29,7 +29,6 @@ export function ListControl({ shikimoriId, episodesTotal }: {
 }) {
   const [entry, setEntry] = useState<ListEntry | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const [episodesInput, setEpisodesInput] = useState('0');
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [error, setError] = useState('');
   const entryRef = useRef<ListEntry | null>(null);
@@ -43,7 +42,6 @@ export function ListControl({ shikimoriId, episodesTotal }: {
   const show = (next: ListEntry | null) => {
     entryRef.current = next;
     setEntry(next);
-    setEpisodesInput(String(next?.episodes ?? 0));
   };
 
   useEffect(() => {
@@ -59,7 +57,18 @@ export function ListControl({ shikimoriId, episodesTotal }: {
       })
       .catch((e) => { if (!cancelled) setError(socialErrorMessage(e)); })
       .finally(() => { if (!cancelled) setLoaded(true); });
-    return () => { cancelled = true; aliveRef.current = false; };
+    const onProgress = (event: Event) => {
+      const detail = (event as CustomEvent<ListEntry>).detail;
+      if (!detail || detail.shikimoriId !== shikimoriId) return;
+      serverRef.current = detail;
+      if (!opsRef.current.length) show(detail);
+    };
+    window.addEventListener(LIST_PROGRESS_EVENT, onProgress);
+    return () => {
+      cancelled = true;
+      aliveRef.current = false;
+      window.removeEventListener(LIST_PROGRESS_EVENT, onProgress);
+    };
     // show стабильна по смыслу: пишет только refs и setState.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shikimoriId]);
@@ -136,19 +145,9 @@ export function ListControl({ shikimoriId, episodesTotal }: {
     }
     if (!isListStatus(value)) return;
     const status: ListStatus = value;
-    save(entryRef.current
-      ? { status }
-      : { status, episodes: clampEpisodes(episodesInput) });
+    save({ status });
   };
 
-  const commitEpisodes = (raw: string) => {
-    const current = entryRef.current;
-    if (!current) return;
-    let episodes = clampEpisodes(raw);
-    if (episodesTotal && episodesTotal > 0) episodes = Math.min(episodes, episodesTotal);
-    setEpisodesInput(String(episodes));
-    if (episodes !== current.episodes) save({ episodes });
-  };
 
   const onScore = (value: string) => {
     if (!entryRef.current) return;
@@ -173,41 +172,12 @@ export function ListControl({ shikimoriId, episodesTotal }: {
             />
             {entry ? (
               <>
-                <div className="field list-control-episodes">
-                  <label className="field-label" htmlFor="list-episodes">
-                    Просмотрено серий{episodesTotal ? ` из ${episodesTotal}` : ''}
-                  </label>
-                  <span className="episodes-stepper">
-                    <button type="button" className="btn btn-ghost btn-small"
-                      disabled={entry.episodes <= 0}
-                      aria-label="Уменьшить прогресс на одну серию"
-                      onClick={() => commitEpisodes(String(entry.episodes - 1))}>
-                      −
-                    </button>
-                    <input
-                      id="list-episodes"
-                      className="input episodes-input"
-                      type="number"
-                      inputMode="numeric"
-                      min={0}
-                      max={episodesTotal ?? undefined}
-                      value={episodesInput}
-                      onInput={(e) => setEpisodesInput((e.target as HTMLInputElement).value)}
-                      onBlur={(e) => commitEpisodes((e.target as HTMLInputElement).value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          commitEpisodes((e.target as HTMLInputElement).value);
-                        }
-                      }}
-                    />
-                    <button type="button" className="btn btn-ghost btn-small"
-                      disabled={Boolean(episodesTotal && episodesTotal > 0
-                        && entry.episodes >= episodesTotal)}
-                      aria-label="Увеличить прогресс на одну серию"
-                      onClick={() => commitEpisodes(String(entry.episodes + 1))}>
-                      +
-                    </button>
-                  </span>
+                <div className="field list-control-episodes" data-testid="list-progress">
+                  <span className="field-label">Просмотрено серий</span>
+                  <strong className="list-progress-value">
+                    {entry.episodes}{episodesTotal ? ` из ${episodesTotal}` : ''}
+                  </strong>
+                  <span className="muted small">Прогресс ставит плеер на 85% серии.</span>
                 </div>
                 <AppSelect
                   label="Оценка"
