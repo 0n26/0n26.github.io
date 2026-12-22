@@ -1,0 +1,538 @@
+name: Release incident
+
+# Hotfix и rollback (ADR 0025, этап 4): только ручной запуск, dry-run
+# по умолчанию, реальная операция — с подтверждением номера и локальным
+# e2e evidence. Очередь единая с релизным поездом: та же concurrency-
+# группа release-train без отмены, второй запуск ждёт первый и не
+# гонится с ним за production. Switch-over не включён (этап 6).
+
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: 'Операция'
+        required: true
+        type: choice
+        options: [hotfix, rollback]
+        default: hotfix
+      production_tag:
+        description: 'Hotfix: production-тег vX.Y.Z; rollback: тег отката vX.Y.Z'
+        required: true
+        type: string
+      fix_sha:
+        description: 'Hotfix: SHA исправления от production-тега (dry-run: пусто — HEAD, синтетический набор)'
+        required: false
+        type: string
+      reason:
+        description: 'Причина инцидента одной строкой'
+        required: true
+        type: string
+      dry_run:
+        description: 'Dry-run: учебный прогон без тега и деплоя зеркал'
+        required: false
+        type: boolean
+        default: true
+      confirm:
+        description: 'Для реальной операции: hotfix X.Y.Z или rollback X.Y.Z'
+        required: false
+        type: string
+      e2e_build_id:
+        description: 'BuildId локального браузерного e2e (fix SHA или SHA тега отката)'
+        required: false
+        type: string
+      e2e_scenarios:
+        description: 'Сценарии локального e2e через запятую'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-train
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      candidate: ${{ steps.plan.outputs.candidate }}
+      frozen_sha: ${{ steps.plan.outputs.frozen_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: .nvmrc
+      - name: Plan incident operation
+        id: plan
+        env:
+          KIND: ${{ inputs.kind }}
+          TAG: ${{ inputs.production_tag }}
+          FIX_SHA: ${{ inputs.fix_sha }}
+          REASON: ${{ inputs.reason }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -o pipefail
+          # Входы валидируются до git: произвольная строка не должна
+          # становиться опцией или refspec.
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::production_tag должен быть vX.Y.Z"; exit 1; }
+          [[ -n "$REASON" ]] || { echo "::error::нужна причина инцидента"; exit 1; }
+          git rev-parse "refs/tags/$TAG" >/dev/null
+          production=$(curl -sf https://0n26.pages.dev/release-manifest.json | jq -r .version)
+          if [[ "$KIND" == "hotfix" ]]; then
+            sha="${FIX_SHA:-$(git rev-parse HEAD)}"
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::fix_sha должен быть полным SHA"; exit 1; }
+            if [[ "$DRY_RUN" == "true" ]]; then
+              node scripts/release-incident.mjs plan-hotfix --production-tag "$TAG" \
+                --fix-sha "$sha" --reason "$REASON" --training > ledger.json
+            else
+              # Реальный hotfix только от текущего production-тега.
+              [[ "$TAG" == "v$production" ]] || { echo "::error::hotfix не от production v$production"; exit 1; }
+              node scripts/release-incident.mjs plan-hotfix --production-tag "$TAG" \
+                --fix-sha "$sha" --reason "$REASON" > ledger.json
+            fi
+          else
+            # Rollback только на предыдущий тег относительно production.
+            previous=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname \
+              | sed 's/^v//' | awk -v prod="$production" '$0 != prod {print; exit}')
+            if [[ "$DRY_RUN" == "true" && "v$production" == "$TAG" ]]; then
+              # Учебный откат текущего production на предыдущий тег.
+              node scripts/release-incident.mjs plan-rollback \
+                --production-version "$production" --previous-version "$previous" \
+                --target-tag "v$previous" --reason "$REASON" > ledger.json
+            else
+              node scripts/release-incident.mjs plan-rollback \
+                --production-version "$production" --previous-version "$previous" \
+                --target-tag "$TAG" --reason "$REASON" > ledger.json
+            fi
+          fi
+          cat ledger.json
+          {
+            echo "candidate=$(jq -r .candidate ledger.json)"
+            echo "frozen_sha=$(jq -r .frozenSha ledger.json)"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: incident-ledger-${{ inputs.kind }}-${{ steps.plan.outputs.candidate }}
+          path: ledger.json
+          if-no-files-found: error
+          retention-days: 30
+
+  dry-run:
+    needs: plan
+    if: inputs.dry_run
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: incident-ledger-${{ inputs.kind }}-${{ needs.plan.outputs.candidate }}
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: .nvmrc
+      - name: Training simulation (no tag, no deploy)
+        env:
+          TAG: ${{ inputs.production_tag }}
+          KIND: ${{ inputs.kind }}
+        run: |
+          node scripts/release-incident.mjs simulate --ledger ledger.json \
+            --fail-mirror github | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$KIND" == "hotfix" ]]; then
+            node scripts/release-incident.mjs training --production-tag "$TAG" \
+              | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            node scripts/release-incident.mjs digest --ledger ledger.json \
+              | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "Dry-run: тег и зеркала не трогались" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  gate:
+    needs: plan
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      state: ${{ steps.gate.outputs.state }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.kind == 'rollback' && inputs.production_tag || needs.plan.outputs.frozen_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          path: .release-train
+          persist-credentials: false
+          submodules: false
+          sparse-checkout: scripts
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: incident-ledger-${{ inputs.kind }}-${{ needs.plan.outputs.candidate }}
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Functional tests on incident tree
+        id: functional
+        continue-on-error: true
+        run: npm run check
+      - name: Materialize and build artifact once
+        id: build
+        continue-on-error: true
+        env:
+          KIND: ${{ inputs.kind }}
+          FROZEN_SHA: ${{ needs.plan.outputs.frozen_sha }}
+        run: |
+          if [[ "$KIND" == "hotfix" ]]; then
+            node .release-train/scripts/release-incident.mjs materialize --ledger ledger.json
+          fi
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct "$FROZEN_SHA") \
+          ANHUB_BUILD_ID="$FROZEN_SHA" npm run build
+          test ! -e dist/catalog-index.json
+      - name: Smoke artifact and gateway
+        id: artifact
+        continue-on-error: true
+        env:
+          CANDIDATE: ${{ needs.plan.outputs.candidate }}
+          FROZEN_SHA: ${{ needs.plan.outputs.frozen_sha }}
+        run: |
+          node .release-train/scripts/release-train.mjs smoke-artifact \
+            --dir dist --version "$CANDIDATE" --build-id "$FROZEN_SHA"
+          [[ "$(curl -s -o /dev/null -w '%{http_code}' https://anhub-gateway.0n26.workers.dev/health)" == 200 ]]
+      - name: Evaluate gate
+        id: gate
+        env:
+          KIND: ${{ inputs.kind }}
+          FUNCTIONAL: ${{ steps.functional.outcome }}
+          BUILD: ${{ steps.build.outcome }}
+          ARTIFACT: ${{ steps.artifact.outcome }}
+          E2E_BUILD_ID: ${{ inputs.e2e_build_id }}
+          E2E_SCENARIOS: ${{ inputs.e2e_scenarios }}
+        run: |
+          [[ "$FUNCTIONAL" == "success" && "$BUILD" == "success" && "$ARTIFACT" == "success" ]] \
+            || { echo "::error::gate красный, операция удержана без тега и деплоя"; exit 1; }
+          if [[ "$KIND" == "hotfix" ]]; then
+            # Тот же финальный gate, что у поезда, с локальным e2e.
+            node .release-train/scripts/release-train.mjs gate --ledger ledger.json \
+              --functional pass --artifact-smoke pass --beta-smoke pass \
+              --require-e2e --e2e-build-id "$E2E_BUILD_ID" \
+              --e2e-scenarios "$E2E_SCENARIOS" > ledger-gated.json
+            mv ledger-gated.json ledger.json
+          else
+            jq '.state = "ready-for-release"' ledger.json > ledger-gated.json
+            mv ledger-gated.json ledger.json
+          fi
+          echo "state=$(jq -r .state ledger.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: incident-candidate-${{ inputs.kind }}-${{ needs.plan.outputs.candidate }}
+          path: |
+            dist
+            ledger.json
+          if-no-files-found: warn
+          include-hidden-files: true
+          retention-days: 7
+
+  publish-guard:
+    needs: [plan, gate]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Confirm real incident operation
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          KIND: ${{ inputs.kind }}
+          CANDIDATE: ${{ needs.plan.outputs.candidate }}
+          FROZEN_SHA: ${{ needs.plan.outputs.frozen_sha }}
+          GATE_STATE: ${{ needs.gate.outputs.state }}
+          E2E_BUILD_ID: ${{ inputs.e2e_build_id }}
+        run: |
+          [[ "$CONFIRM" == "$KIND $CANDIDATE" ]] || { echo "::error::Подтверждение не совпало: нужно '$KIND $CANDIDATE'"; exit 1; }
+          [[ "$GATE_STATE" == "ready-for-release" ]] || { echo "::error::Gate не зелёный: $GATE_STATE"; exit 1; }
+          [[ "$E2E_BUILD_ID" == "$FROZEN_SHA" ]] || { echo "::error::Локальный e2e не по SHA операции"; exit 1; }
+          echo "Реальная операция $KIND $CANDIDATE из $FROZEN_SHA подтверждена"
+
+  publish-tag:
+    needs: [plan, gate, publish-guard]
+    if: ${{ !inputs.dry_run && inputs.kind == 'hotfix' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: incident-candidate-${{ inputs.kind }}-${{ needs.plan.outputs.candidate }}
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: .nvmrc
+      - name: Create hotfix snapshot tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ needs.plan.outputs.candidate }}
+        run: |
+          # Перепроверка перед тегом: production не уехал, пока шёл gate.
+          production=$(curl -sf https://0n26.pages.dev/release-manifest.json | jq -r .version)
+          base=$(jq -r .baseVersion ledger.json)
+          [[ "$production" == "$base" ]] || { echo "::error::production уже $production, база hotfix $base"; exit 1; }
+          node scripts/release-incident.mjs tag --ledger ledger.json --push --notes-file release-notes.md
+          if gh release view "v$CANDIDATE" >/dev/null 2>&1; then
+            echo "GitHub Release v$CANDIDATE уже есть"
+          else
+            gh release create "v$CANDIDATE" --verify-tag --latest \
+              --title "v$CANDIDATE" --notes-file release-notes.md
+          fi
+
+  deploy-cloudflare:
+    needs: [plan, gate, publish-guard, publish-tag]
+    if: ${{ !inputs.dry_run && !cancelled() && needs.publish-guard.result == 'success' && (needs.publish-tag.result == 'success' || needs.publish-tag.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: cloudflare-production
+      url: https://0n26.pages.dev
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: incident-candidate-${{ inputs.kind }}-${{ needs.plan.outputs.candidate }}
+      - name: Check mirror already on candidate
+        id: already
+        env:
+          CANDIDATE: ${{ needs.plan.outputs.candidate }}
+          FROZEN_SHA: ${{ needs.plan.outputs.frozen_sha }}
+        run: |
+          if curl -sf https://0n26.pages.dev/release-manifest.json -o /tmp/manifest.json \
+            && [[ "$(jq -r .version /tmp/manifest.json)" == "$CANDIDATE" ]] \
+            && [[ "$(jq -r .buildId /tmp/manifest.json)" == "$FROZEN_SHA" ]]; then
+            echo "already=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "already=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        if: steps.already.outputs.already == 'false'
+        with:
+          node-version: 24
+      - name: Deploy incident artifact to Cloudflare mirror
+        if: steps.already.outputs.already == 'false'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          FROZEN_SHA: ${{ needs.plan.outputs.frozen_sha }}
+        run: |
+          test -f dist/index.html
+          test ! -e dist/catalog-index.json
+          rm -rf .cloudflare-dist && cp -r dist .cloudflare-dist && rm -f .cloudflare-dist/404.html
+          npx --yes wrangler@4.176.0 pages deploy .cloudflare-dist \
+            --project-name=0n26 \
+            --branch=main \
+            --commit-hash="$FROZEN_SHA" \
+            --commit-message="Release incident $FROZEN_SHA from GitHub Actions"
+
+  deploy-github:
+    needs: [plan, gate, publish-guard, publish-tag]
+    if: ${{ !inputs.dry_run && !cancelled() && needs.publish-guard.result == 'success' && (needs.publish-tag.result == 'success' || needs.publish-tag.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: incident-candidate-${{ inputs.kind }}-${{ needs.plan.outputs.candidate }}
+      - name: Check mirror already on candidate
+        id: already
+        env:
+          CANDIDATE: ${{ needs.plan.outputs.candidate }}
+          FROZEN_SHA: ${{ needs.plan.outputs.frozen_sha }}
+        run: |
+          if curl -sf https://0n26.github.io/release-manifest.json -o /tmp/manifest.json \
+            && [[ "$(jq -r .version /tmp/manifest.json)" == "$CANDIDATE" ]] \
+            && [[ "$(jq -r .buildId /tmp/manifest.json)" == "$FROZEN_SHA" ]]; then
+            echo "already=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "already=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+        if: steps.already.outputs.already == 'false'
+        with:
+          path: dist
+      - name: Deploy incident artifact to GitHub Pages mirror
+        id: deployment
+        if: steps.already.outputs.already == 'false'
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+
+  smoke:
+    needs: [plan, gate, deploy-cloudflare, deploy-github]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+          submodules: false
+          sparse-checkout: scripts
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: incident-candidate-${{ inputs.kind }}-${{ needs.plan.outputs.candidate }}
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: .nvmrc
+      - name: Smoke both mirrors on incident buildId
+        env:
+          CANDIDATE: ${{ needs.plan.outputs.candidate }}
+          FROZEN_SHA: ${{ needs.plan.outputs.frozen_sha }}
+        run: |
+          for attempt in 1 2 3 4 5 6; do
+            if curl -sf https://0n26.pages.dev/release-manifest.json -o /tmp/cf.json \
+              && curl -sf https://0n26.github.io/release-manifest.json -o /tmp/gh.json \
+              && cmp -s /tmp/cf.json /tmp/gh.json \
+              && [[ "$(jq -r .version /tmp/cf.json)" == "$CANDIDATE" ]] \
+              && [[ "$(jq -r .buildId /tmp/cf.json)" == "$FROZEN_SHA" ]]; then
+              echo "mirror manifests identical, $CANDIDATE buildId $FROZEN_SHA"
+              break
+            fi
+            echo "mirrors not ready yet (attempt $attempt)"
+            sleep 10
+            [[ "$attempt" == 6 ]] && exit 1
+          done
+          [[ "$(curl -s -o /dev/null -w '%{http_code}' https://0n26.pages.dev/changelog)" == 200 ]]
+          [[ "$(curl -s -o /dev/null -w '%{http_code}' https://anhub-gateway.0n26.workers.dev/health)" == 200 ]]
+          node scripts/release-incident.mjs simulate --ledger ledger.json | tee -a "$GITHUB_STEP_SUMMARY"
+
+  digest:
+    needs: [plan, gate, smoke]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+          sparse-checkout: scripts
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: incident-candidate-${{ inputs.kind }}-${{ needs.plan.outputs.candidate }}
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: .nvmrc
+      - name: Render incident digest after smoke
+        env:
+          KIND: ${{ inputs.kind }}
+          CANDIDATE: ${{ needs.plan.outputs.candidate }}
+        run: |
+          if [[ "$KIND" == "hotfix" ]]; then
+            git show "refs/tags/v$CANDIDATE:changelog.md" > /tmp/tag-changelog.md
+            node scripts/release-train.mjs audit-changelog --file /tmp/tag-changelog.md --version "$CANDIDATE"
+            awk '/^## \[/{n++} n==1' /tmp/tag-changelog.md > release-entry.md
+            node scripts/release-incident.mjs digest --ledger ledger.json \
+              --entry-file release-entry.md | tee digest.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            node scripts/release-incident.mjs digest --ledger ledger.json \
+              | tee digest.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: incident-digest-${{ inputs.kind }}-${{ needs.plan.outputs.candidate }}
+          path: digest.txt
+          if-no-files-found: error
+          retention-days: 30
+
+  # Запись hotfix возвращается в main служебным PR, как у поезда:
+  # история в main не отстаёт, второй версии sync не выпускает.
+  sync-changelog:
+    needs: [plan, gate, smoke]
+    if: ${{ !inputs.dry_run && inputs.kind == 'hotfix' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release-bump
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+      - name: Copy the hotfix changelog
+        id: changelog
+        env:
+          CANDIDATE: ${{ needs.plan.outputs.candidate }}
+        run: |
+          main_version=$(sed -n 's/^## \[\([0-9][^]]*\)\].*/\1/p' changelog.md | head -1)
+          if [[ "$main_version" != "$CANDIDATE" ]]; then
+            git show "refs/tags/v$CANDIDATE:changelog.md" > changelog.md
+            git diff --quiet -- changelog.md || echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        if: steps.changelog.outputs.changed == 'true'
+        id: app
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Update changelog PR and enable auto-merge
+        if: steps.changelog.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          CANDIDATE: ${{ needs.plan.outputs.candidate }}
+        run: |
+          branch=automation/sync-changelog
+          ref=refs/heads/$branch
+          previous=$(git ls-remote origin "$ref" | cut -f1)
+          if [[ -z "$previous" ]] || ! git diff --quiet "$previous" -- changelog.md ||
+            [[ "$(git rev-parse "$previous^")" != "$(git rev-parse HEAD)" ]]; then
+            git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m 'docs(changelog): синхронизировать историю релизов' -- changelog.md
+            git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+              push --force-with-lease="$ref:$previous" origin "HEAD:$ref"
+          fi
+          pr=$(gh pr list -R "$GITHUB_REPOSITORY" --base main --head "$branch" \
+            --json number --jq '.[0].number // empty')
+          if [[ -z "$pr" ]]; then
+            pr=$(gh pr create -R "$GITHUB_REPOSITORY" --base main --head "$branch" \
+              --title 'docs(changelog): синхронизировать историю релизов' \
+              --body "Копия changelog.md из тега v$CANDIDATE. Без повышения версии.")
+          fi
+          state=$(gh pr view "$pr" -R "$GITHUB_REPOSITORY" --json id,autoMergeRequest,state)
+          if jq -e '.state == "OPEN" and .autoMergeRequest == null' <<< "$state" >/dev/null; then
+            gh api graphql -f id="$(jq -r .id <<< "$state")" \
+              -f query='mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH}) { pullRequest { number } } }'
+          fi

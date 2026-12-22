@@ -199,3 +199,64 @@ describe('rollback на предыдущий тег', () => {
     expect(renderRollbackDigest(done)).toContain('новым номером');
   });
 });
+
+import { readFileSync } from 'node:fs';
+import {
+  assertOperationMonotonic, completeOperation, enqueueOperation,
+} from '../scripts/release-incident.mjs';
+import { changelogSourceTag } from '../scripts/release-train.mjs';
+
+describe('единая очередь против молчаливого отката', () => {
+  const op = (kind, candidate, extra = {}) => ({
+    kind, candidate, state: 'frozen',
+    idempotencyKey: `${kind}-${candidate}`, ...extra,
+  });
+
+  it('активная не вытесняется, ожидание rollback -> hotfix -> релиз', () => {
+    let queue = enqueueOperation({ active: null, waiting: [] }, op('release', '2.29.0')).queue;
+    queue = enqueueOperation(queue, op('release', '2.30.0')).queue;
+    queue = enqueueOperation(queue, op('hotfix', '2.28.4', { baseVersion: '2.28.3' })).queue;
+    queue = enqueueOperation(queue, op('rollback', '2.28.3', { fromVersion: '2.28.4' })).queue;
+    expect(queue.active.candidate).toBe('2.29.0');
+    expect(queue.waiting.map((item) => item.kind)).toEqual(['rollback', 'hotfix', 'release']);
+    const duplicate = enqueueOperation(queue, op('hotfix', '2.28.4'));
+    expect(duplicate.duplicate).toBe(true);
+  });
+
+  it('устаревшая следующая операция блокируется, а не откатывает молча', () => {
+    let queue = enqueueOperation({ active: null, waiting: [] },
+      { ...op('hotfix', '2.28.4', { baseVersion: '2.28.3' }), state: 'done' }).queue;
+    queue = enqueueOperation(queue, op('release', '2.28.4')).queue;
+    const result = completeOperation(queue, '2.28.3');
+    expect(result.productionVersion).toBe('2.28.4');
+    expect(result.blocked.reason).toContain('refreeze');
+    expect(result.queue.active).toBeNull();
+    expect(() => assertOperationMonotonic(
+      op('rollback', '2.28.3', { fromVersion: '2.28.4' }), '2.28.5',
+    )).toThrow(/устарел/);
+  });
+
+  it('запись hotfix не теряется в следующем релизе', () => {
+    expect(changelogSourceTag({ baseTag: 'v2.28.3', reservedVersions: ['2.28.4'] }))
+      .toBe('v2.28.4');
+    expect(changelogSourceTag({ baseTag: 'v2.28.3', reservedVersions: [] }))
+      .toBe('v2.28.3');
+  });
+
+  it('workflow инцидентов ручной, та же очередь, dry-run по умолчанию', () => {
+    const workflow = readFileSync(
+      new URL('../.github/workflows/release-incident.yml', import.meta.url), 'utf8',
+    );
+    expect(workflow).toContain('workflow_dispatch:');
+    expect(workflow).not.toMatch(/^\s+(push|pull_request|schedule):/m);
+    expect(workflow).toContain('group: release-train');
+    expect(workflow).toContain('cancel-in-progress: false');
+    expect(workflow).toContain('default: true');
+    expect(workflow).toContain('"$KIND $CANDIDATE"');
+    const gate = workflow.slice(workflow.indexOf('\n  gate:'), workflow.indexOf('\n  publish-guard:'));
+    expect(gate).not.toContain('secrets.');
+    const deploy = workflow.slice(workflow.indexOf('\n  deploy-cloudflare:'),
+      workflow.indexOf('\n  deploy-github:'));
+    expect(deploy).not.toContain('actions/checkout@');
+  });
+});
