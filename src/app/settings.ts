@@ -10,6 +10,22 @@ import {
 } from '../theme/theme';
 import { STORAGE_KEYS, unknownRecordFields } from './schemas';
 
+/** Известные студии для настройки предпочтительной озвучки (id как в агрегате озвучек). */
+export const KNOWN_VOICE_STUDIOS: readonly { id: string; studio: string }[] = [
+  { id: 'aniliberty', studio: 'AniLibria' },
+  { id: 'animevost', studio: 'AnimeVost' },
+  { id: 'anidub', studio: 'AniDUB' },
+  { id: 'shiza-project', studio: 'SHIZA Project' },
+  { id: 'studio-band', studio: 'Studio Band' },
+  { id: 'dream-cast', studio: 'Dream Cast' },
+  { id: 'jam', studio: 'JAM' },
+  { id: 'deep', studio: 'DEEP' },
+  { id: 'reanimedia', studio: 'Reanimedia' },
+  { id: 'sovetromantica', studio: 'SovetRomantica' },
+  { id: 'anistar', studio: 'AniStar' },
+  { id: 'freedub-studio', studio: 'Freedub Studio' },
+];
+
 export const SETTINGS_KEY = STORAGE_KEYS.settings;
 export const SETTINGS_EVENT = 'anhub:settings';
 export const THEME_EVENT = 'anhub:theme';
@@ -27,6 +43,12 @@ export interface PlayerSettings {
   autoSkip: boolean;
   /** Автопереход к следующей серии в конце текущей (прежнее поведение). */
   autoNextEpisode: boolean;
+  /**
+   * Предпочтительная студия озвучки (id студии) для новых тайтлов;
+   * null — автоматически по полноте и приоритету. Сохранённая позиция
+   * тайтла важнее предпочтения.
+   */
+  preferredVoice: string | null;
 }
 
 export const DEFAULT_PLAYER_SETTINGS: PlayerSettings = {
@@ -34,6 +56,7 @@ export const DEFAULT_PLAYER_SETTINGS: PlayerSettings = {
   defaultRate: 1,
   autoSkip: false,
   autoNextEpisode: true,
+  preferredVoice: null,
 };
 
 export function isPlaybackRate(value: unknown): value is PlaybackRate {
@@ -70,6 +93,9 @@ export function parsePlayerSettings(raw: string | null): PlayerSettings {
       defaultRate: isPlaybackRate(value.defaultRate) ? value.defaultRate : 1,
       autoSkip: bool(value.autoSkip, false),
       autoNextEpisode: bool(value.autoNextEpisode, true),
+      preferredVoice: typeof value.preferredVoice === 'string'
+        && /^[a-z0-9-]{1,64}$/.test(value.preferredVoice)
+        ? value.preferredVoice : null,
     };
   } catch {
     return { ...DEFAULT_PLAYER_SETTINGS };
@@ -87,6 +113,11 @@ export function savePlayerSettings(patch: Partial<PlayerSettings>): PlayerSettin
   for (const key of ['anime4kDefault', 'autoSkip', 'autoNextEpisode'] as const) {
     if (typeof patch[key] === 'boolean') next[key] = patch[key];
   }
+  if (patch.preferredVoice === null
+    || (typeof patch.preferredVoice === 'string'
+      && /^[a-z0-9-]{1,64}$/.test(patch.preferredVoice))) {
+    next.preferredVoice = patch.preferredVoice;
+  }
   try {
     // Без сессии настройки участника не записываем: соседняя вкладка
     // после выхода данные не воскрешает.
@@ -97,7 +128,7 @@ export function savePlayerSettings(patch: Partial<PlayerSettings>): PlayerSettin
     // Downgrade: поля настроек новой версии старая запись не затирает.
     const preserved = unknownRecordFields(
       storage()?.getItem(SETTINGS_KEY) ?? null,
-      ['anime4kDefault', 'defaultRate', 'autoSkip', 'autoNextEpisode'],
+      ['anime4kDefault', 'defaultRate', 'autoSkip', 'autoNextEpisode', 'preferredVoice'],
     );
     storage()?.setItem(SETTINGS_KEY, JSON.stringify({ ...preserved, ...next }));
   } catch {

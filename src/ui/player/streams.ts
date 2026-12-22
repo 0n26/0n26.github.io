@@ -17,7 +17,11 @@ export function playableStreams(streams: Stream[]): Stream[] {
 }
 
 export function streamLabel(stream: Stream): string {
-  if (stream.label) return stream.label;
+  // Подпись потока — только качество или тип: составная и внутренняя
+  // подпись провайдера участнику не показывается.
+  if (stream.label && /^(?:\d{3,4}p|hls|mp4)$/i.test(stream.label.trim())) {
+    return stream.label.trim();
+  }
   return stream.quality ? `${stream.quality}p` : stream.kind.toUpperCase();
 }
 

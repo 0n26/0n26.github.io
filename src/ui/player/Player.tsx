@@ -103,7 +103,13 @@ export function Player({
     ));
   }, [voices]);
   const saved = useMemo(() => readWatchPosition(shikimoriId), [shikimoriId]);
-  const initialVoice = voices.find((v) => v.id === saved?.voiceId) ?? voices[0] ?? null;
+  // Новый тайтл открывается с предпочтительной студии из настроек, если
+  // она есть у тайтла; сохранённая позиция важнее предпочтения.
+  const preferredVoice = loadPlayerSettings().preferredVoice;
+  const initialVoice = voices.find((v) => v.id === saved?.voiceId)
+    ?? voices.find((v) => preferredVoice !== null
+      && v.id.replace(/-subs$/, '') === preferredVoice && v.trackType !== 'subs')
+    ?? voices[0] ?? null;
   const initialEpisode = saved?.episode ?? 1;
   const initialSeconds = episodeSecondsFor(saved, initialEpisode);
 

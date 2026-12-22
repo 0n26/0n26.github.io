@@ -53,7 +53,7 @@ afterEach(() => {
 describe('player settings', () => {
   it('defaults: Anime4K off, rate 1, auto-next on (прежнее поведение)', () => {
     expect(loadPlayerSettings()).toEqual(DEFAULT_PLAYER_SETTINGS);
-    expect(parsePlayerSettings(null)).toEqual({ anime4kDefault: false, defaultRate: 1, autoSkip: false, autoNextEpisode: true });
+    expect(parsePlayerSettings(null)).toEqual({ anime4kDefault: false, defaultRate: 1, autoSkip: false, autoNextEpisode: true, preferredVoice: null });
   });
 
   it('rates match the player menu rates', () => {
@@ -67,25 +67,25 @@ describe('player settings', () => {
 
   it('saves partial updates and keeps other fields', () => {
     expect(savePlayerSettings({ anime4kDefault: true }))
-      .toEqual({ anime4kDefault: true, defaultRate: 1, autoSkip: false, autoNextEpisode: true });
+      .toEqual({ anime4kDefault: true, defaultRate: 1, autoSkip: false, autoNextEpisode: true, preferredVoice: null });
     expect(savePlayerSettings({ defaultRate: 1.5 }))
-      .toEqual({ anime4kDefault: true, defaultRate: 1.5, autoSkip: false, autoNextEpisode: true });
+      .toEqual({ anime4kDefault: true, defaultRate: 1.5, autoSkip: false, autoNextEpisode: true, preferredVoice: null });
     expect(savePlayerSettings({ autoSkip: true }))
-      .toEqual({ anime4kDefault: true, defaultRate: 1.5, autoSkip: true, autoNextEpisode: true });
-    expect(loadPlayerSettings()).toEqual({ anime4kDefault: true, defaultRate: 1.5, autoSkip: true, autoNextEpisode: true });
+      .toEqual({ anime4kDefault: true, defaultRate: 1.5, autoSkip: true, autoNextEpisode: true, preferredVoice: null });
+    expect(loadPlayerSettings()).toEqual({ anime4kDefault: true, defaultRate: 1.5, autoSkip: true, autoNextEpisode: true, preferredVoice: null });
     expect(JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}'))
-      .toEqual({ anime4kDefault: true, defaultRate: 1.5, autoSkip: true, autoNextEpisode: true });
+      .toEqual({ anime4kDefault: true, defaultRate: 1.5, autoSkip: true, autoNextEpisode: true, preferredVoice: null });
   });
 
   it('invalid patch values are ignored, broken storage falls back per field', () => {
-    savePlayerSettings({ anime4kDefault: true, defaultRate: 2, autoSkip: false, autoNextEpisode: true });
+    savePlayerSettings({ anime4kDefault: true, defaultRate: 2, autoSkip: false, autoNextEpisode: true, preferredVoice: null });
     expect(savePlayerSettings({ defaultRate: 3 as never }))
-      .toEqual({ anime4kDefault: true, defaultRate: 2, autoSkip: false, autoNextEpisode: true });
+      .toEqual({ anime4kDefault: true, defaultRate: 2, autoSkip: false, autoNextEpisode: true, preferredVoice: null });
     expect(parsePlayerSettings('{broken')).toEqual(DEFAULT_PLAYER_SETTINGS);
     expect(parsePlayerSettings(JSON.stringify({ anime4kDefault: 'yes', defaultRate: 0.75 })))
-      .toEqual({ anime4kDefault: false, defaultRate: 0.75, autoSkip: false, autoNextEpisode: true });
+      .toEqual({ anime4kDefault: false, defaultRate: 0.75, autoSkip: false, autoNextEpisode: true, preferredVoice: null });
     expect(parsePlayerSettings(JSON.stringify({ anime4kDefault: true, defaultRate: 9 })))
-      .toEqual({ anime4kDefault: true, defaultRate: 1, autoSkip: false, autoNextEpisode: true });
+      .toEqual({ anime4kDefault: true, defaultRate: 1, autoSkip: false, autoNextEpisode: true, preferredVoice: null });
   });
 
   it('autoNextEpisode: false переживает перезагрузку, мусор откатывается к true', () => {

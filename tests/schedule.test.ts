@@ -89,31 +89,35 @@ describe('visible dub labels', () => {
       { dubLabel: 'студийная' },
       { dubLabel: 'Любительская' },
     ];
-    expect(visibleDubLabels(releases)).toEqual(['Студийная', 'Любительская']);
+    expect(visibleDubLabels(releases)).toEqual(['AniLibria', 'AnimeVost', 'Любительская', 'Студийная']);
   });
 
   it('drops suffix, alternate-spelling and provider variants', () => {
     const internal = [
-      // Прежнее и альтернативные написания, разделители и регистр.
-      'AniLibria', 'ANI-LIBRIA', 'Ani Libria', 'Анилибрия', 'Анилиберти',
-      'АнимеВост', 'АнимеЛиб', 'АнимеГо', 'ЯммиАниме', 'Кодик', 'Сибнет',
-      // Доменные суффиксы и адреса целиком.
-      'AniLibria.TV', 'AniLiberty.TV', 'anilibria.top', 'www.animevost.org',
+      // Контейнеры и провайдеры в любых написаниях.
+      'АнимеЛиб', 'АнимеГо', 'ЯммиАниме', 'Кодик', 'Сибнет',
       'AnimeLIB.me', 'AnimeGO.me', 'YummyAnime.TV', 'yani.tv',
       'Kodik.info', 'kodikplayer.com', 'CDNVideoHub.com', 'sibnet.ru',
-      // Служебные добавки вокруг внутреннего названия.
-      'AniLibria Team', 'Team AniLibria', 'Studio Kodik', 'Kodik Player',
-      'AniLiberty Dub', 'AnimeVost Online', 'Анилибрия ТВ', 'Sibnet2',
-      // Провайдеры потока без суффиксов.
+      'Studio Kodik', 'Kodik Player', 'Sibnet2',
       'Kodik', 'CDNVideoHub', 'CDN Video Hub', 'VideoHub', 'Sibnet',
     ];
     expect(visibleDubLabels(internal.map((dubLabel) => ({ dubLabel }))))
       .toEqual([]);
+    // AniLibria и AnimeVost — студии: любое написание канонично.
+    const studios = [
+      'AniLibria', 'ANI-LIBRIA', 'Ani Libria', 'Анилибрия', 'Анилиберти',
+      'AniLibria.TV', 'AniLiberty.TV', 'anilibria.top', 'AniLibria Team',
+      'Team AniLibria', 'AniLiberty Dub', 'Анилибрия ТВ',
+    ];
+    expect(visibleDubLabels(studios.map((dubLabel) => ({ dubLabel }))))
+      .toEqual(['AniLibria']);
+    expect(visibleDubLabels(['АнимеВост', 'www.animevost.org', 'AnimeVost Online']
+      .map((dubLabel) => ({ dubLabel })))).toEqual(['AnimeVost']);
   });
 
   it('visibleDubLabel is the shared single-label filter', () => {
     expect(visibleDubLabel('  Студийная  ')).toBe('Студийная');
-    expect(visibleDubLabel('AniLibria.TV')).toBeNull();
+    expect(visibleDubLabel('AniLibria.TV')).toBe('AniLibria');
     expect(visibleDubLabel('Kodik Player')).toBeNull();
     expect(visibleDubLabel('')).toBeNull();
     expect(visibleDubLabel(null)).toBeNull();
@@ -127,7 +131,11 @@ describe('visible dub labels', () => {
       'Anime Voice', 'Kodikova', 'Студийная', 'Любительская',
     ];
     expect(visibleDubLabels(studios.map((dubLabel) => ({ dubLabel }))))
-      .toEqual(studios);
+      .toEqual([
+        'AniDUB', 'SHIZA Project', 'Studio Band', 'Dream Cast',
+        'Любительская', 'Студийная', 'Anime Voice', 'AniStar', 'Kodikova',
+        'Liberty Voice', 'LostFilm', 'SovetRomantica', 'TVShows',
+      ]);
   });
 });
 
@@ -142,7 +150,7 @@ describe('display voice names for the player', () => {
     expect(names('animevost.org', 'АнимеВост', 'AnimeVost Online'))
       .toEqual(['AnimeVost', 'AnimeVost', 'AnimeVost']);
     expect(names('LostFilm.TV', 'AniDUB', 'SHIZA Project'))
-      .toEqual(['LostFilm.TV', 'AniDUB', 'SHIZA Project']);
+      .toEqual(['LostFilm', 'AniDUB', 'SHIZA Project']);
     // Субтитры той же студии — отдельная подпись с тем же названием.
     expect(names('AniLiberty (субтитры)', 'AnimeVost (субтитры)'))
       .toEqual(['AniLibria (субтитры)', 'AnimeVost (субтитры)']);
@@ -157,12 +165,16 @@ describe('display voice names for the player', () => {
       .toEqual(['AniLibria', 'Озвучка без названия']);
   });
 
-  it('cards and schedule still hide studio source names', () => {
-    // Ослабление только для плеера: visibleDubLabel прежний.
-    expect(visibleDubLabel('AniLibria')).toBeNull();
-    expect(visibleDubLabel('AnimeVost')).toBeNull();
+  it('cards and schedule show studios by name, containers hidden', () => {
+    expect(visibleDubLabel('AniLibria')).toBe('AniLibria');
+    expect(visibleDubLabel('AnimeVost')).toBe('AnimeVost');
     expect(visibleDubLabels([{ dubLabel: 'AniLiberty' }, { dubLabel: 'AniDUB' }]))
-      .toEqual(['AniDUB']);
+      .toEqual(['AniLibria', 'AniDUB']);
+    // Составные подписи сводятся к студии.
+    expect(visibleDubLabel('AniDUB (Kodik)')).toBe('AniDUB');
+    expect(visibleDubLabel('Kodik / AniLibria')).toBe('AniLibria');
+    expect(visibleDubLabels([{ dubLabel: 'AniLibria / AnimeVost' }]))
+      .toEqual(['AniLibria', 'AnimeVost']);
   });
 
   it('unnamed fallback is recognised for labels without tautology', () => {
@@ -329,7 +341,7 @@ describe('day header helpers', () => {
 });
 
 describe('internal names guard', () => {
-  const internal = /AniLiberty|AnimeVost|AnimeLIB|AnimeGO|YummyAnime/;
+  const internal = /AniLiberty|AnimeLIB|AnimeGO|YummyAnime/;
 
   it('meta description has no internal names', () => {
     const html = readFileSync(join(process.cwd(), 'index.html'), 'utf8');

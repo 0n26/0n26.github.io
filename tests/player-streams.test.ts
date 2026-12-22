@@ -17,8 +17,10 @@ describe('player streams (player rebuild)', () => {
     expect(playableStreams([])).toEqual([]);
   });
 
-  it('streamLabel: label важнее качества', () => {
-    expect(streamLabel({ ...hls(720), label: 'HD' })).toBe('HD');
+  it('streamLabel: только качество или тип, внутренние подписи скрыты', () => {
+    expect(streamLabel({ ...hls(720), label: '720p' })).toBe('720p');
+    expect(streamLabel({ ...hls(720), label: 'Kodik HD' })).toBe('720p');
+    expect(streamLabel({ ...hls(720), label: 'HD' })).toBe('720p');
     expect(streamLabel(hls(480))).toBe('480p');
     expect(streamLabel({ kind: 'mp4', url: 'x', quality: null })).toBe('MP4');
   });

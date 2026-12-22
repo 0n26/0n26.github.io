@@ -2,7 +2,7 @@
 // группирует по UTC, поэтому окно и дни недели считает клиент. Ответ
 // нормализуется здесь: битые записи не попадают на экран, дубли по
 // shikimoriId схлопываются, порядок внутри дня детерминирован.
-import type { ScheduleItem } from './catalog';
+import { dedupeVoices, normalizeVoiceLabels, type ScheduleItem, type Voice } from './catalog';
 
 /** Порог длинного сериала: год еженедельных серий и больше. */
 export const LONG_RUNNING_EPISODES = 52;
@@ -84,10 +84,32 @@ function normalizeItem(raw: unknown): ScheduleItem | null {
     nextEpisodeAt,
     episodes: cleanCount(record.episodes),
     episodesAired: cleanCount(record.episodesAired),
-    // Озвучки расписанием больше не показываются, а источники участнику
-    // не видны: релизы из ответа на экран не тащим вовсе.
+    // Агрегат озвучек, как у плеера: студии названием и счётчик +N на
+    // карточке; источники участнику не видны, релизы не тащим вовсе.
+    voices: normalizeScheduleVoices(record),
+    dubLabels: Array.isArray(record.dubLabels)
+      ? record.dubLabels.filter((v): v is string => typeof v === 'string')
+      : [],
     releases: [],
   };
+}
+
+function normalizeScheduleVoices(record: Record<string, unknown>): Voice[] {
+  if (Array.isArray(record.voices)) {
+    return dedupeVoices(record.voices as Voice[]);
+  }
+  // Прежний backend окна: только подписи студий — собираем агрегат из них.
+  if (Array.isArray(record.dubLabels)) {
+    const voices: Voice[] = [];
+    for (const label of record.dubLabels) {
+      if (typeof label !== 'string') continue;
+      for (const normalized of normalizeVoiceLabels(label)) {
+        voices.push({ ...normalized, episodeCount: 0 });
+      }
+    }
+    return dedupeVoices(voices);
+  }
+  return [];
 }
 
 function itemName(item: ScheduleItem): string {
