@@ -326,6 +326,23 @@ export function CommunityError({ error, message, onRetry, children }: {
   onRetry: () => void;
   children?: ComponentChildren;
 }) {
+  const status = error instanceof ApiError ? error.status : 0;
+  if (status === 401 || status === 403) {
+    return (
+      <div className="empty-state" role="alert"
+        data-testid={status === 401 ? 'community-error-unauthorized' : 'community-error-forbidden'}>
+        <strong>{status === 401 ? 'Сессия закончилась.' : 'Раздел недоступен вашей роли.'}</strong>
+        <span>{status === 401
+          ? 'Войдите снова, чтобы продолжить.'
+          : 'Повтор не поможет: доступ определяет роль участника.'}</span>
+        {children}
+        <a className="btn btn-primary btn-small"
+          href={status === 401 ? '/login?returnTo=%2Fadmin%2Freports' : '/'}>
+          {status === 401 ? 'Войти' : 'В каталог'}
+        </a>
+      </div>
+    );
+  }
   return (
     <div className="empty-state" role="alert" data-testid="community-error">
       <strong>Не удалось загрузить.</strong>

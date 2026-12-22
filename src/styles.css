@@ -3497,3 +3497,62 @@ button.character-card:hover { border-color: var(--accent); transform: translateY
   .poster-grid { gap: 12px; }
   .catalog-count { margin-bottom: 10px; }
 }
+
+/* Волна 4: мобильная оболочка админки не съедает первый экран.
+   Заголовок и роль одной строкой, описание скрыто, навигация — горизонтальная
+   лента с прокруткой и snap, контент начинается сразу под ней. */
+.admin-table-wrap, .analytics-table-wrap { overflow-x: auto; }
+.analytics-table-wrap:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px;
+}
+.match-title { font-size: 17px; line-height: 1.35; margin: 0; overflow-wrap: anywhere; }
+.candidate-title { font-size: 15px; line-height: 1.4; margin: 0; overflow-wrap: anywhere; }
+.report-target-label { font-size: 16px; line-height: 1.4; margin: 0; overflow-wrap: anywhere; }
+.admin-page .feed-title-link,
+.admin-page .community-actor {
+  display: inline-flex; align-items: center; min-height: 44px; gap: 8px;
+}
+.admin-page .report-reporter .community-actor { vertical-align: middle; }
+.versions-dirty {
+  border: 1px solid var(--warning); border-radius: 12px; padding: 10px 14px;
+  background: var(--surface-muted); margin: 14px 0 0;
+}
+@media (max-width: 640px) {
+  .admin-page { padding-top: 10px; }
+  .admin-head {
+    display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+    margin-bottom: 8px;
+  }
+  .admin-title { font-size: 20px; margin: 0; }
+  .admin-description { font-size: 13px; }
+  .admin-description-text { display: none; }
+  .admin-nav {
+    flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+    scroll-snap-type: x proximity; margin-bottom: 10px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .admin-nav::-webkit-scrollbar { display: none; }
+  .admin-nav-link {
+    flex: none; scroll-snap-align: start; padding: 8px 12px; font-size: 14px;
+  }
+  .admin-statusbar { margin-bottom: 10px; gap: 8px; }
+  .admin-status-text { flex: 1 1 180px; font-size: 13px; }
+  .admin-refresh { flex: none; }
+  .admin-action-row .btn, .admin-health-links .btn { flex: 1 1 auto; }
+  .admin-matching-toolbar, .admin-reports-toolbar,
+  .admin-invites-toolbar, .admin-people-toolbar {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 8px 0 12px;
+  }
+  .admin-matching-toolbar > .field, .admin-reports-toolbar > .field,
+  .admin-invites-toolbar > .field, .admin-people-toolbar > .field {
+    min-width: 0; flex: none;
+  }
+  .admin-matching-toolbar > .field.grow, .admin-reports-toolbar > .field.grow,
+  .admin-people-toolbar > .field.grow { grid-column: 1 / -1; }
+  .analytics-block { padding: 14px; }
+  .admin-health { padding: 14px; }
+}
+@media (max-width: 380px) {
+  .admin-matching-toolbar, .admin-reports-toolbar,
+  .admin-invites-toolbar, .admin-people-toolbar { grid-template-columns: 1fr; }
+}

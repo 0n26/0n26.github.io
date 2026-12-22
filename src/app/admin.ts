@@ -912,6 +912,7 @@ const ADMIN_ERROR_MESSAGES: Record<string, string> = {
   self_moderation: 'Жалобу на собственный контент закрывает другой модератор.',
   already_resolved: 'Жалоба уже закрыта. Обновите список.',
   rate_limited: 'Слишком много запросов к админке, подождите минуту.',
+  unauthorized: 'Сессия закончилась. Войдите снова.',
 };
 
 /** Человеческий текст ошибки админки по коду backend. */
@@ -1145,7 +1146,44 @@ export function systemProblemBadges(data: AdminSystem): AdminProblemBadges {
   };
 }
 
+export interface AdminBadgeCounts {
+  matchingPending: number | null;
+  reportsOpen: number | null;
+  catalogDegraded: number | null;
+  systemErrors: number | null;
+  unavailableBlocks: string[];
+}
+
+/** Счётчики бейджей в бейджи навигации; известные нули убирают бейдж. */
+export function badgesFromCounts(counts: AdminBadgeCounts): {
+  badges: AdminProblemBadges; known: AdminSectionId[];
+} {
+  const badges: AdminProblemBadges = {};
+  const known: AdminSectionId[] = [];
+  const put = (id: AdminSectionId, count: number | null, label: string) => {
+    if (count === null) return;
+    known.push(id);
+    if (count > 0) badges[id] = { count, label: `${label}: ${count}` };
+  };
+  put('matching', counts.matchingPending, 'ожидают проверки');
+  put('reports', counts.reportsOpen, 'открытых жалоб');
+  put('catalog', counts.catalogDegraded, 'деградировавших источников');
+  put('system', counts.systemErrors, 'последних ошибок источников');
+  return { badges, known };
+}
+
 // --- запросы ---
+
+export async function fetchAdminBadges(): Promise<AdminBadgeCounts> {
+  const root = asRecord(await apiRequest<unknown>('/api/admin/badges', { auth: true }));
+  return {
+    matchingPending: asNullableNumber(root.matchingPending),
+    reportsOpen: asNullableNumber(root.reportsOpen),
+    catalogDegraded: asNullableNumber(root.catalogDegraded),
+    systemErrors: asNullableNumber(root.systemErrors),
+    unavailableBlocks: asStringArray(root.unavailableBlocks),
+  };
+}
 
 export async function fetchAdminOverview(): Promise<AdminOverview> {
   return normalizeOverview(await apiRequest<unknown>('/api/admin/overview', { auth: true }));

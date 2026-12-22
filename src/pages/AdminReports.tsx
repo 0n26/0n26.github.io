@@ -49,9 +49,13 @@ function ReportCard({ report, viewerId, onResolved }: {
   };
 
   return (
-    <li className="community-card report-card" data-testid="report-card">
+    <li className="community-card report-card" data-testid="report-card"
+      aria-labelledby={`report-title-${report.id}`}>
       <div className="community-card-head report-head">
-        <strong className="report-target-label">{targetLabel}</strong>
+        <h2 className="report-target-label" id={`report-title-${report.id}`}>
+          Жалоба: {targetLabel.toLowerCase()}
+          {report.titleName ? ` · ${report.titleName}` : ''}
+        </h2>
         <span className={`report-status report-status-${report.status}`}>
           {reportStatusLabel(report.status)}
         </span>

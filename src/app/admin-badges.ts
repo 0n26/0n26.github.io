@@ -1,12 +1,14 @@
 // Бейджи проблем в навигации админки.
 //
-// Отдельный запрос ради бейджей не делается: дорогие admin-ручки ограничены
-// по частоте, а оболочка монтируется на каждом разделе. Вместо этого
-// страницы, уже загрузившие данные (overview/system), публикуют сюда
-// реальные числа проблем, оболочка их показывает. Запись живёт в
+// Оболочка делает один лёгкий запрос счётчиков при входе в админку
+// (дедуп и кэш на минуту ниже), страницы разделов дополнительно публикуют
+// свежие числа после своих загрузок и действий. Запись живёт в
 // sessionStorage с меткой времени и протухает через 15 минут: устаревшее
 // число хуже отсутствующего бейджа.
-import type { AdminProblemBadges, AdminSectionId } from './admin';
+import {
+  badgesFromCounts, fetchAdminBadges,
+  type AdminProblemBadges, type AdminSectionId,
+} from './admin';
 import { STORAGE_KEYS } from './schemas';
 
 const STORAGE_KEY = STORAGE_KEYS.adminBadges;
@@ -83,4 +85,32 @@ export function publishAdminBadges(
 export function subscribeAdminBadges(listener: Listener): () => void {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
+}
+
+const REFRESH_TTL_MS = 60_000;
+let refreshInflight: Promise<void> | null = null;
+let refreshedAt = 0;
+
+/**
+ * Один лёгкий запрос бейджей на вход в админку: оболочка монтируется на
+ * каждом разделе, поэтому inflight-дедуп и минутный кэш обязательны.
+ * Сбой не трогает прежние бейджи: устаревший бейдж честнее выдуманного нуля,
+ * а sessionStorage всё равно протухает через 15 минут.
+ */
+export function refreshAdminBadges(now = Date.now()): Promise<void> {
+  if (refreshInflight) return refreshInflight;
+  if (now - refreshedAt < REFRESH_TTL_MS) return Promise.resolve();
+  refreshInflight = (async () => {
+    try {
+      const counts = await fetchAdminBadges();
+      const { badges, known } = badgesFromCounts(counts);
+      if (known.length > 0) publishAdminBadges(badges, known);
+      refreshedAt = Date.now();
+    } catch {
+      // Бейджи не критичны: раздел откроется и без них.
+    } finally {
+      refreshInflight = null;
+    }
+  })();
+  return refreshInflight;
 }

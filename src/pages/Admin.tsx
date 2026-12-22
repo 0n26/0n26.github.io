@@ -455,7 +455,6 @@ function SessionsStats({ data }: { data: AdminOverview }) {
 function OverviewBody({ data }: { data: AdminOverview }) {
   const health = overviewHealth(data);
   const catalog = data.catalog;
-  const snapshot = catalog?.snapshot ?? null;
   const unavailable = (block: string) => data.unavailableBlocks.includes(block);
   return (
     <div className="analytics-grid">
@@ -478,15 +477,8 @@ function OverviewBody({ data }: { data: AdminOverview }) {
         </div>
       </section>
 
-      <Block title="Ключевые цифры" testId="admin-overview-stats" wide>
+      <Block title="Состояние каталога" testId="admin-overview-stats" wide>
         <div className="analytics-stats">
-          <Stat label="Карточек в каталоге"
-            value={snapshot?.present ? formatCount(snapshot.titles) : '—'}
-            hint={snapshot?.present
-              ? `снимок v${snapshot.version ?? '—'} · ${formatAge(snapshot.ageSeconds)}`
-              : catalog ? 'снимка нет' : 'нет данных каталога'} />
-          <Stat label="Релизов"
-            value={snapshot?.present ? formatCount(snapshot.releases) : '—'} />
           {catalog?.completeness ? (
             <Stat label="Полнота каталога"
               value={COMPLETENESS_LABELS[catalog.completeness.verdict]}
@@ -494,9 +486,6 @@ function OverviewBody({ data }: { data: AdminOverview }) {
           ) : (
             <Stat label="Полнота каталога" value="—" hint="нет данных проверки полноты" />
           )}
-          <Stat label="Ожидают в очереди"
-            value={catalog ? formatCount(catalog.matching.queue.pending) : '—'}
-            tone={(catalog?.matching.queue.pending ?? 0) > 0 ? 'warn' : undefined} />
           <Stat label="Озвучек"
             value={catalog ? formatCount(catalog.voices.distinct) : '—'}
             hint={catalog
@@ -515,19 +504,6 @@ function OverviewBody({ data }: { data: AdminOverview }) {
           ) : (
             <Stat label="Активных источников" value="—" hint="нет данных" />
           )}
-          <Stat label="Людей" value={data.users ? formatCount(data.users.total) : '—'}
-            hint={data.users ? byRoleHint(data.users.byRole) : 'нет данных'} />
-          <Stat label="Активных приглашений"
-            value={data.invites ? formatCount(data.invites.active) : '—'}
-            hint={data.invites
-              ? `всего ${formatCount(data.invites.total)} · использовано ${formatCount(data.invites.used)}`
-              : 'нет данных'} />
-          <Stat label="Открытых жалоб"
-            value={data.social?.reports ? formatCount(data.social.reports.open) : '—'}
-            tone={(data.social?.reports?.open ?? 0) > 0 ? 'warn' : undefined}
-            hint={data.social?.reports
-              ? `целей с жалобами ${formatCount(data.social.reports.targetsWithOpen)}`
-              : 'нет данных'} />
         </div>
       </Block>
 
@@ -635,11 +611,9 @@ function OverviewBody({ data }: { data: AdminOverview }) {
           {data.invites ? (
             <>
               <Stat label="Приглашений всего" value={formatCount(data.invites.total)}
-                hint={`активно ${formatCount(data.invites.active)} · использовано ${formatCount(data.invites.used)}`} />
+                hint={`активно ${formatCount(data.invites.active)} · использовано ${formatCount(data.invites.used)} · ${byRoleHint(data.invites.byRole)}`} />
               <Stat label="Приглашений отозвано / просрочено"
                 value={`${formatCount(data.invites.revoked)} / ${formatCount(data.invites.expired)}`} />
-              <Stat label="Приглашения по ролям" value={formatCount(data.invites.total)}
-                hint={byRoleHint(data.invites.byRole)} />
             </>
           ) : (
             <Stat label="Приглашения" value="—"
@@ -737,8 +711,10 @@ function CompletenessBlock({ catalog }: { catalog: CatalogAnalytics }) {
           {table.visible.length === 0 ? (
             <p className="muted" role="status">Источников по фильтру нет.</p>
           ) : (
-            <div className="analytics-table-wrap">
+            <div className="analytics-table-wrap" tabIndex={0} role="region"
+              aria-label="Таблица: Полнота каталога по источникам. Прокручивается по горизонтали">
               <table className="analytics-table">
+                <caption className="sr-only">Полнота каталога по источникам</caption>
                 <thead>
                   <tr>
                     <SortTh label="Источник" sortKey="source" activeKey={table.sortKey}
@@ -818,8 +794,10 @@ function SourcesBlock({ catalog }: { catalog: CatalogAnalytics }) {
       {table.visible.length === 0 ? (
         <p className="muted" role="status">Источников по фильтру нет.</p>
       ) : (
-        <div className="analytics-table-wrap">
+        <div className="analytics-table-wrap" tabIndex={0} role="region"
+          aria-label="Таблица: Источники снимка каталога. Прокручивается по горизонтали">
           <table className="analytics-table">
+            <caption className="sr-only">Источники снимка каталога</caption>
             <thead>
               <tr>
                 <SortTh label="Источник" sortKey="source" activeKey={table.sortKey}
@@ -929,8 +907,10 @@ function VoicesBlock({ catalog }: { catalog: CatalogAnalytics }) {
           {table.visible.length === 0 ? (
             <p className="muted" role="status">Озвучек по фильтру нет.</p>
           ) : (
-            <div className="analytics-table-wrap">
+            <div className="analytics-table-wrap" tabIndex={0} role="region"
+              aria-label="Таблица: Озвучки снимка. Прокручивается по горизонтали">
               <table className="analytics-table">
+                <caption className="sr-only">Озвучки снимка</caption>
                 <thead>
                   <tr>
                     <SortTh label="Озвучка" sortKey="name" activeKey={table.sortKey}
@@ -1018,8 +998,10 @@ function MatchingSourcesTable({ catalog }: { catalog: CatalogAnalytics }) {
       {table.visible.length === 0 ? (
         <p className="muted" role="status">Источников по фильтру нет.</p>
       ) : (
-        <div className="analytics-table-wrap">
+        <div className="analytics-table-wrap" tabIndex={0} role="region"
+          aria-label="Таблица: Матчинг по источникам. Прокручивается по горизонтали">
           <table className="analytics-table">
+            <caption className="sr-only">Матчинг по источникам</caption>
             <thead>
               <tr>
                 <SortTh label="Источник" sortKey="source" activeKey={table.sortKey}
@@ -1164,8 +1146,10 @@ function StorageBody({ data }: { data: AdminStorage }) {
           {groups.visible.length === 0 ? (
             <p className="muted" role="status">Групп по фильтру нет.</p>
           ) : (
-            <div className="analytics-table-wrap">
+            <div className="analytics-table-wrap" tabIndex={0} role="region"
+              aria-label="Таблица: KV по группам ключей. Прокручивается по горизонтали">
               <table className="analytics-table">
+                <caption className="sr-only">KV по группам ключей</caption>
                 <thead>
                   <tr>
                     <SortTh label="Префикс" sortKey="prefix" activeKey={groups.sortKey}
@@ -1204,8 +1188,10 @@ function StorageBody({ data }: { data: AdminStorage }) {
           {snapshotKeys.visible.length === 0 ? (
             <p className="muted" role="status">Ключей по фильтру нет.</p>
           ) : (
-            <div className="analytics-table-wrap">
+            <div className="analytics-table-wrap" tabIndex={0} role="region"
+              aria-label="Таблица: Крупные ключи снимка. Прокручивается по горизонтали">
               <table className="analytics-table">
+                <caption className="sr-only">Крупные ключи снимка</caption>
                 <thead>
                   <tr>
                     <SortTh label="Ключ KV" sortKey="key" activeKey={snapshotKeys.sortKey}
@@ -1239,8 +1225,7 @@ function StorageBody({ data }: { data: AdminStorage }) {
       <div className="analytics-stats">
         <Stat label="Связок матчинга" value={formatCount(d1.rows.matchLinks)} />
         <Stat label="Записей очереди матчинга" value={formatCount(d1.rows.matchQueue)} />
-        <Stat label="Описаний тайтлов" value={formatCount(d1.rows.titleDescriptions)}
-          hint={`с текстом ${formatCount(d1.rows.descriptionsWithText)}`} />
+        <Stat label="Описаний тайтлов" value={formatCount(d1.rows.titleDescriptions)} />
         <Stat label="Описаний с текстом" value={formatCount(d1.rows.descriptionsWithText)} />
       </div>
 
@@ -1250,8 +1235,10 @@ function StorageBody({ data }: { data: AdminStorage }) {
         воркера не видно, поэтому в колонке использования честно указано, где
         цифры нет, а не подставлен ноль.
       </p>
-      <div className="analytics-table-wrap">
+      <div className="analytics-table-wrap" tabIndex={0} role="region"
+        aria-label="Таблица: Лимиты бесплатного плана. Прокручивается по горизонтали">
         <table className="analytics-table">
+          <caption className="sr-only">Лимиты бесплатного плана</caption>
           <thead>
             <tr>
               <th scope="col">Лимит</th>
@@ -1329,14 +1316,8 @@ function StorageBlock() {
         testId="admin-storage-refresh"
       />
       {error && !data ? (
-        <div className="empty-state" role="alert">
-          <strong>Не удалось загрузить хранилище.</strong>
-          <span>{adminErrorMessage(error)}</span>
-          <button type="button" className="btn btn-primary"
-            data-testid="admin-storage-retry" onClick={() => void reload()}>
-            Повторить
-          </button>
-        </div>
+        <ErrorState error={error} returnTo="/admin/catalog"
+          onRetry={() => void reload()} />
       ) : !data ? (
         <Loading what="хранилище" />
       ) : (
@@ -1852,8 +1833,10 @@ function ProvidersBlock({ data }: { data: AdminSystem }) {
       {table.visible.length === 0 ? (
         <p className="muted" role="status">Провайдеров по фильтру нет.</p>
       ) : (
-        <div className="analytics-table-wrap">
+        <div className="analytics-table-wrap" tabIndex={0} role="region"
+          aria-label="Таблица: Провайдеры потока. Прокручивается по горизонтали">
           <table className="analytics-table">
+            <caption className="sr-only">Провайдеры потока</caption>
             <thead>
               <tr>
                 <SortTh label="Звено" sortKey="provider" activeKey={table.sortKey}
