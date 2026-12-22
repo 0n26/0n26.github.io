@@ -59,6 +59,19 @@ describe('downgrade не затирает данные новой версии',
       .toMatchObject({ autoSkip: true, futureSetting: 'keep-me' });
   });
 
+  it('downgrade сохраняет autoNextEpisode: старая версия поле не знает', () => {
+    // Старая версия знает только три поля: autoNextEpisode для неё
+    // неизвестное и при перезаписи настроек сохраняется как есть.
+    const raw = JSON.stringify({ autoSkip: false, autoNextEpisode: false });
+    expect(unknownRecordFields(raw, ['anime4kDefault', 'defaultRate', 'autoSkip']))
+      .toEqual({ autoNextEpisode: false });
+    // Новая версия при частичном обновлении значение тоже не теряет.
+    localStorage.setItem(STORAGE_KEYS.settings, raw);
+    savePlayerSettings({ autoSkip: true });
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEYS.settings)!))
+      .toMatchObject({ autoSkip: true, autoNextEpisode: false });
+  });
+
   it('позиция сохраняет неизвестные поля при перезаписи', () => {
     localStorage.setItem(positionKey(52991), JSON.stringify({
       shikimoriId: 52991, episode: 1, seconds: 30, futureField: [1, 2],

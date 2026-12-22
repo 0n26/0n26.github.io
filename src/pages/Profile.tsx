@@ -119,6 +119,21 @@ function SettingsCard() {
           «Пропустить», когда серия входит в опенинг или эндинг. Где
           таймингов нет, кнопки не будет.
         </p>
+        <label className="settings-check">
+          <input
+            type="checkbox"
+            checked={player.autoNextEpisode}
+            onChange={(event) => updatePlayer({
+              autoNextEpisode: event.currentTarget.checked,
+            })}
+          />
+          <span>Автопереход к следующей серии</span>
+        </label>
+        <p className="muted small settings-hint">
+          Включено по умолчанию: в конце серии плеер сам открывает следующую.
+          Выключите, чтобы плеер останавливался и не подгружал следующую
+          заранее; вручную перейти можно кнопкой «Следующая серия» и в меню серий.
+        </p>
         <label className="field">
           <span className="field-label">Скорость по умолчанию</span>
           <select

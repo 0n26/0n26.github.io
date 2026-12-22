@@ -25,12 +25,15 @@ export interface PlayerSettings {
   defaultRate: PlaybackRate;
   /** Автопропуск опенинга/эндинга по таймингам AniSkip без кнопки. */
   autoSkip: boolean;
+  /** Автопереход к следующей серии в конце текущей (прежнее поведение). */
+  autoNextEpisode: boolean;
 }
 
 export const DEFAULT_PLAYER_SETTINGS: PlayerSettings = {
   anime4kDefault: false,
   defaultRate: 1,
   autoSkip: false,
+  autoNextEpisode: true,
 };
 
 export function isPlaybackRate(value: unknown): value is PlaybackRate {
@@ -59,16 +62,14 @@ export function parsePlayerSettings(raw: string | null): PlayerSettings {
   if (!raw) return { ...DEFAULT_PLAYER_SETTINGS };
   try {
     const value = JSON.parse(raw) as Partial<PlayerSettings>;
+    const bool = (field: unknown, fallback: boolean) => (
+      typeof field === 'boolean' ? field : fallback
+    );
     return {
-      anime4kDefault: typeof value.anime4kDefault === 'boolean'
-        ? value.anime4kDefault
-        : DEFAULT_PLAYER_SETTINGS.anime4kDefault,
-      defaultRate: isPlaybackRate(value.defaultRate)
-        ? value.defaultRate
-        : DEFAULT_PLAYER_SETTINGS.defaultRate,
-      autoSkip: typeof value.autoSkip === 'boolean'
-        ? value.autoSkip
-        : DEFAULT_PLAYER_SETTINGS.autoSkip,
+      anime4kDefault: bool(value.anime4kDefault, false),
+      defaultRate: isPlaybackRate(value.defaultRate) ? value.defaultRate : 1,
+      autoSkip: bool(value.autoSkip, false),
+      autoNextEpisode: bool(value.autoNextEpisode, true),
     };
   } catch {
     return { ...DEFAULT_PLAYER_SETTINGS };
@@ -81,14 +82,11 @@ export function loadPlayerSettings(): PlayerSettings {
 
 /** Частичное обновление: остальные поля сохраняются, подписчики — событием. */
 export function savePlayerSettings(patch: Partial<PlayerSettings>): PlayerSettings {
-  const next: PlayerSettings = {
-    ...loadPlayerSettings(),
-    ...(typeof patch.anime4kDefault === 'boolean'
-      ? { anime4kDefault: patch.anime4kDefault }
-      : {}),
-    ...(isPlaybackRate(patch.defaultRate) ? { defaultRate: patch.defaultRate } : {}),
-    ...(typeof patch.autoSkip === 'boolean' ? { autoSkip: patch.autoSkip } : {}),
-  };
+  const next: PlayerSettings = { ...loadPlayerSettings() };
+  if (isPlaybackRate(patch.defaultRate)) next.defaultRate = patch.defaultRate;
+  for (const key of ['anime4kDefault', 'autoSkip', 'autoNextEpisode'] as const) {
+    if (typeof patch[key] === 'boolean') next[key] = patch[key];
+  }
   try {
     // Без сессии настройки участника не записываем: соседняя вкладка
     // после выхода данные не воскрешает.
@@ -99,7 +97,7 @@ export function savePlayerSettings(patch: Partial<PlayerSettings>): PlayerSettin
     // Downgrade: поля настроек новой версии старая запись не затирает.
     const preserved = unknownRecordFields(
       storage()?.getItem(SETTINGS_KEY) ?? null,
-      ['anime4kDefault', 'defaultRate', 'autoSkip'],
+      ['anime4kDefault', 'defaultRate', 'autoSkip', 'autoNextEpisode'],
     );
     storage()?.setItem(SETTINGS_KEY, JSON.stringify({ ...preserved, ...next }));
   } catch {

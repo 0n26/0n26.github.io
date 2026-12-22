@@ -536,6 +536,8 @@ export function Player({
    * не тянем; позиция и текущее воспроизведение не затрагиваются.
    */
   const prefetchNextEpisode = () => {
+    // Автопереход выключен в профиле: следующую серию заранее не тянем.
+    if (!playerSettings.autoNextEpisode) return;
     const video = videoRef.current;
     const voiceIdNow = voiceRef.current;
     if (!video || !voiceIdNow) return;
@@ -630,7 +632,13 @@ export function Player({
       maybeDropCheck(shikimoriId, episodeRef.current);
       clearEpisodeSeconds(shikimoriId, episodeRef.current);
       const next = episodesRef.current?.find((e) => e.number > episodeRef.current);
-      if (next) {
+      if (next && !playerSettings.autoNextEpisode) {
+        // Ручной переход кнопкой и меню серий остаётся доступен.
+        setNotice(
+          `Серия ${episodeRef.current} закончилась. Автопереход выключен: `
+          + `серию ${next.number} можно открыть вручную.`,
+        );
+      } else if (next) {
         setNotice(`Серия ${next.number}`);
         // Следующая серия — с её сохранённой секунды или с начала.
         const targetSeconds = episodeSecondsFor(readWatchPosition(shikimoriId), next.number);
