@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  ApiError, SESSION_KEY, clearSession, createInvite, deleteInvite, friendlyError,
-  gatewayUrl, getSession, handleDiscordCallback, handleShikimoriCallback, listInvites,
-  listInvitesPage,
+  ApiError, SESSION_KEY, clearSession, friendlyError,
+  gatewayUrl, getSession, handleDiscordCallback, handleShikimoriCallback,
   logout, me, saveSession, startDiscord, startShikimori, unlinkShikimori, validateReturnTo,
 } from '../src/app/api';
+import {
+  createInvite, deleteInvite, listInvites, listInvitesPage,
+} from '../src/app/invites';
 
 const user = { id: 'u1', username: 'nikita', avatarUrl: null, role: 'admin' as const };
 

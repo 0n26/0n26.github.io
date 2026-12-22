@@ -2,7 +2,7 @@
 // ветка ответов к каждому отзыву и комментарии тайтла с ответами на
 // странице тайтла. Грузится ленивым чанком, в главный бандл не входит.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { ApiError, getSession } from '../app/api';
+import { ApiError, SESSION_EVENT, SESSION_KEY, getSession } from '../app/api';
 import { adjustReviewSummary, canModerateCommunity, communityErrorMessage, createComment, createReview, createReviewReply, deleteComment, deleteReview, deleteReviewReply, fetchComments, fetchReviewReplies, fetchReviews, formatFullDate, formatRelativeTime, markReplyParentDeleted, mergeMessagePage, mergeReviewPage, reviewEmptyState, reviewMatchesFilter, reviewSummaryLabel, toggleReviewHelpful, updateComment, updateReview, updateReviewReply, type CommentInput, type ReplyTo, type Review, type ReviewFilter, type ReviewInput, type ReviewReply, type ReviewSort, type ReviewSummary, type ReviewsData, type TitleComment } from '../app/community';
 import { fetchCommunitySummary, publishCommentsSummary, publishReviewSummary } from '../app/community-summary';
 import {
@@ -15,6 +15,37 @@ import {
 
 function currentUser() {
   return getSession()?.user ?? null;
+}
+
+/**
+ * Открытая форма создания не переживает выход или смену аккаунта в
+ * соседней вкладке (storage) и в своей (SESSION_EVENT): текст владельца
+ * сбрасывается до того, как гость или другой участник его увидит или
+ * допишет под своим именем. Обновление профиля того же участника форму
+ * не трогает. Формы правки ключа черновика не имеют и сюда не попадают.
+ */
+function useDraftOwnerGuard(draftKey: string | undefined, reset: () => void): void {
+  const ownerRef = useRef(currentUser()?.id ?? null);
+  const resetRef = useRef(reset);
+  resetRef.current = reset;
+  useEffect(() => {
+    if (!draftKey) return undefined;
+    const check = () => {
+      const owner = currentUser()?.id ?? null;
+      if (owner === ownerRef.current) return;
+      ownerRef.current = owner;
+      resetRef.current();
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === SESSION_KEY || event.key === null) check();
+    };
+    window.addEventListener(SESSION_EVENT, check);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(SESSION_EVENT, check);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [draftKey]);
 }
 
 function isMine(authorId: string, mine: boolean): boolean {
@@ -110,6 +141,12 @@ function MessageForm({ title, label, placeholder, spoilerLabel, submitLabel, ini
   useEffect(() => {
     if (draftKey) saveCommunityDraft(draftKey, { body, spoiler });
   }, [draftKey, body, spoiler]);
+
+  useDraftOwnerGuard(draftKey, () => {
+    setBody(''); setSpoiler(false); setError(''); setUnauthorized(false);
+    setConfirmingCancel(false);
+    if (draftKey) clearCommunityDraft(draftKey);
+  });
 
   const dirty = draftKey
     ? body.trim() !== '' || spoiler
@@ -661,6 +698,12 @@ function ReviewForm({ initial, submitLabel, autoFocusTarget, draftKey, loginHref
   useEffect(() => {
     if (draftKey) saveCommunityDraft(draftKey, { body, spoiler, recommended });
   }, [draftKey, body, spoiler, recommended]);
+
+  useDraftOwnerGuard(draftKey, () => {
+    setBody(''); setSpoiler(false); setRecommended(null); setError('');
+    setUnauthorized(false); setConfirmingCancel(false);
+    if (draftKey) clearCommunityDraft(draftKey);
+  });
 
   const dirty = draftKey
     ? body.trim() !== '' || spoiler || recommended !== null

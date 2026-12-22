@@ -1,6 +1,7 @@
 // Локальный e2e черновиков обсуждения (в CI не запускается): ввод в
 // формы отзыва, комментария и ответов, уход на другой тайтл и возврат,
-// отмена с подтверждением, отправка, битый JSON и выход из аккаунта.
+// отмена с подтверждением, отправка, битый JSON, выход и смена аккаунта
+// в соседней вкладке (гость и другой участник чужой черновик не видят).
 // Gateway замокан, сессия подставлена.
 // Запуск: npm run build && node tests/community-drafts.e2e.mjs
 import { chromium } from 'playwright-core';
@@ -65,20 +66,27 @@ try {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.addInitScript((user) => {
-    if (!localStorage.getItem('anhub.session')) {
-      localStorage.setItem('anhub.session', JSON.stringify({
-        sessionToken: 'e2e-token', user,
-      }));
+    // Сеем сессию один раз на вкладку: после выхода в соседней вкладке
+    // перезагрузка должна остаться гостевой, а не воскресить вход.
+    if (!sessionStorage.getItem('e2e.seeded')) {
+      sessionStorage.setItem('e2e.seeded', '1');
+      if (!localStorage.getItem('anhub.session')) {
+        localStorage.setItem('anhub.session', JSON.stringify({
+          sessionToken: 'e2e-token', user,
+        }));
+      }
     }
   }, me);
-  await page.route('https://anhub-gateway.0n26.workers.dev/**', async (route) => {
+  await context.route('https://anhub-gateway.0n26.workers.dev/**', async (route) => {
     const url = new URL(route.request().url());
     const method = route.request().method();
     const json = (body, status = 200) => route.fulfill({
       status, contentType: 'application/json', body: JSON.stringify(body),
     });
     const body = () => JSON.parse(route.request().postData() ?? '{}');
-    if (url.pathname === '/api/me') return json({ user: me });
+    const authUser = route.request().headers().authorization === 'Bearer other-token'
+      ? friend : me;
+    if (url.pathname === '/api/me') return json({ user: authUser });
     if (url.pathname === '/api/auth/logout') return json({ ok: true });
     if (url.pathname === '/api/catalog/version') {
       return json({ version: 1, builtAt: null, total: 2, degraded: [] });
@@ -126,7 +134,7 @@ try {
           helpful: { count: 2, markedByMe: false }, repliesCount: replies.length, mine: false,
         }],
         summary: { total: myReview ? 2 : 1, recommended: 1, notRecommended: myReview ? 1 : 0 },
-        myReview,
+        myReview: authUser.id === me.id ? myReview : null,
         nextCursor: null,
       });
     }
@@ -329,7 +337,82 @@ try {
   await commentForm.getByRole('button', { name: 'Оставить текст' }).click();
   await page.setViewportSize({ width: 1280, height: 900 });
 
-  // 10. Выход очищает все черновики и сессию.
+  // 10. Две вкладки: выход в соседней чистит черновик и открытую форму
+  // первой, гость после перезагрузки текста не видит и не восстанавливает.
+  const page2 = await context.newPage();
+  page2.on('pageerror', (e) => errors.push(e.message));
+  await page2.goto(`${BASE}/`, { waitUntil: 'networkidle' });
+  await page2.getByTestId('user-menu-trigger').click();
+  await page2.getByRole('menuitem', { name: 'Выйти' }).click();
+  await page.waitForFunction(
+    () => !localStorage.getItem('anhub.session')
+      && Object.keys(sessionStorage)
+        .every((key) => !key.startsWith('anhub.communityDraft.')),
+    null, { timeout: 5000 },
+  );
+  await page.getByTestId('login-required').waitFor({ timeout: 10000 });
+  check('logout in other tab clears draft and open form',
+    !(await page.locator('body').innerText()).includes('Черновик перед выходом'));
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.getByTestId('login-required').waitFor({ timeout: 10000 });
+  check('guest does not restore draft after reload',
+    (await draft('52991:comment')) === null
+      && !(await page.locator('body').innerText()).includes('Черновик перед выходом'));
+
+  // 11. Смена аккаунта в соседней вкладке: черновик первого участника
+  // очищается, открытая форма сбрасывается, второй участник после
+  // перезагрузки открывает пустую форму. Чужая запись, подброшенная в
+  // sessionStorage в обход очистки, чтением тоже не отдаётся.
+  await page.evaluate((user) => {
+    localStorage.setItem('anhub.session', JSON.stringify({
+      sessionToken: 'e2e-token', user,
+    }));
+  }, me);
+  await page.goto(`${BASE}/anime/${TITLE_ID}`, { waitUntil: 'networkidle' });
+  await page.locator('[data-testid="title-comments"]').waitFor({ timeout: 10000 });
+  await page.getByRole('button', { name: 'Написать комментарий' }).first().click();
+  await commentForm.locator('textarea').fill('Черновик первого участника');
+  await page.waitForFunction(
+    () => sessionStorage.getItem('anhub.communityDraft.52991:comment')
+      ?.includes('"ownerId":"u1"'),
+    null, { timeout: 5000 },
+  );
+  check('draft record is bound to owner', true, await draft('52991:comment'));
+  await page2.evaluate((user) => {
+    localStorage.setItem('anhub.session', JSON.stringify({
+      sessionToken: 'other-token', user,
+    }));
+  }, friend);
+  await page.waitForFunction(
+    () => Object.keys(sessionStorage)
+      .every((key) => !key.startsWith('anhub.communityDraft.')),
+    null, { timeout: 5000 },
+  );
+  await page.waitForFunction(
+    () => document.querySelector('#comment-create-form textarea')?.value === '',
+    null, { timeout: 5000 },
+  );
+  check('account switch in other tab clears draft and open form',
+    !(await page.locator('body').innerText()).includes('Черновик первого участника'));
+  await page.evaluate(() => {
+    sessionStorage.setItem('anhub.communityDraft.52991:comment', JSON.stringify({
+      body: 'Подброшенный чужой черновик', spoiler: false, ownerId: 'u1',
+    }));
+  });
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.locator('[data-testid="title-comments"]').waitFor({ timeout: 10000 });
+  await page.getByRole('button', { name: 'Написать комментарий' }).first().click();
+  check('other user does not restore foreign draft after reload',
+    (await commentForm.locator('textarea').inputValue()) === ''
+      && (await draft('52991:comment')) === null);
+
+  // 12. Выход очищает все черновики и сессию.
+  await commentForm.locator('textarea').fill('Черновик второго участника');
+  await page.waitForFunction(
+    () => sessionStorage.getItem('anhub.communityDraft.52991:comment')
+      ?.includes('"ownerId":"u2"'),
+    null, { timeout: 5000 },
+  );
   await page.getByTestId('user-menu-trigger').click();
   await page.getByRole('menuitem', { name: 'Выйти' }).click();
   await page.waitForURL(`${BASE}/`, { timeout: 10000 });

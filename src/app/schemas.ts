@@ -50,8 +50,9 @@ export const LEGACY_POSITION_PREFIX = 'anhub.position.';
 /**
  * Префикс черновиков обсуждения в sessionStorage: одна запись на форму
  * (тайтл, тип, родитель ответа), ключ собирает community-drafts.ts.
- * Черновик личный: выход и 401 чистят его вместе с остальными личными
- * данными, следующий участник общего устройства чужой текст не увидит.
+ * Запись привязана к владельцу (ownerId): читается только при живой
+ * сессии того же участника, а выход, 401 и смена аккаунта чистят ее
+ * вместе с остальными личными данными во всех вкладках.
  */
 export const COMMUNITY_DRAFT_PREFIX = 'anhub.communityDraft.';
 
@@ -120,5 +121,47 @@ export function unknownRecordFields(
     );
   } catch {
     return {};
+  }
+}
+
+/**
+ * Владелец живой сессии из сырой записи anhub.session: токен и id
+ * участника обязательны, битая или неполная запись сессии не дает.
+ * Один разбор для черновиков, saveSession и storage-событий соседних
+ * вкладок, чтобы понятие «тот же участник» не расходилось по модулям.
+ */
+export function sessionOwnerId(raw: string | null): string | null {
+  try {
+    const value = JSON.parse(raw ?? '') as {
+      sessionToken?: unknown; user?: { id?: unknown } | null;
+    };
+    return typeof value.sessionToken === 'string' && value.sessionToken
+      && typeof value.user?.id === 'string' && value.user.id
+      ? value.user.id
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Соседняя вкладка удалила или сменила сессию (выход, 401, вход другим
+ * участником, localStorage.clear()): личные записи sessionStorage этой
+ * вкладки — прежде всего черновики обсуждения — чистятся синхронно по
+ * storage-событию, а не дожидаются чтения формы. Обновление профиля или
+ * токена того же участника черновики не трогает.
+ */
+export function handleSessionStorageEvent(
+  event: Pick<StorageEvent, 'key' | 'oldValue' | 'newValue'>,
+): void {
+  if (event.key !== null && event.key !== STORAGE_KEYS.session) return;
+  if (event.key !== null
+    && sessionOwnerId(event.oldValue) === sessionOwnerId(event.newValue)) return;
+  try {
+    clearPersonalStorageKeys(
+      (globalThis as Record<string, unknown>).sessionStorage as Storage | null ?? null,
+    );
+  } catch {
+    /* storage недоступен: чтение черновика все равно проверит владельца */
   }
 }

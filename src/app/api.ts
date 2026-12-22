@@ -6,7 +6,7 @@
 
 import { CLIENT_POLICY_EVENT, clientIdentityHeaders } from './client-identity';
 import {
-  STORAGE_KEYS, clearPersonalStorageKeys, unknownRecordFields,
+  STORAGE_KEYS, clearPersonalStorageKeys, sessionOwnerId, unknownRecordFields,
 } from './schemas';
 
 export const SESSION_KEY = STORAGE_KEYS.session;
@@ -178,11 +178,18 @@ export function getSession(): Session | null {
 }
 
 export function saveSession(session: Session): void {
+  const raw = storage()?.getItem(SESSION_KEY)
+    ?? legacyStorage()?.getItem(SESSION_KEY) ?? null;
+  // Вход другим участником (или первый вход поверх оставшихся личных
+  // записей) чистит черновики обсуждения этой вкладки до записи новой
+  // сессии: чужой текст не должен пережить смену аккаунта и в той же
+  // вкладке, где storage-события не бывает. Тот же участник при
+  // обновлении профиля или токена черновики сохраняет.
+  if (sessionOwnerId(raw) !== (session.user?.id ?? null)) {
+    clearPersonalStorageKeys(legacyStorage());
+  }
   // Downgrade: неизвестные поля записи сессии новой версии не затираются.
-  const preserved = unknownRecordFields(
-    storage()?.getItem(SESSION_KEY) ?? legacyStorage()?.getItem(SESSION_KEY) ?? null,
-    ['sessionToken', 'user'],
-  );
+  const preserved = unknownRecordFields(raw, ['sessionToken', 'user']);
   storage()?.setItem(SESSION_KEY, JSON.stringify({ ...preserved, ...session }));
   legacyStorage()?.removeItem(SESSION_KEY);
   emitSessionChange();
@@ -338,43 +345,6 @@ export async function me(): Promise<User | null> {
     }
     throw error;
   }
-}
-
-// --- приглашения (developer/admin; admin выпускает только member) ---
-
-export interface InvitesPage {
-  invites: Invite[];
-  /** Всего в видимой роли выборке; null — backend не отдал (не выдумываем). */
-  total: number | null;
-  /** Список обрезан backend; null — полнота неизвестна. */
-  truncated: boolean | null;
-}
-
-export async function listInvitesPage(): Promise<InvitesPage> {
-  const data = await apiRequest<
-    { invites: Invite[]; total?: unknown; truncated?: unknown } | Invite[]
-  >('/api/invites', { auth: true });
-  if (Array.isArray(data)) return { invites: data, total: null, truncated: null };
-  return {
-    invites: data.invites ?? [],
-    total: typeof data.total === 'number' && Number.isFinite(data.total) ? data.total : null,
-    truncated: typeof data.truncated === 'boolean' ? data.truncated : null,
-  };
-}
-
-export async function listInvites(): Promise<Invite[]> {
-  return (await listInvitesPage()).invites;
-}
-
-export async function createInvite(role: Role = 'member'): Promise<Invite> {
-  const data = await apiRequest<{ invite: Invite } | Invite>('/api/invites', {
-    method: 'POST', auth: true, body: { role },
-  });
-  return 'invite' in data ? data.invite : data;
-}
-
-export async function deleteInvite(id: string): Promise<void> {
-  await apiRequest(`/api/invites/${encodeURIComponent(id)}`, { method: 'DELETE', auth: true });
 }
 
 // --- Shikimori ---
