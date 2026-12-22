@@ -469,8 +469,9 @@ export function ProfilePage() {
   const openShowcaseEditor = () => {
     setEditingShowcases(true);
     requestAnimationFrame(() => {
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       document.getElementById('showcase-editor')
-        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        ?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
     });
   };
   // Названия/постеры одним запросом каталога: списки, активность и любимые

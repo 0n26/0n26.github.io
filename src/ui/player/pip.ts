@@ -129,6 +129,8 @@ export interface EnhancedPipOptions {
   onClose: () => void;
 }
 
+// Отдельный документ PiP не видит styles.css: токены движения контура
+// (180 мс, общая кривая) и reduced motion дублируются здесь явно.
 const PIP_CSS = `
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
@@ -144,7 +146,7 @@ const PIP_CSS = `
   .chrome {
     position: absolute; inset: auto 0 0 0; padding: 28px 12px 10px;
     background: linear-gradient(transparent, rgba(0,0,0,.78));
-    opacity: 0; transition: opacity .18s ease;
+    opacity: 0; transition: opacity 180ms cubic-bezier(.22, 1, .36, 1);
   }
   .stage:hover .chrome, .stage:focus-within .chrome,
   .stage.paused .chrome { opacity: 1; }
@@ -153,7 +155,8 @@ const PIP_CSS = `
     background: linear-gradient(rgba(0,0,0,.62), transparent);
     font-size: 13px; font-weight: 650; white-space: nowrap;
     overflow: hidden; text-overflow: ellipsis;
-    opacity: 0; transition: opacity .18s ease; pointer-events: none;
+    opacity: 0; transition: opacity 180ms cubic-bezier(.22, 1, .36, 1);
+    pointer-events: none;
   }
   .stage:hover .title, .stage.paused .title { opacity: 1; }
   .row { display: flex; align-items: center; gap: 6px; }
@@ -161,6 +164,7 @@ const PIP_CSS = `
     appearance: none; border: 0; background: transparent; color: #fff;
     width: 36px; height: 36px; padding: 7px; border-radius: 8px;
     cursor: pointer; flex: none;
+    transition: background-color 160ms cubic-bezier(.22, 1, .36, 1);
   }
   button:hover { background: rgba(255,255,255,.16); }
   button:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
@@ -174,9 +178,13 @@ const PIP_CSS = `
     position: absolute; top: 10px; right: 12px; font-size: 11px;
     font-weight: 700; letter-spacing: .04em; padding: 3px 7px;
     border-radius: 999px; background: rgba(0,0,0,.55);
-    opacity: 0; transition: opacity .18s ease; pointer-events: none;
+    opacity: 0; transition: opacity 180ms cubic-bezier(.22, 1, .36, 1);
+    pointer-events: none;
   }
   .stage:hover .badge, .stage.paused .badge { opacity: 1; }
+  @media (prefers-reduced-motion: reduce) {
+    .chrome, .title, .badge, button { transition: none; }
+  }
 `;
 
 const ICONS = {

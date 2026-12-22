@@ -24,8 +24,8 @@ describe('экран загрузки при запуске', () => {
     expect(html).toContain('id="anhub-theme-color"');
   });
 
-  it('уходит по готовности интерфейса с fade 200 мс и без перехвата кликов', () => {
-    expect(html).toContain('transition: opacity 200ms');
+  it('уходит по готовности интерфейса с fade 180 мс и без перехвата кликов', () => {
+    expect(html).toContain('transition: opacity 180ms cubic-bezier(.22, 1, .36, 1)');
     expect(html).toContain('#anhub-boot.is-leaving { opacity: 0; pointer-events: none; }');
     expect(html).toContain('app.childElementCount > 0');
     expect(html).toContain('observer.observe(app, { childList: true })');

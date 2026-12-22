@@ -15,11 +15,12 @@
 // включению переключателя в настройках плеера.
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import {
-  Container, ContextMenu, FullscreenButton, Gesture, Hotkey, I18nProvider,
+  Container, ContextMenu, FullscreenButton, Gesture, Hotkey,
   LoopButton, Menu, MuteButton, PiPButton, PlayButton, Poster,
   SeekIndicator, ShowControlsButton, StatusAnnouncer, StatusIndicator,
   Title, VideoJsVersion, VolumeIndicator,
 } from '@videojs/react';
+import { createI18n } from '@videojs/react/i18n';
 import { Video, VideoPlayer, usePlayer } from '@videojs/react/video';
 import { HlsJsVideo } from '@videojs/react/media/hlsjs-video';
 import {
@@ -28,6 +29,9 @@ import {
   PipEnterIcon, PipExitIcon, PlayIcon, VolumeHighIcon, VolumeLowIcon,
   VolumeOffIcon,
 } from '@videojs/react/icons';
+// Только русская локаль: дефолтный I18nProvider пакета несёт loader всех
+// встроенных паков, и сборщик эмитил 53 локальных чанка в пакет плеера
+// (precache). createI18n без loader берёт только зарегистрированную ru.
 import '@videojs/react/i18n/locales/ru/register';
 import '@videojs/react/video/skin.css';
 import {
@@ -41,7 +45,7 @@ import {
 import {
   loadPlayerSettings, savePlayerSettings, type PlayerSettings,
 } from '../../app/settings';
-import { maybeDropCheck } from '../../app/economy';
+import { maybeDropCheck } from '../../app/drop-check';
 import { episodeForVoice, nextFallback, playableStreams } from './streams';
 import {
   currentConnection, HLS_BUFFER_CONFIG, initialQualityCap, initialStream,
@@ -63,6 +67,8 @@ import {
 import {
   activeSkipSegment, fetchSkipSegments, SKIP_LABELS, type SkipSegment,
 } from './aniskip';
+
+const { I18nProvider } = createI18n();
 
 interface Props {
   shikimoriId: number;

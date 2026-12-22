@@ -39,7 +39,7 @@
 import { apiRequest, friendlyError, type Role } from './api';
 import { normalizeRole } from './admin-home';
 import { listStatusLabel } from './list-entry';
-import { shopItemLabel } from './economy';
+import { shopItemLabel } from './shop-labels';
 
 export interface CommunityActor {
   id: string;

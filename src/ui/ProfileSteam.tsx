@@ -192,7 +192,8 @@ export function ProfileHero({
               ? `${level.xpIntoLevel} из ${level.xpForNextLevel} XP, ${progress}%`
               : `${level.xp} XP, ${progress}%`}
           >
-            <span className="steam-xp-progress-bar" style={{ width: `${progress}%` }} />
+            <span className="steam-xp-progress-bar"
+              style={{ transform: `scaleX(${progress / 100})` }} />
           </div>
           {featuredAchievement ? (
             <p className="steam-featured-achievement">
@@ -1260,7 +1261,7 @@ export function AchievementDefinitionsCard({
                     aria-valuetext={item.progress !== null && item.target !== null ? `${item.progress} из ${item.target}, ${percent}%` : `${percent}%`}
                   >
                     <span className="steam-xp-progress-bar"
-                      style={{ width: `${percent}%` }} />
+                      style={{ transform: `scaleX(${percent / 100})` }} />
                   </span>
                 ) : null}
               </span>

@@ -401,7 +401,7 @@ export function AppSettings() {
           aria-label="Доля занятой квоты хранилища"
           aria-valuemin={0} aria-valuemax={100}
           aria-valuenow={Math.round(storage.usageRatio * 100)}>
-          <span style={{ width: `${Math.round(storage.usageRatio * 100)}%` }} />
+          <span style={{ transform: `scaleX(${storage.usageRatio})` }} />
         </div>
       ) : null}
       {storage?.persistent === false ? (

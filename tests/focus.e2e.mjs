@@ -576,7 +576,7 @@ try {
   // Очередь: пагинация 45 записей по 20, ручной Shikimori ID.
   await page.getByTestId('match-item').first().waitFor({ timeout: 10000 });
   check('matching queue page 1 of 3 with total',
-    ((await page.getByTestId('match-total').textContent()) ?? '').includes('Всего: 45')
+    ((await page.getByTestId('match-total').textContent()) ?? '').includes('из 45')
       && ((await page.getByTestId('match-total').textContent()) ?? '').includes('страница 1 из 3'),
     await page.getByTestId('match-total').textContent());
   check('matching queue shows 20 items', await page.getByTestId('match-item').count() === 20);
@@ -617,7 +617,7 @@ try {
   await manualInput.fill('https://shikimori.one/animes/52991-sousou-no-frieren');
   await page.keyboard.press('Enter');
   await page.waitForFunction(() =>
-    document.querySelector('[data-testid="match-total"]')?.textContent?.includes('Всего: 44'));
+    document.querySelector('[data-testid="match-total"]')?.textContent?.includes('из 44'));
   check('manual id link resolves and total drops',
     !((await page.getByTestId('match-item').first().textContent()) ?? '').includes('Спорный релиз 1'));
 

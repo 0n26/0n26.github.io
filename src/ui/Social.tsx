@@ -2,7 +2,8 @@
 // списки/активность/статистика профиля. Экраны страниц сюда не импортируются.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
-import { normalizeRole, roleLabel } from '../app/admin';
+import { normalizeRole } from '../app/admin-home';
+import { roleLabel } from '../app/role-labels';
 import { animePath, memberPath } from '../app/router';
 import {
   LIST_STATUSES, LIST_STATUS_LABELS, closedSectionText, displayNameOf,
@@ -14,25 +15,9 @@ import {
   type Visibility,
 } from '../app/social';
 import { Poster } from './TitleCard';
+import { MemberAvatar } from './MemberAvatar';
 
-export function MemberAvatar({ person, size = 48 }: {
-  person: { avatarUrl: string | null; displayName?: string | null; username: string };
-  size?: number;
-}) {
-  const name = displayNameOf(person);
-  if (person.avatarUrl) {
-    return (
-      <img className="avatar" src={person.avatarUrl} alt="" width={size} height={size}
-        style={{ width: size, height: size }} referrerPolicy="no-referrer" />
-    );
-  }
-  return (
-    <span className="avatar avatar-fallback" aria-hidden="true"
-      style={{ width: size, height: size, fontSize: Math.max(14, Math.round(size * 0.42)) }}>
-      {name.slice(0, 1).toUpperCase()}
-    </span>
-  );
-}
+export { MemberAvatar };
 
 export function RoleBadge({ role }: { role: unknown }) {
   return (
