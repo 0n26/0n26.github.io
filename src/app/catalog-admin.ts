@@ -10,6 +10,8 @@ export const SOURCE_LABELS: Record<string, string> = {
   animelib: 'AnimeLIB',
   animego: 'AnimeGO',
   yummy: 'YummyAnime',
+  kodik: 'Kodik',
+  cdnvideohub: 'CDNVideoHub',
 };
 
 export function sourceLabel(source: string): string {
