@@ -14,10 +14,12 @@ interface Props {
   disabled?: boolean;
   /** Доступное имя триггера, если видимая подпись короче контекста. */
   ariaLabel?: string;
+  /** Дополнительный класс корня поля (раскладка конкретного экрана). */
+  className?: string;
 }
 
 /** Единственный способ показать Select в AnHub (см. README папки). */
-export function AppSelect({ label, items, value, onValueChange, placeholder, testId, disabled, ariaLabel }: Props) {
+export function AppSelect({ label, items, value, onValueChange, placeholder, testId, disabled, ariaLabel, className }: Props) {
   const collection = createListCollection({ items });
   // Zag ставит триггеру aria-labelledby только на Label, поэтому без
   // явного aria-label текущее значение в доступное имя не попадает (P2-1).
@@ -40,7 +42,7 @@ export function AppSelect({ label, items, value, onValueChange, placeholder, tes
         if (details.open) scheduleOverlayPosition(triggerRef.current, 'bottom-start', true);
       }}
       onValueChange={(d) => { if (d.value[0]) onValueChange(d.value[0]); }}
-      className="field"
+      className={`field${className ? ` ${className}` : ''}`}
     >
       <ChakraSelect.HiddenSelect />
       <ChakraSelect.Label className="field-label">{label}</ChakraSelect.Label>
