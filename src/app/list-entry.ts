@@ -18,7 +18,6 @@ export interface ListEntry {
 
 export interface ListEntryPatch {
   status?: ListStatus;
-  episodes?: number;
   score?: number | null;
 }
 
@@ -40,11 +39,6 @@ export function listStatusLabel(status: unknown): string {
   return isListStatus(status) ? LIST_STATUS_LABELS[status] : 'В списке';
 }
 
-/** Прогресс серий из ввода: целое >= 0, мусор — 0. */
-export function clampEpisodes(value: unknown): number {
-  const n = typeof value === 'string' ? Number(value) : value;
-  return typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
-}
 
 /** Оценка 1–10; всё вне диапазона (включая 0) — нет оценки. */
 export function normalizeScore(value: unknown): number | null {
@@ -98,7 +92,7 @@ export function applyListPatch(
   return {
     shikimoriId,
     status: patch.status ?? entry?.status ?? 'planned',
-    episodes: patch.episodes ?? entry?.episodes ?? 0,
+    episodes: entry?.episodes ?? 0,
     score: patch.score !== undefined ? patch.score : entry?.score ?? null,
     createdAt: entry?.createdAt ?? null,
     updatedAt: entry?.updatedAt ?? null,

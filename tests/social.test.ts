@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { saveSession } from '../src/app/api';
 import {
-  catalogTitleMap, clampEpisodes, closedSectionText, displayNameOf,
+  catalogTitleMap, closedSectionText, displayNameOf,
   episodesLabel, favoriteTitleIds, favoriteTitlesConfig,
   fetchCatalogTitleMap, fetchMemberProfile, fetchMembers,
   fetchMyListEntry, fetchMyProfile, formatActivity, formatMeanScore,
@@ -103,9 +103,6 @@ describe('подписи и чистые хелперы', () => {
     expect(episodesLabel(3)).toBe('3 серии');
     expect(episodesLabel(12)).toBe('12 серий');
     expect(episodesLabel(21)).toBe('21 серия');
-    expect(clampEpisodes('7')).toBe(7);
-    expect(clampEpisodes(-2)).toBe(0);
-    expect(clampEpisodes('мусор')).toBe(0);
     expect(normalizeScore(8)).toBe(8);
     expect(normalizeScore(0)).toBeNull();
     expect(normalizeScore(11)).toBeNull();
@@ -122,10 +119,10 @@ describe('подписи и чистые хелперы', () => {
       shikimoriId: 1, status: 'watching', episodes: 3, score: 9,
       createdAt: null, updatedAt: null,
     };
-    expect(mergeListPatch({ episodes: 4 }, { episodes: 6, score: null }))
-      .toEqual({ episodes: 6, score: null });
-    expect(applyListPatch(entry, { episodes: 6, score: null }, 1))
-      .toMatchObject({ status: 'watching', episodes: 6, score: null });
+    expect(mergeListPatch({ status: 'watching' }, { score: null }))
+      .toEqual({ status: 'watching', score: null });
+    expect(applyListPatch(entry, { score: null }, 1))
+      .toMatchObject({ status: 'watching', episodes: 3, score: null });
     expect(applyListPatch(null, { status: 'planned' }, 2))
       .toMatchObject({ shikimoriId: 2, status: 'planned', episodes: 0, score: null });
   });
@@ -525,7 +522,7 @@ describe('клиент social API', () => {
     fetchMock.mockResolvedValue(jsonResponse({
       entry: { shikimoriId: 52991, status: 'watching', episodes: 3, score: null },
     }));
-    const entry = await putMyListEntry(52991, { status: 'watching', episodes: 3 });
+    const entry = await putMyListEntry(52991, { status: 'watching' });
     expect(entry?.episodes).toBe(3);
     expect(lastRequest().init.method).toBe('PUT');
 

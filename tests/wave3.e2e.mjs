@@ -213,33 +213,28 @@ try {
     await context.close();
   }
 
-  // Мой список: сохранение не блокирует контролы, нет дубля оценки.
+  // Мой список: прогресс только от плеера, ручного ввода нет.
   {
     listEntry = { shikimoriId: 52991, status: 'completed', episodes: 13, score: 10 };
-    listPuts = []; listDelay = 900;
+    listPuts = []; listDelay = 0;
     const { context, page } = await open('/anime/52991', { width: 1280, height: 900 });
     await page.getByTestId('list-control').waitFor({ timeout: 10000 });
     await page.waitForTimeout(500);
-    const plus = page.getByLabel('Увеличить прогресс на одну серию');
-    // 13 из 28: три быстрых нажатия во время медленного сохранения.
-    await plus.click(); await plus.click(); await plus.click();
-    const during = await page.evaluate(() => ({
-      input: document.querySelector('#list-episodes')?.value,
-      inputDisabled: document.querySelector('#list-episodes')?.disabled,
+    const state = await page.evaluate(() => ({
+      input: document.querySelector('#list-episodes'),
+      plus: document.querySelector('[aria-label="Увеличить прогресс на одну серию"]'),
+      progress: document.querySelector('[data-testid="list-progress"]')?.textContent ?? '',
       removeText: document.querySelector('.list-control-remove')?.textContent?.trim(),
-      notice: document.querySelector('.list-control-notice')?.textContent ?? '',
     }));
-    check('list stepper optimistic during save', during.input === '16', JSON.stringify(during));
-    check('list controls not blocked during save', during.inputDisabled === false, JSON.stringify(during));
-    check('remove button label stable during save', during.removeText === 'Удалить из списка', during.removeText);
-    await page.waitForFunction(() => document.querySelector('.list-control-notice')?.textContent?.includes('Сохранено'), null, { timeout: 10000 });
-    check('list saves coalesced', listPuts.length <= 2 && listEntry.episodes === 16,
-      `puts=${JSON.stringify(listPuts)} entry=${JSON.stringify(listEntry)}`);
+    check('manual episodes input absent', state.input === null && state.plus === null,
+      JSON.stringify(state));
+    check('player progress is read-only', state.progress.includes('13')
+      && state.progress.includes('85%'), state.progress);
+    check('remove button label stable', state.removeText === 'Удалить из списка', state.removeText);
     const bodyText = await page.getByTestId('list-control').innerText();
     check('no duplicate score line', !bodyText.includes('Оценка: 10/10'), bodyText.replace(/\n/g, ' | '));
     if (SHOTS) await page.getByTestId('list-control').screenshot({ path: join(SHOTS, 'list-1280-dark.png') });
     await context.close();
-    listDelay = 0;
   }
 
   // Комментарии: родитель выше ответа, новый корень сверху.
