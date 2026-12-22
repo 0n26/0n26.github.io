@@ -6,7 +6,7 @@
 // меняется, кроме переиспользования её чистых функций записи релиза.
 
 import { execFileSync } from 'node:child_process';
-import { decideAccumulation } from './release-accumulation.mjs';
+import { decideAccumulation, recalculateCandidate } from './release-accumulation.mjs';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { collectChanges, latestBase } from './release-shadow.mjs';
@@ -32,7 +32,7 @@ export function assertSha(sha, name = 'SHA') {
  * snapshot и тот же idempotencyKey — повторный триггер того же
  * накопления не плодит второй релиз.
  */
-export function freezeAccumulation({ baseTag, frozenSha, changes, now, stageReady = false }) {
+export function freezeAccumulation({ baseTag, frozenSha, changes, now, stageReady = false, reservedVersions = [] }) {
   assertSha(frozenSha, 'frozen SHA');
   if (!/^v\d+\.\d+\.\d+$/.test(baseTag ?? '')) {
     throw new Error(`Некорректный базовый тег: ${baseTag}`);
@@ -50,11 +50,21 @@ export function freezeAccumulation({ baseTag, frozenSha, changes, now, stageRead
   if (!decision.wouldRelease) {
     throw new Error(`Заморозка невозможна: триггер не сработал (${decision.holdReason}).`);
   }
+  // Резерв hotfix/отката: кандидат не обещает занятый номер, пересчёт
+  // явный и остаётся в ledger (0N2-290).
+  const recalculated = recalculateCandidate({
+    baseVersion: decision.baseVersion,
+    maxImpact: decision.maxImpact,
+    reservedVersions,
+  });
   return {
     state: 'frozen',
     baseTag,
     baseVersion: decision.baseVersion,
-    candidate: decision.candidate,
+    candidate: recalculated.candidate,
+    previousCandidate: recalculated.previousCandidate,
+    reservedVersions: recalculated.reserved,
+    candidateExplanation: recalculated.explanation,
     maxImpact: decision.maxImpact,
     trigger: decision.trigger,
     triggers: decision.triggers,
@@ -74,7 +84,7 @@ export function freezeAccumulation({ baseTag, frozenSha, changes, now, stageRead
       mergedAt: change.mergedAt,
     })),
     nextAccumulationFrom: frozenSha,
-    idempotencyKey: `${baseTag}..${frozenSha}->v${decision.candidate}`,
+    idempotencyKey: `${baseTag}..${frozenSha}->v${recalculated.candidate}`,
   };
 }
 
@@ -108,7 +118,7 @@ export function tagSourceSha(tag) {
  * коммиты базы..frozenSha. Frozen SHA обязан быть предком или равен
  * HEAD проверяемого дерева, иначе набор не соответствует коду.
  */
-export function freezeFromGit({ frozenSha, baseTag = null, now, stageReady = false }) {
+export function freezeFromGit({ frozenSha, baseTag = null, now, stageReady = false, reservedVersions = null }) {
   assertSha(frozenSha, 'frozen SHA');
   const resolved = git('rev-parse', `${frozenSha}^{commit}`);
   if (resolved !== frozenSha) throw new Error(`Frozen SHA не коммит: ${frozenSha}`);
@@ -117,7 +127,12 @@ export function freezeFromGit({ frozenSha, baseTag = null, now, stageReady = fal
     : latestBase(frozenSha);
   git('merge-base', '--is-ancestor', base.source, frozenSha);
   const changes = collectChanges(base.source, frozenSha);
-  return freezeAccumulation({ baseTag: base.tag, frozenSha, changes, now, stageReady });
+  const reserved = reservedVersions ?? git('tag', '--list', 'v[0-9]*.[0-9]*.[0-9]*')
+    .split('\n').filter(Boolean).map((tag) => tag.slice(1))
+    .filter((version) => compareVersions(version, base.tag.slice(1)) > 0);
+  return freezeAccumulation({
+    baseTag: base.tag, frozenSha, changes, now, stageReady, reservedVersions: reserved,
+  });
 }
 
 // --- Машина состояний, очередь и ledger (0N2-276) ---

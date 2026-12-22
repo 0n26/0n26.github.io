@@ -82,3 +82,45 @@ export function decideAccumulation({ baseVersion, changes, now, stageReady = fal
     changes: sorted.map(({ mergedMs, ...change }) => change),
   };
 }
+
+function compareVersionValues(a, b) {
+  const pa = a.split('.').map(Number);
+  const pb = b.split('.').map(Number);
+  for (let i = 0; i < 3; i += 1) if (pa[i] !== pb[i]) return pa[i] - pb[i];
+  return 0;
+}
+
+/**
+ * Кандидат с резервом номеров (ADR 0025, этап 4): hotfix и откаченный
+ * плохой релиз занимают свой номер навсегда, кандидат накопления не
+ * обещает занятое. Если кандидат не новее максимального резерва, тот
+ * же impact применяется от резерва: patch 2.28.4 при резерве 2.28.4
+ * становится 2.28.5, minor при резерве 2.29.0 — 2.30.0. Пересчёт
+ * явный: previousCandidate и объяснение для ledger и beta-подписи.
+ */
+export function recalculateCandidate({ baseVersion, maxImpact, reservedVersions = [] }) {
+  const candidate = candidateVersion(baseVersion, maxImpact);
+  const reserved = [...new Set(reservedVersions.map((version) => {
+    if (!versionPattern.test(version ?? '')) {
+      throw new Error(`Некорректный резерв номера: ${version}`);
+    }
+    return version;
+  }))].filter((version) => compareVersionValues(version, baseVersion) > 0)
+    .sort(compareVersionValues);
+  if (!candidate || !reserved.length
+    || compareVersionValues(candidate, reserved.at(-1)) > 0) {
+    return {
+      candidate, previousCandidate: null, reserved,
+      explanation: reserved.length
+        ? `резерв ${reserved.join(', ')} кандидата ${candidate ?? 'нет'} не задевает`
+        : 'резерва номеров нет',
+    };
+  }
+  const recalculated = candidateVersion(reserved.at(-1), maxImpact);
+  return {
+    candidate: recalculated,
+    previousCandidate: candidate,
+    reserved,
+    explanation: `номер ${reserved.at(-1)} занят hotfix/откатом, кандидат пересчитан ${candidate} -> ${recalculated}`,
+  };
+}

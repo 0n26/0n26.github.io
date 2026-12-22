@@ -110,3 +110,21 @@ export function hotfixFromGit({ productionTag, fixSha, now, reason, mainRef = 'o
 }
 
 export { compareVersions };
+
+/**
+ * Резерв номеров из тегов: любой тег новее базы накопления занимает
+ * свой номер, даже если его коммит не предок main (hotfix-ветка) или
+ * релиз откачен. Тег базы и старше резервом не являются.
+ */
+export function reservedVersionsFromTags(tags, baseVersion) {
+  assertVersion(baseVersion, 'базовая версия');
+  return tags.filter((tag) => tagPattern.test(tag ?? ''))
+    .map((tag) => tag.slice(1))
+    .filter((version) => compareVersions(version, baseVersion) > 0)
+    .sort(compareVersions);
+}
+
+export function reservedVersionsFromGit(baseVersion) {
+  const tags = git('tag', '--list', 'v[0-9]*.[0-9]*.[0-9]*').split('\n').filter(Boolean);
+  return reservedVersionsFromTags(tags, baseVersion);
+}
