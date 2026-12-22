@@ -1,5 +1,5 @@
 import {
-  SOURCE_LABELS, statusLabel, titleAltName, titleName, typeLabel,
+  statusLabel, titleAltName, titleName, typeLabel, visibleDubLabels,
   type CanonicalTitle,
 } from '../app/catalog';
 import { animePath } from '../app/router';
@@ -36,11 +36,9 @@ export function TitleCard({ title, priority = false }: { title: CanonicalTitle; 
     typeLabel(title.type),
     statusLabel(title.status),
   ].filter(Boolean).join(' · ');
-  // Озвучка, названная именем источника, бейджем не показывается: откуда
-  // данные, в каталоге не видно. Остальные озвучки остаются.
-  const sourceNames = new Set(Object.values(SOURCE_LABELS).map((s) => s.toLowerCase()));
-  const dubs = [...new Set(title.releases.map((r) => r.dubLabel).filter(Boolean))]
-    .filter((dub) => !sourceNames.has((dub as string).trim().toLowerCase())) as string[];
+  // Озвучка, названная внутренним именем, бейджем не показывается:
+  // фильтрация общая с расписанием (visibleDubLabels).
+  const dubs = visibleDubLabels(title.releases);
   return (
     <a className="title-card" href={animePath(title.shikimoriId)}>
       <span className="poster">

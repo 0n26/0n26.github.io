@@ -738,6 +738,26 @@ export function sourceLabel(source: string): string {
   return SOURCE_LABELS[source] ?? source;
 }
 
+/**
+ * Озвучки для карточек участников: без пустых, без дублей и без внутренних
+ * названий (подписи и id из SOURCE_LABELS выше). Одна фильтрация на
+ * каталог и расписание.
+ */
+export function visibleDubLabels(
+  releases: readonly { dubLabel: string | null }[],
+): string[] {
+  const seen = new Set<string>();
+  return releases.flatMap(({ dubLabel }) => {
+    const dub = dubLabel?.trim().replace(/\s+/g, ' ') ?? '';
+    const key = dub.toLowerCase();
+    if (!dub || seen.has(key)
+      || /^(aniliberty|anime(vost|lib|go)|yummy(anime)?)$/
+        .test(key.replace(/[^a-z0-9]/g, ''))) return [];
+    seen.add(key);
+    return [dub];
+  });
+}
+
 const TYPE_LABELS: Record<string, string> = {
   tv: 'TV', movie: 'Фильм', ova: 'OVA', ona: 'ONA', special: 'Спешл',
   tv_special: 'TV-спешл', cm: 'CM', pv: 'PV', music: 'Музыка',
