@@ -14,6 +14,7 @@ import {
   catalogCacheStatusLabel, catalogSnapshotStore, syncCatalogSnapshot,
   type CatalogCacheStatus, type CatalogSnapshotData,
 } from '../app/catalog-cache';
+import { catalogFirstRowCount } from '../app/catalog-pagination';
 import { LIST_STATUS_LABELS } from '../app/list-entry';
 import {
   buildHiddenFeedbackItems, buildRecommendations, deleteRecommendationFeedback,
@@ -27,7 +28,7 @@ import {
   type RecommendationShelf, type RecommendationSignals,
   type RecommendationsView,
 } from '../app/recommendations';
-import { ErrorState, LoginRequired, SkeletonGrid, isUnauthorized } from '../ui/States';
+import { ErrorState, LoginRequired, isUnauthorized } from '../ui/States';
 import { TitleCard } from '../ui/TitleCard';
 
 const SHELF_SUBTITLES: Record<RecommendationShelf['id'], string> = {
@@ -75,9 +76,11 @@ function ThumbsDownIcon() {
   );
 }
 
-function RecommendationCard({ item, busy, onFeedback }: {
+function RecommendationCard({ item, busy, priority, onFeedback }: {
   item: RecommendationItem;
   busy: boolean;
+  /** Постер первого видимого ряда: eager + fetchpriority, остальные lazy. */
+  priority: boolean;
   onFeedback: (item: RecommendationItem, kind: FeedbackKind) => void;
 }) {
   const name = recommendationTitleName(item.title);
@@ -87,7 +90,7 @@ function RecommendationCard({ item, busy, onFeedback }: {
       data-testid="recommendation-card"
       data-shikimori-id={item.title.shikimoriId}
     >
-      <TitleCard title={item.title} />
+      <TitleCard title={item.title} priority={priority} />
       {/* Компактные действия поверх постера: всегда видимы, 44px,
           surface + border-strong читаются на любом постере. */}
       <div className="recommendation-actions">
@@ -121,9 +124,10 @@ function RecommendationCard({ item, busy, onFeedback }: {
   );
 }
 
-function HiddenCard({ item, busy, onReturn, onSwitchKind }: {
+function HiddenCard({ item, busy, priority, onReturn, onSwitchKind }: {
   item: HiddenFeedbackItem;
   busy: boolean;
+  priority: boolean;
   onReturn: (item: HiddenFeedbackItem) => void;
   onSwitchKind: (item: HiddenFeedbackItem) => void;
 }) {
@@ -139,7 +143,7 @@ function HiddenCard({ item, busy, onReturn, onSwitchKind }: {
       data-kind={feedback.kind}
     >
       {title ? (
-        <TitleCard title={title} />
+        <TitleCard title={title} priority={priority} />
       ) : (
         <div className="hidden-feedback-unavailable" data-testid="hidden-feedback-unavailable">
           <span className="hidden-feedback-unavailable-poster" aria-hidden="true">?</span>
@@ -201,6 +205,28 @@ function HiddenCard({ item, busy, onReturn, onSwitchKind }: {
   );
 }
 
+/**
+ * Скелетон той же геометрии, что карточка рекомендации: постер 2:3,
+ * название в две строки, альтернативное имя, мета, бейджи и причина.
+ * Загрузка не сдвигает сетку, когда карточки появятся.
+ */
+function RecommendationsSkeleton() {
+  return (
+    <div className="poster-grid" aria-hidden="true" data-testid="recommendations-skeleton">
+      {Array.from({ length: 12 }, (_, i) => (
+        <div className="recommendation-card" key={i}>
+          <div className="poster skeleton-poster" />
+          <div className="skeleton-line recommendations-skeleton-name" />
+          <div className="skeleton-line short" />
+          <div className="skeleton-line" />
+          <div className="skeleton-line short" />
+          <div className="skeleton-line recommendations-skeleton-reason" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function RecommendationsPage() {
   const [snapshot, setSnapshot] = useState<CatalogSnapshotData | null>(null);
   const [cacheStatus, setCacheStatus] = useState<CatalogCacheStatus>(
@@ -217,8 +243,16 @@ export function RecommendationsPage() {
   ));
   const [hiddenFilter, setHiddenFilter] = useState<HiddenFeedbackFilter>('all');
   const [hiddenVisible, setHiddenVisible] = useState(HIDDEN_PAGE_SIZE);
+  // Приоритет постеров только первого видимого ряда, остальные lazy.
+  const [firstRowCount, setFirstRowCount] = useState(
+    () => catalogFirstRowCount(window.innerWidth),
+  );
   const hasSession = Boolean(getSession());
   const noticeTimer = useRef(0);
+  /** Дедлайн автозакрытия тоста и остаток при паузе hover/focus. */
+  const noticeEndsAt = useRef(0);
+  const noticeRemaining = useRef(0);
+  const noticePaused = useRef(false);
   const noticeSeq = useRef(0);
   const signalsRef = useRef<RecommendationSignals | null>(null);
   signalsRef.current = signals;
@@ -267,6 +301,12 @@ export function RecommendationsPage() {
 
   useEffect(() => () => window.clearTimeout(noticeTimer.current), []);
 
+  useEffect(() => {
+    const onResize = () => setFirstRowCount(catalogFirstRowCount(window.innerWidth));
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
   // Вид в адресе (?view=hidden): Back/Forward синхронизируют сегмент.
   useEffect(() => {
     const onPop = () => setView(parseRecommendationsView(
@@ -311,22 +351,47 @@ export function RecommendationsPage() {
     setHiddenVisible(HIDDEN_PAGE_SIZE);
   };
 
+  const scheduleNoticeDismiss = (noticeId: number, delay: number) => {
+    window.clearTimeout(noticeTimer.current);
+    noticeRemaining.current = delay;
+    noticeEndsAt.current = Date.now() + delay;
+    noticeTimer.current = window.setTimeout(() => {
+      setNotice((prev) => (prev?.id === noticeId ? null : prev));
+    }, delay);
+  };
+
   const showNotice = (next: Notice | null) => {
     window.clearTimeout(noticeTimer.current);
+    noticePaused.current = false;
     setNotice(next);
-    if (next?.state === 'done') {
-      noticeTimer.current = window.setTimeout(() => {
-        setNotice((prev) => (prev?.id === next.id ? null : prev));
-      }, 12_000);
-    }
+    if (next?.state === 'done') scheduleNoticeDismiss(next.id, 12_000);
   };
 
   const finishNotice = (noticeId: number) => {
     setNotice((prev) => (prev?.id === noticeId ? { ...prev, state: 'done' } : prev));
+    if (!noticePaused.current) scheduleNoticeDismiss(noticeId, 12_000);
+    else noticeRemaining.current = 12_000;
+  };
+
+  // Пауза автозакрытия, пока тост под курсором или в фокусе: прочитать
+  // и нажать «Отменить» можно без гонки с таймером. Остаток сохраняется,
+  // а не начинается заново.
+  const pauseNotice = () => {
+    if (noticePaused.current) return;
+    noticePaused.current = true;
+    noticeRemaining.current = Math.max(0, noticeEndsAt.current - Date.now());
     window.clearTimeout(noticeTimer.current);
-    noticeTimer.current = window.setTimeout(() => {
-      setNotice((prev) => (prev?.id === noticeId ? null : prev));
-    }, 12_000);
+  };
+
+  const resumeNotice = () => {
+    if (!noticePaused.current) return;
+    noticePaused.current = false;
+    setNotice((prev) => {
+      if (prev?.state === 'done') {
+        scheduleNoticeDismiss(prev.id, Math.max(noticeRemaining.current, 1_500));
+      }
+      return prev;
+    });
   };
 
   const setBusy = (shikimoriId: number, busy: boolean) => {
@@ -599,7 +664,7 @@ export function RecommendationsPage() {
       ) : !loaded ? (
         <div aria-busy="true" data-testid="recommendations-loading">
           <p className="muted" role="status">Собираем рекомендации…</p>
-          <SkeletonGrid />
+          <RecommendationsSkeleton />
         </div>
       ) : view === 'hidden' ? (
         <section aria-label="Скрытые тайтлы" data-testid="hidden-feedback">
@@ -657,11 +722,12 @@ export function RecommendationsPage() {
           ) : (
             <>
               <div className="poster-grid">
-                {shownHidden.map((item) => (
+                {shownHidden.map((item, index) => (
                   <HiddenCard
                     key={item.feedback.shikimoriId}
                     item={item}
                     busy={busyIds.has(item.feedback.shikimoriId)}
+                    priority={index < firstRowCount}
                     onReturn={onReturn}
                     onSwitchKind={onSwitchKind}
                   />
@@ -745,11 +811,12 @@ export function RecommendationsPage() {
                 );
               })() : (
                 <div className="poster-grid">
-                  {shelf.items.map((item) => (
+                  {shelf.items.map((item, index) => (
                     <RecommendationCard
                       key={item.title.shikimoriId}
                       item={item}
                       busy={busyIds.has(item.title.shikimoriId)}
+                      priority={shelf.id === 'personal' && index < firstRowCount}
                       onFeedback={onFeedback}
                     />
                   ))}
@@ -765,6 +832,14 @@ export function RecommendationsPage() {
           className="recommendations-notice"
           role="status"
           data-testid="recommendations-notice"
+          onMouseEnter={pauseNotice}
+          onMouseLeave={resumeNotice}
+          onFocus={pauseNotice}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              resumeNotice();
+            }
+          }}
         >
           <span className="recommendations-notice-text">{notice.message}</span>
           <button
