@@ -611,8 +611,24 @@ a:hover { color: var(--accent-hover); }
 }
 .player-block { max-width: 960px; }
 .player-frame {
+  /* Высота нижнего контрольного бара с отступом: слои поверх видео
+     (AniSkip, уведомление, ошибка) отталкиваются от неё и не перекрывают
+     контролы. Узкий экран: бар двухрядный, clearance больше. */
+  --player-controls-clearance: 64px;
   position: relative; aspect-ratio: 16 / 9; width: 100%;
   background: #000; border-radius: 16px; overflow: hidden; border: 1px solid var(--border);
+}
+@media (max-width: 680px) {
+  .player-frame { --player-controls-clearance: 90px; }
+}
+/* Landscape телефона: кадр не выше видимой высоты, иначе плеер шире
+   экрана по высоте и контролы уезжают под сгиб. dvh учитывает хром
+   мобильного браузера. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .player-frame {
+    width: min(100%, calc((100dvh - 12px) * 16 / 9));
+    margin-inline: auto;
+  }
 }
 .player-frame > * { width: 100%; height: 100%; }
 /* Скин Video.js: публичные CSS-переменные пакета + контролы до старта,
@@ -714,16 +730,20 @@ a:hover { color: var(--accent-hover); }
 .player-episode-item[aria-checked="true"] {
   background: var(--accent); color: var(--on-accent);
 }
+/* Слои поверх видео живут в полосе между заголовком и контрольным баром
+   и отталкиваются от --player-controls-clearance: ни AniSkip, ни
+   уведомление, ни ошибка контролы не перекрывают. */
 .player-loading-badge, .player-notice-badge {
-  position: absolute; z-index: 20; left: 12px; margin: 0; pointer-events: none;
+  position: absolute; z-index: 26; left: 12px; margin: 0; pointer-events: none;
   background: rgba(10, 10, 16, .78); color: #fff; font-size: 13px; font-weight: 650;
   padding: 5px 12px; border-radius: 999px; width: auto; height: auto;
   max-width: calc(100% - 24px);
 }
-/* AniSkip: кнопка пропуска поверх контролов, пока секунда внутри
-   опенинга/эндинга; справа над контрольным баром, как в стримингах. */
+/* AniSkip: кнопка пропуска, пока секунда внутри опенинга/эндинга; справа
+   над контрольным баром, как в стримингах. */
 .player-skip-button {
-  position: absolute; z-index: 35; right: 16px; bottom: 84px;
+  position: absolute; z-index: 35; right: 16px;
+  bottom: calc(var(--player-controls-clearance) + 12px);
   background: rgba(10, 10, 16, .82); color: #fff; border: 1px solid rgba(255,255,255,.55);
   font: inherit; font-size: 14px; font-weight: 700; line-height: 1;
   padding: 12px 18px; border-radius: 10px; cursor: pointer; width: auto; height: auto;
@@ -733,12 +753,11 @@ a:hover { color: var(--accent-hover); }
 }
 .player-skip-button:hover { background: var(--accent); color: var(--on-accent); border-color: transparent; }
 .player-skip-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-@media (max-width: 640px) {
-  .player-skip-button { right: 10px; bottom: 76px; padding: 10px 14px; font-size: 13px; }
-}
+.player-skip-label-short { display: none; }
 .player-loading-badge { top: 52px; }
 .player-notice-badge {
-  bottom: 76px; pointer-events: auto; cursor: pointer; border: 0;
+  bottom: calc(var(--player-controls-clearance) + 12px);
+  pointer-events: auto; cursor: pointer; border: 0;
   display: inline-flex; align-items: center; gap: 8px; font: inherit;
   font-size: 13px; font-weight: 650; text-align: left;
   min-width: 44px; min-height: 44px; padding: 10px 14px;
@@ -746,28 +765,149 @@ a:hover { color: var(--accent-hover); }
 .player-notice-badge:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .player-notice-close { opacity: .75; font-size: 15px; line-height: 1; }
 .player-error {
-  position: absolute; z-index: 15; inset: 0 0 64px;
+  position: absolute; z-index: 24;
+  inset: 0 0 var(--player-controls-clearance);
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 14px; padding: 20px; text-align: center; color: #fff;
   background: rgba(10, 10, 16, .82); pointer-events: none;
 }
 .player-error p { margin: 0; max-width: 520px; }
 .player-error-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
-.player-error-actions .btn { pointer-events: auto; }
+.player-error-actions .btn { pointer-events: auto; min-height: 44px; }
 .player-has-error .video-controls-center { display: none; }
+.player-has-error .media-title { visibility: hidden; }
 .player-inline-btn { min-height: 44px; min-width: 44px; padding: 8px 14px; }
 .player-hint { margin: 8px 0 0; }
+.player-hint-mobile { display: none; }
+/* Подсказка под плеером следует за указателем: сенсорному экрану жесты,
+   мыши и клавиатуре клавиши. */
+@media (pointer: coarse) {
+  .player-hint-desktop { display: none; }
+  .player-hint-mobile { display: inline; }
+}
 @media (max-width: 1100px) {
   .player-episodes-count { display: none; }
   .player-menu-button-label { max-width: 90px; }
 }
 @media (max-width: 640px) {
   .player-frame { border-radius: 12px; }
-  .player-menu-button-label { max-width: 22vw; }
-  .player-voice-label { display: none; }
-  .video-controls-current-time-value { display: none; }
   .player-episode-grid { grid-template-columns: repeat(5, min(56px, calc((100vw - 64px) / 5))); }
-  .player-hint { display: none; }
+}
+/* Пункты настроек, которые на широком экране живут кнопками верхнего
+   ряда, и мобильная кнопка полного экрана нижнего ряда: видны только
+   в узкой раскладке контейнера плеера ниже. */
+.player-menu-mobile-only { display: none !important; }
+.player-skin .player-fullscreen-mobile { display: none; }
+.player-settings-toggle { white-space: normal; }
+.player-menu-item-icon {
+  width: 18px; height: 18px; flex: none;
+}
+.player-skin .player-menu-mobile-only { justify-content: flex-start; }
+.player-skin .player-menu-mobile-only .media-menu-checkbox-item-indicator {
+  margin-left: auto;
+}
+/* Узкий плеер (контейнер скина уже 56rem: телефон, планшет и landscape
+   телефона, где однорядный бар сжимал слайдер почти в ноль):
+   контрольный бар двухрядный. Первая строка: текущее время, слайдер на
+   всю ширину, оставшееся время. Вторая: play, подписанная озвучка,
+   серии, настройки, полный экран. Верхнего ряда нет: заголовок занимает
+   верх кадра целиком, а действия верхнего ряда переехали в настройки.
+   Громкость и субтитры кнопками не показываются: звук на телефоне
+   аппаратный и пунктом «Без звука» в настройках, субтитры там же. */
+@container media-root (width < 56rem) {
+  .player-skin .video-controls-secondary { display: none; }
+  .player-skin .media-title {
+    padding-inline: 14px; padding-top: 10px;
+    font-size: 15px; line-height: 1.35;
+  }
+  /* Кнопка пропуска на узком кадре поднимается к заголовку: текст
+     заголовка уступает ей место справа, а не уходит под неё. */
+  .player-skin:has(.player-skip-button) .media-title { padding-right: 136px; }
+  .player-skin .video-controls-primary {
+    flex-wrap: wrap; align-items: center;
+    column-gap: 2px; row-gap: 0;
+    padding: 2px 6px 4px; border-radius: 20px;
+  }
+  .player-skin .player-time-group {
+    order: -1; flex: 1 1 100%; min-width: 0; min-height: 32px;
+    padding-inline: 6px; gap: 10px;
+  }
+  .player-skin .media-time-slider { flex: 1 1 auto; min-width: 0; min-height: 32px; }
+  .player-skin .video-controls-current-time-value,
+  .player-skin .video-controls-remaining-time-value {
+    display: block; min-width: 40px; text-align: center;
+    font-size: 13px; font-variant-numeric: tabular-nums;
+  }
+  .player-skin .video-controls-volume-button,
+  .player-skin .video-controls-captions-button { display: none; }
+  /* Кнопки ряда уже 44 по ширине при высоте 44: иначе на 320 подписи
+     озвучки и серии не остаётся места. */
+  .player-skin .media-button { min-width: 40px; }
+  .player-skin .player-play-button { order: 0; }
+  .player-skin .player-voice-button {
+    order: 1; flex: 1 1 0; min-width: 0; justify-content: flex-start;
+    padding-inline: 6px;
+  }
+  .player-skin .player-voice-label { display: block; max-width: none; }
+  .player-skin .player-episodes-button {
+    order: 2; flex: none; min-width: 0; padding-inline: 6px;
+  }
+  .player-skin .player-episodes-button .player-menu-button-label { max-width: none; }
+  .player-skin .media-settings-menu-trigger { order: 3; }
+  .player-skin .player-fullscreen-mobile { order: 4; display: grid; }
+  .player-menu-mobile-only { display: flex !important; }
+  .player-skin .player-menu-popup {
+    --player-menu-max-height: min(78dvh, 420px, var(--media-menu-available-height, 78dvh));
+  }
+  /* Слои в полосе между заголовком и двухрядным баром. */
+  .player-skip-button {
+    right: 10px; bottom: 98px;
+    padding: 10px 14px; font-size: 13px;
+  }
+  .player-skip-label-full { display: none; }
+  .player-skip-label-short { display: inline; }
+  .player-notice-badge {
+    left: 10px; top: 40px; bottom: auto;
+    min-height: 36px; padding: 7px 12px;
+    max-width: calc(100% - 20px);
+  }
+  .player-loading-badge {
+    left: auto; right: 10px; top: 40px;
+    min-height: 36px; display: inline-flex; align-items: center;
+  }
+  .player-error {
+    inset: 34px 0 90px;
+    flex-direction: row; flex-wrap: wrap;
+    gap: 8px 14px; padding: 8px 14px;
+  }
+  .player-error-hint { display: none; }
+  .player-hold-rate-badge { top: 40px; }
+}
+/* Скин ниже 32rem держит primary абсолютной пилюлей, от 32 до 56rem
+   content уже нижний бар: там обёртка прозрачная, а primary обычный
+   блок внутри неё, автоскрытие content работает как в скине. */
+@container media-root (width < 32rem) {
+  .player-skin .video-controls-primary {
+    inset-inline: 8px; bottom: 8px;
+  }
+}
+@container media-root (32rem <= width < 56rem) {
+  .player-skin .video-controls-content {
+    inset-inline: 8px; bottom: 8px; padding: 0;
+    background: transparent; box-shadow: none;
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+    border-radius: 0;
+  }
+  .player-skin .video-controls-content:after { display: none; }
+  .player-skin .video-controls-primary {
+    position: relative; inset: auto; width: 100%;
+    background-color: var(--media-popover);
+    color: var(--media-popover-foreground);
+    box-shadow: 0 0 0 1px var(--media-surface-border, var(--media-border)),
+      var(--media-shadow-surface);
+    -webkit-backdrop-filter: var(--media-backdrop-filter-surface);
+    backdrop-filter: var(--media-backdrop-filter-surface);
+  }
 }
 /* Fullscreen — Container плеера Video.js со всеми контролами и меню. */
 .player-skin:fullscreen { border-radius: 0; }
@@ -2729,7 +2869,7 @@ button.character-card:hover { border-color: var(--accent); transform: translateY
 }
 .player-skin:fullscreen .player-skip-button {
   right: calc(16px + env(safe-area-inset-right, 0px));
-  bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(var(--player-controls-clearance) + 12px + env(safe-area-inset-bottom, 0px));
 }
 /* PWA safe-area (docs/mobile-pwa.md): viewport-fit=cover, оболочка не
    уезжает под чёлку и боковые вырезы в альбомной ориентации. */

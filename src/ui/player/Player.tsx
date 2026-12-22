@@ -38,7 +38,9 @@ import {
   clearEpisodeSeconds, episodeSecondsFor, formatTime, readWatchPosition,
   saveWatchPosition,
 } from '../../app/positions';
-import { loadPlayerSettings } from '../../app/settings';
+import {
+  loadPlayerSettings, savePlayerSettings, type PlayerSettings,
+} from '../../app/settings';
 import { maybeDropCheck } from '../../app/economy';
 import { episodeForVoice, nextFallback, playableStreams } from './streams';
 import {
@@ -123,9 +125,17 @@ export function Player({
     const timer = window.setTimeout(() => setNotice(null), NOTICE_TIMEOUT_MS);
     return () => window.clearTimeout(timer);
   }, [notice, noticeHeld, phase]);
-  // Настройки профиля (settings.ts) читаются один раз при открытии тайтла:
-  // Anime4K и скорость по умолчанию, дальше участник меняет их в плеере.
-  const [playerSettings] = useState(loadPlayerSettings);
+  // Настройки профиля (settings.ts) читаются при открытии тайтла: Anime4K
+  // и скорость по умолчанию, автопропуск и автопереход. Автопропуск и
+  // автопереход меняются прямо в настройках плеера и пишутся в тот же
+  // anhub.settings, что правит профиль; ref нужен обработчикам ended и
+  // предзагрузки, которые живут дольше одного рендера.
+  const [playerSettings, setPlayerSettings] = useState(loadPlayerSettings);
+  const playerSettingsRef = useRef(playerSettings);
+  playerSettingsRef.current = playerSettings;
+  const updatePlayerSettings = (patch: Partial<PlayerSettings>) => {
+    setPlayerSettings(savePlayerSettings(patch));
+  };
   const [enhanced, setEnhanced] = useState(playerSettings.anime4kDefault);
   const rateRef = useRef<number>(playerSettings.defaultRate);
   // PiP с Anime4K: Document PiP с зеркалом канваса, где браузер даёт;
@@ -545,8 +555,8 @@ export function Player({
    * не тянем; позиция и текущее воспроизведение не затрагиваются.
    */
   const prefetchNextEpisode = () => {
-    // Автопереход выключен в профиле: следующую серию заранее не тянем.
-    if (!playerSettings.autoNextEpisode) return;
+    // Автопереход выключен: следующую серию заранее не тянем.
+    if (!playerSettingsRef.current.autoNextEpisode) return;
     const video = videoRef.current;
     const voiceIdNow = voiceRef.current;
     if (!video || !voiceIdNow) return;
@@ -641,7 +651,7 @@ export function Player({
       maybeDropCheck(shikimoriId, episodeRef.current);
       clearEpisodeSeconds(shikimoriId, episodeRef.current);
       const next = episodesRef.current?.find((e) => e.number > episodeRef.current);
-      if (next && !playerSettings.autoNextEpisode) {
+      if (next && !playerSettingsRef.current.autoNextEpisode) {
         // Ручной переход кнопкой и меню серий остаётся доступен.
         setNotice(
           `Серия ${episodeRef.current} закончилась. Автопереход выключен: `
@@ -985,12 +995,16 @@ export function Player({
                 streams={streams}
                 stream={stream}
                 enhanced={enhanced}
+                autoSkip={playerSettings.autoSkip}
+                autoNextEpisode={playerSettings.autoNextEpisode}
                 pipActive={pipMode !== 'none'}
                 onPip={enhanced ? togglePip : null}
                 onVoice={(value) => void switchVoice(value)}
                 onEpisode={(value) => switchEpisode(value)}
                 onQuality={changeQuality}
                 onEnhanced={(value) => { setNotice(null); setEnhanced(value); }}
+                onAutoSkip={(value) => updatePlayerSettings({ autoSkip: value })}
+                onAutoNextEpisode={(value) => updatePlayerSettings({ autoNextEpisode: value })}
                 onPrevEpisode={prevEpisode ? () => switchEpisode(prevEpisode.number) : null}
                 onNextEpisode={nextEpisode ? () => switchEpisode(nextEpisode.number) : null}
               />
@@ -1032,9 +1046,13 @@ export function Player({
                   type="button"
                   className="player-skip-button"
                   data-testid="player-skip"
+                  aria-label={SKIP_LABELS[activeSkip.kind]}
                   onClick={skipActiveSegment}
                 >
-                  {SKIP_LABELS[activeSkip.kind]}
+                  {/* На узком экране подпись короче: полная не помещается
+                      рядом с уведомлением и заголовком кадра 320. */}
+                  <span className="player-skip-label-full">{SKIP_LABELS[activeSkip.kind]}</span>
+                  <span className="player-skip-label-short" aria-hidden="true">Пропустить</span>
                 </button>
               ) : null}
               {holdRate ? (
@@ -1062,7 +1080,7 @@ export function Player({
               {phase === 'error' ? (
                 <div className="player-error" role="alert">
                   <p><strong>Не удалось воспроизвести эту серию.</strong></p>
-                  <p>
+                  <p className="player-error-hint">
                     Попробуйте ещё раз или выберите другую озвучку или серию
                     в меню плеера.
                   </p>
@@ -1097,10 +1115,15 @@ export function Player({
         </p>
       ) : null}
       <p className="muted small player-hint">
-        Клавиши плеера: K — пауза, стрелки — перемотка и громкость, F — полный
-        экран, I — картинка в картинке, &lt; и &gt; — скорость. На телефоне:
-        касание — контролы, двойное касание по краям — перемотка, удержание
-        пальца — скорость 2x.
+        <span className="player-hint-desktop">
+          Клавиши плеера: K: пауза, стрелки: перемотка и громкость, F: полный
+          экран, I: картинка в картинке, &lt; и &gt;: скорость.
+        </span>
+        <span className="player-hint-mobile">
+          Жесты: касание показывает контролы, двойное касание по краям
+          перематывает на 10 секунд, по центру открывает полный экран,
+          удержание пальца включает скорость 2x.
+        </span>
         {(() => {
           const hint = pipHint({ ...pipSupport, enhanced });
           return hint ? ` ${hint}` : '';
