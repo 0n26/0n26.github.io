@@ -7,10 +7,13 @@ import {
   CATALOG_SORT_ITEMS, parseCatalogSort, sortCatalogItems,
 } from '../src/app/catalog-sort';
 import {
-  buildRecommendations, deleteRecommendationFeedback, entryTasteWeight,
-  friendsShelfEmptyState,
-  fetchRecommendationSignals, friendEntryWeight,
-  normalizeRecommendationSignals, putRecommendationFeedback,
+  buildHiddenFeedbackItems, buildRecommendations, deleteRecommendationFeedback,
+  entryTasteWeight, feedbackDateLabel, feedbackKindLabel,
+  filterHiddenFeedbackItems, friendsShelfEmptyState,
+  fetchRecommendationSignals, friendEntryWeight, hiddenFeedbackCounts,
+  normalizeRecommendationSignals, parseRecommendationsView,
+  putRecommendationFeedback, removeFeedbackEntry, rollbackFeedbackDelete,
+  rollbackFeedbackPut, upsertFeedbackEntry,
   type RecommendationSignals,
 } from '../src/app/recommendations';
 import { matchRoute, titleFor } from '../src/app/router';
@@ -279,7 +282,9 @@ describe('recommendations: холодный старт, популярное, н
     const personal = result.shelves[0];
     expect(personal.items).toHaveLength(6);
     for (const item of personal.items) {
-      expect(item.reason).toMatch(/Популярное|Новинка/);
+      // Причина не дублирует бейдж рейтинга и год из меты карточки.
+      expect(item.reason).toMatch(/Высокие оценки|Недавний выход/);
+      expect(item.reason).not.toMatch(/\d/);
     }
     // Страница не пустая и витрины не дублируют друг друга.
     const ids = allIds(result);
@@ -311,11 +316,14 @@ describe('recommendations: холодный старт, популярное, н
     expect(new Set(ids).size).toBe(ids.length);
     const popular = result.shelves.find((shelf) => shelf.id === 'popular')!;
     if (popular.items.length > 0) {
-      expect(popular.items[0].reason).toContain('рейтинг');
+      expect(popular.items[0].reason).toContain('оценки зрителей');
+      expect(popular.items[0].reason).not.toMatch(/\d/);
     }
     const fresh = result.shelves.find((shelf) => shelf.id === 'new')!;
     if (fresh.items.length > 0) {
-      expect(fresh.items[0].reason).toMatch(/Онгоинг|Вышло|Анонс/);
+      expect(fresh.items[0].reason)
+        .toMatch(/Новые серии|Выход ещё впереди|самых свежих/);
+      expect(fresh.items[0].reason).not.toMatch(/\d{4}/);
     }
   });
 });
@@ -408,10 +416,17 @@ describe('recommendations: нормализация сигналов', () => {
         null,
       ],
       feedback: [
-        { shikimoriId: 5, kind: 'hidden' },
-        { shikimoriId: 5, kind: 'not_interested' },
+        {
+          shikimoriId: 5, kind: 'hidden',
+          createdAt: '2026-12-01T10:00:00.000Z', updatedAt: '2026-12-01T10:00:00.000Z',
+        },
+        {
+          shikimoriId: 5, kind: 'not_interested',
+          createdAt: '2026-12-01T10:00:00.000Z', updatedAt: '2026-12-20T12:30:00.000Z',
+        },
         { shikimoriId: 6, kind: 'whatever' },
         { shikimoriId: -1, kind: 'hidden' },
+        { shikimoriId: 7, kind: 'hidden', createdAt: 'мусор', updatedAt: 42 },
       ],
       friends: [
         {
@@ -424,7 +439,14 @@ describe('recommendations: нормализация сигналов', () => {
       ],
     });
     expect(normalized.lists.map((e) => e.shikimoriId)).toEqual([1, 2]);
-    expect(normalized.feedback).toEqual([{ shikimoriId: 5, kind: 'not_interested' }]);
+    expect(normalized.feedback).toEqual([
+      {
+        shikimoriId: 5, kind: 'not_interested',
+        createdAt: '2026-12-01T10:00:00.000Z', updatedAt: '2026-12-20T12:30:00.000Z',
+      },
+      // Мусорные даты не выдумываются: запись жива, дат нет.
+      { shikimoriId: 7, kind: 'hidden', createdAt: null, updatedAt: null },
+    ]);
     expect(normalized.friends).toHaveLength(1);
     expect(normalized.friends[0].username).toBe('anna2');
     expect(normalized.friends[0].avatarUrl).toBeNull();
@@ -481,10 +503,25 @@ describe('recommendations: API-клиент', () => {
     expect(JSON.parse(fetchMock.mock.calls[1][1].body))
       .toEqual({ kind: 'not_interested' });
 
+    // Ответ PUT с серверной записью: timestamps не теряются.
+    fetchMock.mockImplementationOnce(() => Promise.resolve(new Response(
+      JSON.stringify({
+        feedback: {
+          shikimoriId: 52991, kind: 'hidden',
+          createdAt: '2026-12-01T10:00:00.000Z', updatedAt: '2026-12-20T10:00:00.000Z',
+        },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    )));
+    await expect(putRecommendationFeedback(52991, 'hidden')).resolves.toEqual({
+      shikimoriId: 52991, kind: 'hidden',
+      createdAt: '2026-12-01T10:00:00.000Z', updatedAt: '2026-12-20T10:00:00.000Z',
+    });
+
     await deleteRecommendationFeedback(52991);
-    expect(new URL(fetchMock.mock.calls[2][0]).pathname)
+    expect(new URL(fetchMock.mock.calls[3][0]).pathname)
       .toBe('/api/me/recommendations/feedback/52991');
-    expect(fetchMock.mock.calls[2][1].method).toBe('DELETE');
+    expect(fetchMock.mock.calls[3][1].method).toBe('DELETE');
   });
 });
 
@@ -569,5 +606,122 @@ describe('friendsShelfEmptyState', () => {
     expect(empty.title).toContain('ничего не смотрят');
     expect(empty.actionLabel).toBe('Найти друзей');
     expect(empty.actionHref).toBe('/members');
+  });
+});
+
+describe('recommendations: вид «Скрытые»', () => {
+  const catalog = [
+    title({ shikimoriId: 1 }),
+    title({ shikimoriId: 2 }),
+    title({ shikimoriId: 3 }),
+  ];
+  const hiddenSignals = signals({
+    lists: [entry(2, 'watching')],
+    feedback: [
+      {
+        shikimoriId: 1, kind: 'hidden',
+        createdAt: '2026-12-01T10:00:00.000Z', updatedAt: '2026-12-10T10:00:00.000Z',
+      },
+      {
+        shikimoriId: 2, kind: 'not_interested',
+        createdAt: '2026-12-02T10:00:00.000Z', updatedAt: '2026-12-20T10:00:00.000Z',
+      },
+      // Тайтла нет в снимке каталога и даты нет: заглушка в конце списка.
+      { shikimoriId: 999, kind: 'hidden', createdAt: null, updatedAt: null },
+      {
+        shikimoriId: 3, kind: 'hidden',
+        createdAt: '2026-12-03T10:00:00.000Z', updatedAt: '2026-12-20T10:00:00.000Z',
+      },
+    ],
+  });
+
+  it('view=hidden только из точного параметра, остальное — подборки', () => {
+    expect(parseRecommendationsView('hidden')).toBe('hidden');
+    expect(parseRecommendationsView(null)).toBe('shelves');
+    expect(parseRecommendationsView('bogus')).toBe('shelves');
+    expect(parseRecommendationsView(undefined)).toBe('shelves');
+  });
+
+  it('сортировка по updatedAt: недавние первыми, без даты в конце, тай-брейк по id', () => {
+    const items = buildHiddenFeedbackItems(catalog, hiddenSignals);
+    expect(items.map((i) => i.feedback.shikimoriId)).toEqual([2, 3, 1, 999]);
+  });
+
+  it('недоступный тайтл — title null, свой список подписан статусом', () => {
+    const items = buildHiddenFeedbackItems(catalog, hiddenSignals);
+    const unavailable = items.find((i) => i.feedback.shikimoriId === 999)!;
+    expect(unavailable.title).toBeNull();
+    expect(unavailable.listStatus).toBeNull();
+    const own = items.find((i) => i.feedback.shikimoriId === 2)!;
+    expect(own.title?.shikimoriId).toBe(2);
+    expect(own.listStatus).toBe('watching');
+    expect(items.find((i) => i.feedback.shikimoriId === 1)!.listStatus).toBeNull();
+  });
+
+  it('счётчики и фильтры по виду реакции', () => {
+    expect(hiddenFeedbackCounts(hiddenSignals.feedback))
+      .toEqual({ all: 4, hidden: 3, notInterested: 1 });
+    const items = buildHiddenFeedbackItems(catalog, hiddenSignals);
+    expect(filterHiddenFeedbackItems(items, 'all')).toHaveLength(4);
+    expect(filterHiddenFeedbackItems(items, 'hidden')
+      .map((i) => i.feedback.shikimoriId)).toEqual([3, 1, 999]);
+    expect(filterHiddenFeedbackItems(items, 'not_interested')
+      .map((i) => i.feedback.shikimoriId)).toEqual([2]);
+  });
+
+  it('бейдж и дата реакции, без даты — null', () => {
+    expect(feedbackKindLabel('hidden')).toBe('Скрыто');
+    expect(feedbackKindLabel('not_interested')).toBe('Не интересно');
+    expect(feedbackDateLabel({
+      shikimoriId: 1, kind: 'hidden', updatedAt: '2026-12-20T10:00:00.000Z',
+    })).toContain('2026');
+    expect(feedbackDateLabel({ shikimoriId: 1, kind: 'hidden', updatedAt: null }))
+      .toBeNull();
+    expect(feedbackDateLabel({ shikimoriId: 1, kind: 'hidden', updatedAt: 'мусор' }))
+      .toBeNull();
+  });
+});
+
+describe('recommendations: оптимистичный feedback по id', () => {
+  const base = [
+    { shikimoriId: 1, kind: 'hidden' as const, updatedAt: '2026-12-01T00:00:00.000Z' },
+    { shikimoriId: 2, kind: 'hidden' as const, updatedAt: '2026-12-02T00:00:00.000Z' },
+  ];
+
+  it('upsert/remove трогают только свой id', () => {
+    const upserted = upsertFeedbackEntry(base, { shikimoriId: 3, kind: 'not_interested' });
+    expect(upserted.map((f) => f.shikimoriId)).toEqual([1, 2, 3]);
+    const switched = upsertFeedbackEntry(base, { shikimoriId: 1, kind: 'not_interested' });
+    expect(switched.find((f) => f.shikimoriId === 1)?.kind).toBe('not_interested');
+    expect(switched.find((f) => f.shikimoriId === 2)).toEqual(base[1]);
+    expect(removeFeedbackEntry(base, 1).map((f) => f.shikimoriId)).toEqual([2]);
+  });
+
+  it('откат PUT не затирает параллельную реакцию другого тайтла', () => {
+    // Оптимистично скрыли 3, параллельно успели скрыть 4; PUT тройки упал.
+    const optimistic = upsertFeedbackEntry(base, { shikimoriId: 3, kind: 'hidden' });
+    const parallel = upsertFeedbackEntry(optimistic, { shikimoriId: 4, kind: 'hidden' });
+    const rolledBack = rollbackFeedbackPut(parallel, 3, 'hidden', null);
+    expect(rolledBack.map((f) => f.shikimoriId)).toEqual([1, 2, 4]);
+  });
+
+  it('откат PUT возвращает прежний вид и не трогает более позднюю смену вида', () => {
+    const switched = upsertFeedbackEntry(base, { shikimoriId: 1, kind: 'not_interested' });
+    const rolledBack = rollbackFeedbackPut(switched, 1, 'not_interested', base[0]);
+    expect(rolledBack.find((f) => f.shikimoriId === 1)).toEqual(base[0]);
+    // Вид уже сменили ещё раз после оптимистичной правки: откат молчит.
+    const changedAgain = upsertFeedbackEntry(switched, { shikimoriId: 1, kind: 'hidden' });
+    expect(rollbackFeedbackPut(changedAgain, 1, 'not_interested', base[0]))
+      .toEqual(changedAgain);
+  });
+
+  it('откат DELETE возвращает запись, но не затирает новую реакцию', () => {
+    const removed = removeFeedbackEntry(base, 1);
+    expect(rollbackFeedbackDelete(removed, base[0])
+      .map((f) => f.shikimoriId)).toEqual([2, 1]);
+    const reactedAgain = upsertFeedbackEntry(removed, {
+      shikimoriId: 1, kind: 'not_interested',
+    });
+    expect(rollbackFeedbackDelete(reactedAgain, base[0])).toEqual(reactedAgain);
   });
 });

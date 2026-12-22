@@ -6,11 +6,16 @@
 // Контракт backend:
 //   GET    /api/me/recommendations/signals
 //          -> { lists: ListEntry[],
-//               feedback: [{ shikimoriId, kind: 'hidden' | 'not_interested' }],
+//               feedback: [{ shikimoriId, kind: 'hidden' | 'not_interested',
+//                            createdAt, updatedAt }],
 //               friends: [{ id, username, displayName, avatarUrl,
 //                           entries: ListEntry[] }] }
 //   PUT    /api/me/recommendations/feedback/:shikimoriId { kind }
-//   DELETE /api/me/recommendations/feedback/:shikimoriId
+//          -> { feedback: { shikimoriId, kind, createdAt, updatedAt } }
+//   DELETE /api/me/recommendations/feedback/:shikimoriId (идемпотентен)
+// Весь feedback приходит одним запросом signals: вид «Скрытые»
+// (?view=hidden) строится из тех же сигналов и снимка каталога,
+// отдельного обращения за скрытыми нет.
 // Приватность друзей уже применена на сервере: клиент видит только
 // присланные entries и не пытается восстановить закрытое.
 //
@@ -34,6 +39,10 @@ export type FeedbackKind = 'hidden' | 'not_interested';
 export interface RecommendationFeedback {
   shikimoriId: number;
   kind: FeedbackKind;
+  /** Момент первой реакции (backend сохраняет при смене вида). */
+  createdAt?: string | null;
+  /** Момент последней реакции: по нему сортируется вид «Скрытые». */
+  updatedAt?: string | null;
 }
 
 export interface FriendSignal {
@@ -121,6 +130,13 @@ export function isFeedbackKind(value: unknown): value is FeedbackKind {
   return value === 'hidden' || value === 'not_interested';
 }
 
+/** Валидная дата-время строкой или null: мусорная дата не показывается. */
+function asTimestamp(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const text = value.trim();
+  return text && Number.isFinite(Date.parse(text)) ? text : null;
+}
+
 export function normalizeFeedback(raw: unknown): RecommendationFeedback[] {
   const byId = new Map<number, RecommendationFeedback>();
   for (const item of asArray(raw)) {
@@ -128,7 +144,14 @@ export function normalizeFeedback(raw: unknown): RecommendationFeedback[] {
     const shikimoriId = asShikimoriId(r.shikimoriId);
     if (shikimoriId === null || !isFeedbackKind(r.kind)) continue;
     // Последняя запись побеждает: «не интересно» после «скрыть» сильнее.
-    byId.set(shikimoriId, { shikimoriId, kind: r.kind });
+    // Timestamps сохраняются: вид «Скрытые» сортирует по updatedAt и
+    // показывает дату реакции.
+    byId.set(shikimoriId, {
+      shikimoriId,
+      kind: r.kind,
+      createdAt: asTimestamp(r.createdAt),
+      updatedAt: asTimestamp(r.updatedAt),
+    });
   }
   return [...byId.values()];
 }
@@ -171,16 +194,173 @@ export async function fetchRecommendationSignals(): Promise<RecommendationSignal
 export async function putRecommendationFeedback(
   shikimoriId: number,
   kind: FeedbackKind,
-): Promise<void> {
-  await apiRequest(`/api/me/recommendations/feedback/${shikimoriId}`, {
-    method: 'PUT', auth: true, body: { kind },
-  });
+): Promise<RecommendationFeedback | null> {
+  const data = await apiRequest<unknown>(
+    `/api/me/recommendations/feedback/${shikimoriId}`,
+    { method: 'PUT', auth: true, body: { kind } },
+  );
+  // Серверная запись с честными timestamps; старый ответ без неё — null,
+  // страница оставит оптимистичную дату.
+  const saved = normalizeFeedback([asRecord(data).feedback]);
+  return saved[0]?.shikimoriId === shikimoriId ? saved[0] : null;
 }
 
 export async function deleteRecommendationFeedback(shikimoriId: number): Promise<void> {
   await apiRequest(`/api/me/recommendations/feedback/${shikimoriId}`, {
     method: 'DELETE', auth: true,
   });
+}
+
+// --- вид «Скрытые» (?view=hidden) ---
+
+export type RecommendationsView = 'shelves' | 'hidden';
+
+/** Только view=hidden открывает скрытые, остальной мусор — подборки. */
+export function parseRecommendationsView(value: unknown): RecommendationsView {
+  return value === 'hidden' ? 'hidden' : 'shelves';
+}
+
+export type HiddenFeedbackFilter = 'all' | FeedbackKind;
+
+export interface HiddenFeedbackItem {
+  feedback: RecommendationFeedback;
+  /** null — тайтла нет в снимке каталога: карточка-заглушка с «Вернуть». */
+  title: CanonicalTitle | null;
+  /** Статус в своём списке, если тайтл там есть: возврат в подборки его не вернёт. */
+  listStatus: ListStatus | null;
+}
+
+export interface HiddenFeedbackCounts {
+  all: number;
+  hidden: number;
+  notInterested: number;
+}
+
+export function hiddenFeedbackCounts(
+  feedback: readonly RecommendationFeedback[],
+): HiddenFeedbackCounts {
+  let hidden = 0;
+  let notInterested = 0;
+  for (const item of feedback) {
+    if (item.kind === 'hidden') hidden += 1;
+    else notInterested += 1;
+  }
+  return { all: feedback.length, hidden, notInterested };
+}
+
+/**
+ * Скрытые для вида ?view=hidden: весь feedback из сигналов, тайтлы и
+ * статусы своих списков подтягиваются из уже загруженного снимка и тех
+ * же сигналов. Порядок — сначала недавние реакции (updatedAt по
+ * убыванию), записи без даты в конце, тай-брейк по id.
+ */
+export function buildHiddenFeedbackItems(
+  items: readonly CanonicalTitle[],
+  signals: RecommendationSignals,
+): HiddenFeedbackItem[] {
+  const titlesById = new Map<number, CanonicalTitle>();
+  for (const title of items) {
+    if (title && typeof title.shikimoriId === 'number'
+      && !titlesById.has(title.shikimoriId)) {
+      titlesById.set(title.shikimoriId, title);
+    }
+  }
+  const statusById = new Map<number, ListStatus>();
+  for (const entry of signals.lists) statusById.set(entry.shikimoriId, entry.status);
+  const stamp = (feedback: RecommendationFeedback): number => {
+    const parsed = feedback.updatedAt ? Date.parse(feedback.updatedAt) : NaN;
+    return Number.isFinite(parsed) ? parsed : -Infinity;
+  };
+  return signals.feedback
+    .map((feedback) => ({
+      feedback,
+      title: titlesById.get(feedback.shikimoriId) ?? null,
+      listStatus: statusById.get(feedback.shikimoriId) ?? null,
+    }))
+    .sort((a, b) => {
+      const byDate = stamp(b.feedback) - stamp(a.feedback);
+      return byDate !== 0 && Number.isFinite(byDate)
+        ? byDate
+        : a.feedback.shikimoriId - b.feedback.shikimoriId;
+    });
+}
+
+export function filterHiddenFeedbackItems(
+  items: readonly HiddenFeedbackItem[],
+  filter: HiddenFeedbackFilter,
+): HiddenFeedbackItem[] {
+  return filter === 'all'
+    ? [...items]
+    : items.filter((item) => item.feedback.kind === filter);
+}
+
+/** Подпись бейджа реакции на карточке скрытого. */
+export function feedbackKindLabel(kind: FeedbackKind): string {
+  return kind === 'hidden' ? 'Скрыто' : 'Не интересно';
+}
+
+const feedbackDateFormat = new Intl.DateTimeFormat('ru-RU', {
+  day: 'numeric', month: 'long', year: 'numeric',
+});
+
+/** Дата реакции для карточки скрытого; без валидной даты — null. */
+export function feedbackDateLabel(feedback: RecommendationFeedback): string | null {
+  if (!feedback.updatedAt) return null;
+  const date = new Date(feedback.updatedAt);
+  return Number.isFinite(date.getTime()) ? feedbackDateFormat.format(date) : null;
+}
+
+// --- оптимистичный feedback: правки и откаты только по своему id ---
+
+/** Вставить или заменить запись одного тайтла, чужие записи не трогаются. */
+export function upsertFeedbackEntry(
+  feedback: readonly RecommendationFeedback[],
+  entry: RecommendationFeedback,
+): RecommendationFeedback[] {
+  return [
+    ...feedback.filter((item) => item.shikimoriId !== entry.shikimoriId),
+    entry,
+  ];
+}
+
+export function removeFeedbackEntry(
+  feedback: readonly RecommendationFeedback[],
+  shikimoriId: number,
+): RecommendationFeedback[] {
+  return feedback.filter((item) => item.shikimoriId !== shikimoriId);
+}
+
+/**
+ * Откат неудавшегося PUT одного тайтла: прежняя запись возвращается,
+ * только если текущая всё ещё та самая оптимистичная (тот же вид).
+ * Параллельные правки других тайтлов и более поздняя смена вида этого
+ * тайтла откатом не затираются.
+ */
+export function rollbackFeedbackPut(
+  feedback: readonly RecommendationFeedback[],
+  shikimoriId: number,
+  optimisticKind: FeedbackKind,
+  previous: RecommendationFeedback | null,
+): RecommendationFeedback[] {
+  const current = feedback.find((item) => item.shikimoriId === shikimoriId);
+  if (!current || current.kind !== optimisticKind) return [...feedback];
+  return previous
+    ? upsertFeedbackEntry(feedback, previous)
+    : removeFeedbackEntry(feedback, shikimoriId);
+}
+
+/**
+ * Откат неудавшегося DELETE («Вернуть»/отмена): запись возвращается,
+ * только если тайтл всё ещё без реакции; параллельная новая реакция
+ * того же тайтла не затирается.
+ */
+export function rollbackFeedbackDelete(
+  feedback: readonly RecommendationFeedback[],
+  previous: RecommendationFeedback,
+): RecommendationFeedback[] {
+  return feedback.some((item) => item.shikimoriId === previous.shikimoriId)
+    ? [...feedback]
+    : [...feedback, previous];
 }
 
 // --- вкусовой профиль ---
@@ -552,9 +732,9 @@ function availabilityComponent(title: CanonicalTitle): number {
 }
 
 function ratingReason(title: CanonicalTitle): string {
-  const rating = visibleRating(title.rating);
-  return rating !== null
-    ? `Высокий рейтинг: ${rating.toFixed(2)}`
+  // Число рейтинга уже на бейдже постера, причина его не дублирует.
+  return visibleRating(title.rating) !== null
+    ? 'Высокие оценки зрителей'
     : 'Доступно для просмотра в каталоге';
 }
 
@@ -621,15 +801,13 @@ export function buildRecommendations(
         ? Math.max(0, 3 - (currentYear - title.year)) * 0.35
         : 0;
       const isNew = title.year !== null && title.year >= currentYear - 1;
-      const shownRating = visibleRating(title.rating);
       personalPool.offer({
         title,
         score: rating * 1.6 + recency + availability,
+        // Год и число рейтинга уже в мете и бейдже карточки.
         reason: isNew
-          ? `Новинка ${title.year} года${shownRating !== null ? ` · рейтинг ${shownRating.toFixed(2)}` : ''}`
-          : shownRating !== null
-            ? `Популярное · рейтинг ${shownRating.toFixed(2)}`
-            : 'Популярное в каталоге',
+          ? 'Недавний выход в каталоге'
+          : ratingReason(title),
         friendNames: [],
         friendCount: 0,
       });
@@ -673,11 +851,12 @@ export function buildRecommendations(
       newPool.offer({
         title,
         score: title.year + rating * 0.4 + availability * 0.5,
+        // Год и статус уже в мете карточки, причина говорит, чем свеж.
         reason: title.status === 'ongoing'
-          ? `Онгоинг ${title.year} года`
+          ? 'Новые серии ещё выходят'
           : title.status === 'anons'
-            ? `Анонс ${title.year} года`
-            : `Вышло в ${title.year} году`,
+            ? 'Выход ещё впереди'
+            : 'Один из самых свежих тайтлов подборки',
         friendNames: [],
         friendCount: 0,
       });

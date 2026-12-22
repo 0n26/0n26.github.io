@@ -2867,13 +2867,42 @@ a.community-actor:hover .community-actor-name { color: var(--accent); }
   .message-more .btn { width: 100%; }
 }
 
-/* Рекомендации (0N2-114) и сортировка каталога: те же токены, чистый
-   минимализм, постеры главные, без вложенных карточек, цели >= 44px. */
+/* Рекомендации (0N2-114, скрытые 0N2-440) и сортировка каталога: те же
+   токены, чистый минимализм, постеры главные, без вложенных карточек,
+   цели >= 44px. */
 .recommendations-lead { margin: 0 0 8px; max-width: 65ch; }
+/* Сегмент Подборки/Скрытые: та же геометрия, что settings-segmented. */
+.recommendations-segment {
+  display: inline-flex; gap: 4px; padding: 4px; margin: 16px 0 12px;
+  border: 1px solid var(--border); border-radius: 12px;
+  background: var(--surface-muted); max-width: 100%;
+}
+.recommendations-segment-btn {
+  min-height: 44px; padding: 8px 18px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--text-muted);
+  font: inherit; font-weight: 600; font-size: 15px; cursor: pointer;
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.recommendations-segment-btn:hover { color: var(--text); }
+.recommendations-segment-btn.active {
+  background: var(--surface); color: var(--text);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .12);
+}
+/* Легенда разницы реакций: иконка та же, что на карточке. */
+.recommendations-legend {
+  display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 0 0 8px;
+}
+.recommendations-legend p {
+  display: flex; align-items: flex-start; gap: 8px; margin: 0;
+  color: var(--text-muted); font-size: 14px; line-height: 1.45; max-width: 52ch;
+}
+.recommendations-legend svg { flex: none; margin-top: 1px; color: var(--text); }
+.recommendations-legend strong { color: var(--text); }
 .recommendations-shelf { margin-top: 40px; }
 .recommendations-shelf .section-title { margin-bottom: 4px; }
 .recommendations-shelf-subtitle { margin: 0 0 16px; max-width: 65ch; }
 .recommendation-card {
+  position: relative;
   display: flex; flex-direction: column; gap: 8px; min-width: 0;
 }
 .recommendation-reason {
@@ -2881,14 +2910,57 @@ a.community-actor:hover .community-actor-name { color: var(--accent); }
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
   overflow: hidden; overflow-wrap: anywhere;
 }
+/* Компактные действия поверх постера: колонка справа, всегда видимы
+   (не по hover), surface + border-strong читаются на любом постере и
+   в обеих темах. Раньше две текстовые кнопки занимали ~96px под
+   каждой карточкой. */
 .recommendation-actions {
+  position: absolute; top: 8px; right: 8px; z-index: 2;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.recommendation-action {
+  width: 44px; height: 44px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--border-strong); border-radius: 12px;
+  background: var(--surface); color: var(--text); cursor: pointer;
+}
+.recommendation-action:hover { background: var(--surface-muted); border-color: var(--accent); }
+.recommendation-action:active { background: var(--surface-muted); }
+.recommendation-action:disabled { opacity: .55; cursor: not-allowed; }
+/* Вид «Скрытые»: фильтры, бейдж вида с датой, возврат и смена вида. */
+.recommendations-hidden-filters {
+  display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 20px;
+}
+.recommendations-hidden-filters .economy-filter-btn {
+  font-variant-numeric: tabular-nums;
+}
+.hidden-feedback-meta {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0;
+}
+.hidden-feedback-badge {
+  color: var(--text); border-color: var(--border-strong);
+}
+.hidden-feedback-list-status { margin: 0; line-height: 1.45; overflow-wrap: anywhere; }
+.hidden-feedback-actions {
   display: flex; gap: 8px; flex-wrap: wrap; margin-top: auto;
 }
-.recommendation-actions .btn {
+.hidden-feedback-actions .btn {
   flex: 1 1 auto; min-height: 44px; padding: 8px 10px; font-size: 14px;
-  white-space: nowrap; border-color: var(--border); color: var(--text-muted);
+  white-space: nowrap;
 }
-.recommendation-actions .btn:hover { color: var(--text); }
+.hidden-feedback-unavailable {
+  display: flex; flex-direction: column; gap: 8px; min-width: 0;
+}
+.hidden-feedback-unavailable-poster {
+  aspect-ratio: 2 / 3; border-radius: 16px;
+  border: 1px dashed var(--border-strong); background: var(--surface-muted);
+  display: flex; align-items: center; justify-content: center;
+  color: var(--text-muted); font-family: Unbounded, sans-serif;
+  font-size: 40px; font-weight: 600;
+}
+.recommendations-empty-actions {
+  display: flex; flex-wrap: wrap; gap: 10px; justify-content: center;
+}
 .recommendations-notice {
   position: fixed; left: 50%; transform: translateX(-50%);
   bottom: 24px; z-index: 60;
@@ -2938,7 +3010,9 @@ a.community-actor:hover .community-actor-name { color: var(--accent); }
 }
 @media (max-width: 640px) {
   .recommendations-shelf { margin-top: 32px; }
-  .recommendation-actions .btn { flex: 1 1 100%; }
+  .recommendations-segment { display: flex; }
+  .recommendations-segment-btn { flex: 1 1 0; padding: 8px 10px; }
+  .hidden-feedback-actions .btn { flex: 1 1 100%; }
   .recommendations-notice {
     left: 16px; right: 16px; transform: none; width: auto;
   }
