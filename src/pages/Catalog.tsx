@@ -88,6 +88,12 @@ interface FilterState {
   preset: boolean;
 }
 
+/** Тип внутри пресета: исключённый пресетом сбрасывается в «любой». */
+const typeForPreset = (type: string) =>
+  ((SEASON_ONGOING_EXCLUDED_TYPES as readonly string[]).includes(type)
+    ? ALL
+    : type);
+
 function initialFilters(): FilterState {
   const params = new URLSearchParams(window.location.search);
   const pick = (key: string, items: { value: string }[]) => {
@@ -95,11 +101,14 @@ function initialFilters(): FilterState {
     return items.some((i) => i.value === value) ? value : ALL;
   };
   // Пресет из ссылки сильнее status/year в ней: сезон мог смениться с
-  // момента сохранения ссылки, пресет всегда про текущий сезон.
+  // момента сохранения ссылки, пресет всегда про текущий сезон. Тип,
+  // который пресет исключает (pv/cm/music), тоже сбрасывается: вместе с
+  // пресетом он даёт гарантированно пустую выдачу.
   const preset = params.get('preset') === 'season-ongoing';
+  const type = pick('type', typeItems);
   return {
     q: params.get('q') ?? '',
-    type: pick('type', typeItems),
+    type: preset ? typeForPreset(type) : type,
     status: preset ? 'ongoing' : pick('status', statusItems),
     // Жанр из ссылки с тайтла принимаем как есть, даже если его нет в списке.
     genre: params.get('genre') || ALL,
@@ -230,9 +239,12 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
   const [searchAttempt, setSearchAttempt] = useState(0);
   const searchModuleRef = useRef<CatalogSearchModule | null>(null);
   // Последний готовый результат поиска: при смене версии снимка он остаётся
-  // на экране с пометкой, пока индекс новой версии строится, — прокрутка
-  // и подгрузка не сбрасываются скелетоном.
-  const lastSearchResultRef = useRef<CanonicalTitle[] | null>(null);
+  // на экране с пометкой, пока индекс новой версии строится, прокрутка
+  // и подгрузка не сбрасываются скелетоном. Результат привязан к объекту
+  // фильтров: чужая выдача под новым запросом не показывается.
+  const lastSearchResultRef = useRef<{
+    filters: FilterState; items: CanonicalTitle[];
+  } | null>(null);
   const [cacheStatus, setCacheStatus] = useState<CatalogCacheStatus>(
     { state: 'loading', version: null, builtAt: null },
   );
@@ -594,14 +606,18 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
   }, [snapshot, filters, searchReadyFor]);
   useEffect(() => {
     if (!searchPending && filters.q.trim()) {
-      lastSearchResultRef.current = filtered;
+      lastSearchResultRef.current = { filters, items: filtered };
     }
-  }, [filtered, searchPending, filters.q]);
-  const displayedFiltered = searchPending && lastSearchResultRef.current
-    ? lastSearchResultRef.current
+  }, [filtered, searchPending, filters]);
+  // Тот же объект фильтров: смена снимка его не трогает, смена запроса
+  // или фасета создаёт новый, и чужая выдача на экране не остаётся.
+  const lastSearchResult = lastSearchResultRef.current?.filters === filters
+    ? lastSearchResultRef.current.items
+    : null;
+  const displayedFiltered = searchPending && lastSearchResult
+    ? lastSearchResult
     : filtered;
-  const searchPreparingWithoutResult = searchPending
-    && !lastSearchResultRef.current;
+  const searchPreparingWithoutResult = searchPending && !lastSearchResult;
   // Запасной путь без снимка: сортировка честно применяется только к уже
   // загруженным карточкам (подпись под тулбаром), подгрузка добавляет
   // следующую страницу в общий порядок загруженного.
@@ -667,6 +683,10 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
     : displayedFiltered.length;
   const fallbackRawLoaded = fallbackItems?.length ?? 0;
   const fallbackHasMore = phase === 'fallback' && fallbackRawLoaded < fallbackTotal;
+  // Пока в постраничном пути есть незагруженные страницы, итог пресета
+  // только верхняя граница: скрытые промо-типы в них ещё не видны.
+  const totalIsUpperBound = phase === 'fallback' && filters.preset
+    && fallbackHasMore;
   const degraded = phase === 'fallback' ? fallbackDegraded : (snapshot?.degraded ?? []);
   fallbackCountRef.current = fallbackItems?.length ?? 0;
 
@@ -735,7 +755,13 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
   const togglePreset = () => setFilters((prev) => (prev.preset
     ? { ...prev, preset: false, status: ALL, year: ALL }
     : {
-      ...prev, preset: true, status: 'ongoing', year: String(season.year),
+      ...prev,
+      preset: true,
+      status: 'ongoing',
+      year: String(season.year),
+      // Исключённый пресетом тип (pv/cm/music) сбрасывается, иначе
+      // включение пресета поверх него даёт пустую выдачу без объяснения.
+      type: typeForPreset(prev.type),
     }));
   const hasSearchFilters = filters.q.trim() !== '' || filters.preset
     || [filters.type, filters.status, filters.genre, filters.year]
@@ -804,6 +830,11 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
   // Общий размер каталога известен только по локальному снимку; в
   // постраничном пути счётчик не притворяется, что знает его.
   const catalogTotal = phase !== 'fallback' && snapshot ? snapshot.items.length : null;
+  const loadMoreLabel = catalogLoadMoreLabel(
+    phase === 'fallback' ? fallbackRawLoaded : items?.length ?? 0,
+    phase === 'fallback' ? fallbackTotal : total,
+    PAGE_SIZE,
+  );
   const loadMore = () => {
     if (phase === 'fallback') {
       if (!items) return;
@@ -1043,7 +1074,7 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
       ) : (
         <>
           <p className="muted small catalog-count" role="status" data-testid="catalog-count">
-            {catalogCountLabel(total, catalogTotal, hasSearchFilters)}
+            {catalogCountLabel(total, catalogTotal, hasSearchFilters, totalIsUpperBound)}
           </p>
           {phase === 'snapshot' && searchPending ? (
             <p className="muted small" role="status" data-testid="catalog-search-pending">
@@ -1070,11 +1101,7 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
             </p>
           ) : null}
           <div className="load-more">
-            {catalogLoadMoreLabel(
-              phase === 'fallback' ? fallbackRawLoaded : items.length,
-              phase === 'fallback' ? fallbackTotal : total,
-              PAGE_SIZE,
-            ) ? (
+            {loadMoreLabel ? (
               <button
                 type="button"
                 className="btn btn-ghost"
@@ -1087,18 +1114,12 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
                 data-testid="catalog-more"
                 onClick={loadMore}
               >
-                {loadingMore
-                  ? 'Загружаем…'
-                  : catalogLoadMoreLabel(
-                    phase === 'fallback' ? fallbackRawLoaded : items.length,
-                    phase === 'fallback' ? fallbackTotal : total,
-                    PAGE_SIZE,
-                  )}
+                {loadingMore ? 'Загружаем…' : loadMoreLabel}
               </button>
             ) : null}
             <p className="muted small load-more-shown" role="status"
               data-testid="catalog-shown">
-              {catalogShownLabel(items.length, total)}
+              {catalogShownLabel(items.length, total, totalIsUpperBound)}
             </p>
           </div>
         </>

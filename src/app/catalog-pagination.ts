@@ -50,9 +50,19 @@ export function catalogLoadMoreAriaLabel(
     : null;
 }
 
-/** Подпись состояния списка текущего фильтра/поиска. */
-export function catalogShownLabel(shown: number, total: number): string {
-  return `Показано ${formatCatalogCount(shown)} из ${formatCatalogCount(total)}`;
+/**
+ * Подпись состояния списка текущего фильтра/поиска. totalIsUpperBound:
+ * итог ещё не точен (пресет в постраничном пути срезает промо-типы на
+ * клиенте, скрытые в незагруженных страницах ещё не видны), поэтому
+ * подпись честно говорит «не более», а не выдаёт оценку за точное число.
+ */
+export function catalogShownLabel(
+  shown: number,
+  total: number,
+  totalIsUpperBound = false,
+): string {
+  const bound = totalIsUpperBound ? 'не более ' : '';
+  return `Показано ${formatCatalogCount(shown)} из ${bound}${formatCatalogCount(total)}`;
 }
 
 /**
@@ -66,7 +76,11 @@ export function catalogCountLabel(
   total: number,
   catalogTotal: number | null,
   hasFilters: boolean,
+  totalIsUpperBound = false,
 ): string {
+  if (totalIsUpperBound) {
+    return `Подходит по фильтрам: не больше ${formatCatalogCount(total)}`;
+  }
   if (!hasFilters) return `Тайтлов в каталоге: ${formatCatalogCount(total)}`;
   if (catalogTotal !== null && catalogTotal !== total) {
     return `Подходит по фильтрам: ${formatCatalogCount(total)} из ${formatCatalogCount(catalogTotal)} в каталоге`;
