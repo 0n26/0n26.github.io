@@ -410,6 +410,34 @@ describe('нормализация ответов с optional-блоками', (
     expect(catalog?.completeness).toBeNull();
     expect(normalizeCatalog(null)).toBeNull();
     expect(normalizeCatalog({})).toBeNull();
+    // Старый backend без цены фазы и шардов: честный null и пустой список.
+    expect(catalog?.snapshot.phase).toBeNull();
+    expect(catalog?.snapshot.shards).toEqual([]);
+    const withPhase = normalizeCatalog({
+      snapshot: {
+        present: true, titles: 10,
+        phase: {
+          mode: 'head', checked: 200, unchanged: 198, changed: 2,
+          newLinks: 1, queueRechecked: 0, metaFetched: 3, descriptions: 3,
+          kvWrites: 4, subrequests: 21, at: '2026-12-23T00:17:00.000Z',
+        },
+        shards: [
+          {
+            dataset: 'index', shards: 3, bytes: 20828289, entries: 24528,
+            legacyBytes: 20829433, previousGeneration: true,
+          },
+          {
+            dataset: 'voicekeys', shards: 2, bytes: 1000, entries: 1292,
+            legacyBytes: null, previousGeneration: false,
+          },
+        ],
+      },
+    });
+    expect(withPhase?.snapshot.phase).toMatchObject({
+      mode: 'head', kvWrites: 4, subrequests: 21,
+    });
+    expect(withPhase?.snapshot.shards).toHaveLength(2);
+    expect(withPhase?.snapshot.shards?.[1].legacyBytes).toBeNull();
   });
 
   it('проверка полноты: вердикт, цифры и строки источников нормализуются', () => {

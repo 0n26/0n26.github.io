@@ -612,6 +612,31 @@ export function normalizeCatalog(raw: unknown): AdminCatalogData | null {
       byType: asArray<Raw>(snapshot.byType)
         .filter((r) => typeof r.key === 'string')
         .map((r) => ({ key: r.key as string, count: asNullableNumber(r.count) })),
+      phase: snapshot.phase && typeof snapshot.phase === 'object'
+        ? {
+          mode: asString(asRecord(snapshot.phase).mode) ?? '',
+          checked: asNullableNumber(asRecord(snapshot.phase).checked),
+          unchanged: asNullableNumber(asRecord(snapshot.phase).unchanged),
+          changed: asNullableNumber(asRecord(snapshot.phase).changed),
+          newLinks: asNullableNumber(asRecord(snapshot.phase).newLinks),
+          queueRechecked: asNullableNumber(asRecord(snapshot.phase).queueRechecked),
+          metaFetched: asNullableNumber(asRecord(snapshot.phase).metaFetched),
+          descriptions: asNullableNumber(asRecord(snapshot.phase).descriptions),
+          kvWrites: asNullableNumber(asRecord(snapshot.phase).kvWrites),
+          subrequests: asNullableNumber(asRecord(snapshot.phase).subrequests),
+          at: asString(asRecord(snapshot.phase).at),
+        }
+        : null,
+      shards: asArray<Raw>(snapshot.shards)
+        .filter((r) => typeof r.dataset === 'string')
+        .map((r) => ({
+          dataset: r.dataset as string,
+          shards: asNullableNumber(r.shards),
+          bytes: asNullableNumber(r.bytes),
+          entries: asNullableNumber(r.entries),
+          legacyBytes: asNullableNumber(r.legacyBytes),
+          previousGeneration: r.previousGeneration === true,
+        })),
     },
     sources: sourceRows,
     completeness: normalizeCompleteness(source.completeness),

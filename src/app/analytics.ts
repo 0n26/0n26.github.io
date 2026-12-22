@@ -160,6 +160,22 @@ export interface CatalogAnalytics {
     } | null;
     byStatus: { key: string; count: Count }[];
     byType: { key: string; count: Count }[];
+    /** Последняя фаза и её цена; null или нет поля: backend ещё не отдаёт. */
+    phase?: {
+      mode: string;
+      checked: Count; unchanged: Count; changed: Count;
+      newLinks: Count; queueRechecked: Count;
+      metaFetched: Count; descriptions: Count;
+      kvWrites: Count; subrequests: Count;
+      at: string | null;
+    } | null;
+    /** Наборы шардов снимка; нет поля: backend ещё не отдаёт. */
+    shards?: {
+      dataset: string;
+      shards: Count; bytes: Count; entries: Count;
+      legacyBytes: Count;
+      previousGeneration: boolean;
+    }[];
   };
   sources: AnalyticsSourceRow[];
   /** null — backend ещё не отдаёт блок полноты (старая версия). */
