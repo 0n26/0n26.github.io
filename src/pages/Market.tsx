@@ -8,7 +8,7 @@ import {
   formatPointsWithWord, groupListings, kindLabel, sellerReceives,
   type MarketGroup, type MarketListing,
 } from '../app/economy';
-import { EconomyHeader, ItemPreview, KindLine, PointsAmount } from '../ui/Economy';
+import { EconomyHeader, EconomySkeleton, ItemPreview, KindLine, PointsAmount } from '../ui/Economy';
 import { ErrorState, LoginRequired, isUnauthorized } from '../ui/States';
 import { AppDialog } from '../ui/overlays/Dialog';
 import { useCatalogTitles } from '../ui/Social';
@@ -27,7 +27,13 @@ export function MarketPage() {
   const [error, setError] = useState<unknown>(null);
   const [filter, setFilter] = useState<string>('all');
   const [confirming, setConfirming] = useState<MarketGroup | null>(null);
-  const [busyKey, setBusyKey] = useState('');
+  const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(new Set());
+  const busy = (key: string) => busyKeys.has(key);
+  const setBusy = (key: string, on: boolean) => setBusyKeys((prev) => {
+    const next = new Set(prev);
+    if (on) next.add(key); else next.delete(key);
+    return next;
+  });
   const [notice, setNotice] = useState('');
   const [actionError, setActionError] = useState('');
   const hasSession = Boolean(getSession());
@@ -90,8 +96,8 @@ export function MarketPage() {
   }
 
   const buy = async () => {
-    if (!confirming || busyKey) return;
-    setBusyKey('buy');
+    if (!confirming || busy('buy')) return;
+    setBusy('buy', true);
     setActionError('');
     setNotice('');
     try {
@@ -105,13 +111,13 @@ export function MarketPage() {
       setConfirming(null);
       await load();
     } finally {
-      setBusyKey('');
+      setBusy('buy', false);
     }
   };
 
   const cancel = async (listing: MarketListing) => {
-    if (busyKey) return;
-    setBusyKey(`cancel-${listing.id}`);
+    if (busy(`cancel-${listing.id}`)) return;
+    setBusy(`cancel-${listing.id}`, true);
     setActionError('');
     setNotice('');
     try {
@@ -121,7 +127,7 @@ export function MarketPage() {
     } catch (e) {
       setActionError(economyErrorMessage(e));
     } finally {
-      setBusyKey('');
+      setBusy(`cancel-${listing.id}`, false);
     }
   };
 
@@ -157,9 +163,7 @@ export function MarketPage() {
       {error && !listings ? (
         <ErrorState error={error} onRetry={() => void load()} />
       ) : !listings ? (
-        <div className="empty-state tall" role="status" aria-busy="true">
-          <strong>Загружаем площадку…</strong>
-        </div>
+        <EconomySkeleton label="Загружаем площадку…" />
       ) : (
         <>
           {myListings.length > 0 ? (
@@ -179,9 +183,9 @@ export function MarketPage() {
                     </span>
                     <PointsAmount value={listing.price} />
                     <button type="button" className="btn btn-ghost btn-small"
-                      disabled={busyKey !== ''}
+                      disabled={busy(`cancel-${listing.id}`)}
                       onClick={() => void cancel(listing)}>
-                      {busyKey === `cancel-${listing.id}` ? 'Снимаем…' : 'Снять лот'}
+                      {busy(`cancel-${listing.id}`) ? 'Снимаем…' : 'Снять лот'}
                     </button>
                   </li>
                 ))}
@@ -212,7 +216,7 @@ export function MarketPage() {
                       <ItemPreview kind={group.kind} name={group.name}
                         rarity={group.rarity} data={group.data} large />
                       <div className="economy-card-body">
-                        <h3 className="economy-card-name">{group.name}</h3>
+                        <h3 className="economy-card-name" title={group.name}>{group.name}</h3>
                         <KindLine kind={group.kind} rarity={group.rarity} />
                         <p className="muted small economy-card-desc">
                           Лотов: <span className="points-value">{group.listings.length}</span>
@@ -228,7 +232,6 @@ export function MarketPage() {
                             <span className="economy-owned">Ваш лот</span>
                           ) : (
                             <button type="button" className="btn btn-primary btn-small"
-                              disabled={busyKey !== ''}
                               onClick={() => { setActionError(''); setConfirming(group); }}>
                               Купить
                             </button>
@@ -246,20 +249,20 @@ export function MarketPage() {
 
       <AppDialog
         open={confirming !== null}
-        onOpenChange={(open) => { if (!open && busyKey === '') setConfirming(null); }}
+        onOpenChange={(open) => { if (!open && !busy('buy')) setConfirming(null); }}
         title="Подтвердить покупку"
         testId="market-buy-dialog"
         footer={confirming ? (
           <>
-            <button type="button" className="btn btn-ghost" disabled={busyKey !== ''}
+            <button type="button" className="btn btn-ghost" disabled={busy('buy')}
               onClick={() => setConfirming(null)}>
               Отмена
             </button>
             <button type="button" className="btn btn-primary"
-              disabled={busyKey !== '' || !affordable}
+              disabled={busy('buy') || !affordable}
               data-testid="market-buy-confirm"
               onClick={() => void buy()}>
-              {busyKey === 'buy'
+              {busy('buy')
                 ? 'Покупаем…'
                 : `Купить за ${formatPointsWithWord(confirming.minPrice)}`}
             </button>

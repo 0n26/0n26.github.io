@@ -11,7 +11,7 @@ import {
   type InventoryCard, type InventoryData, type InventoryItem, type LedgerEntry,
 } from '../app/economy';
 import {
-  EconomyHeader, ItemPreview, KindLine, LedgerList, PointsAmount, RarityTag,
+  EconomyHeader, EconomySkeleton, ItemPreview, KindLine, LedgerList, PointsAmount, RarityTag,
 } from '../ui/Economy';
 import { ErrorState, LoginRequired, isUnauthorized } from '../ui/States';
 import { useCatalogTitles } from '../ui/Social';
@@ -31,7 +31,13 @@ export function InventoryPage() {
   const [data, setData] = useState<InventoryData | null>(null);
   const [ledger, setLedger] = useState<LedgerEntry[] | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const [busyKey, setBusyKey] = useState('');
+  const [busyKeys, setBusyKeys] = useState<ReadonlySet<string>>(new Set());
+  const busy = (key: string) => busyKeys.has(key);
+  const setBusy = (key: string, on: boolean) => setBusyKeys((prev) => {
+    const next = new Set(prev);
+    if (on) next.add(key); else next.delete(key);
+    return next;
+  });
   const [notice, setNotice] = useState('');
   const [actionError, setActionError] = useState('');
   const [listing, setListing] = useState<ListingTarget | null>(null);
@@ -73,8 +79,8 @@ export function InventoryPage() {
   }
 
   const act = async (key: string, run: () => Promise<void>, done: string) => {
-    if (busyKey) return;
-    setBusyKey(key);
+    if (busy(key)) return;
+    setBusy(key, true);
     setActionError('');
     setNotice('');
     try {
@@ -86,7 +92,7 @@ export function InventoryPage() {
         ? 'Набор карточек ещё не собран полностью: значок крафтится из полного набора одного тайтла.'
         : economyErrorMessage(e));
     } finally {
-      setBusyKey('');
+      setBusy(key, false);
     }
   };
 
@@ -127,9 +133,7 @@ export function InventoryPage() {
       {error && !data ? (
         <ErrorState error={error} onRetry={() => void load()} />
       ) : !data ? (
-        <div className="empty-state tall" role="status" aria-busy="true">
-          <strong>Загружаем инвентарь…</strong>
-        </div>
+        <EconomySkeleton label="Загружаем инвентарь…" />
       ) : (
         <>
           <section aria-labelledby="inventory-items-title">
@@ -150,7 +154,7 @@ export function InventoryPage() {
                       <ItemPreview kind={item.kind} name={item.name}
                         rarity={item.rarity} data={item.data} large />
                       <div className="economy-card-body">
-                        <h3 className="economy-card-name">{item.name}</h3>
+                        <h3 className="economy-card-name" title={item.name}>{item.name}</h3>
                         <KindLine kind={item.kind} rarity={item.rarity} />
                         {item.equipped
                           ? <p className="economy-equipped">Экипировано в профиле</p>
@@ -158,7 +162,7 @@ export function InventoryPage() {
                         <div className="economy-card-actions">
                           {equippable && !item.equipped ? (
                             <button type="button" className="btn btn-primary btn-small"
-                              disabled={busyKey !== ''}
+                              disabled={busy(`equip-${item.instanceId}`)}
                               onClick={() => void act(
                                 `equip-${item.instanceId}`,
                                 () => equipItem(item.instanceId),
@@ -169,7 +173,7 @@ export function InventoryPage() {
                           ) : null}
                           {equippable && item.equipped ? (
                             <button type="button" className="btn btn-ghost btn-small"
-                              disabled={busyKey !== ''}
+                              disabled={busy(`unequip-${item.kind}`)}
                               onClick={() => void act(
                                 `unequip-${item.kind}`,
                                 () => unequipKind(item.kind),
@@ -180,7 +184,6 @@ export function InventoryPage() {
                           ) : null}
                           {item.tradable && !item.equipped ? (
                             <button type="button" className="btn btn-ghost btn-small"
-                              disabled={busyKey !== ''}
                               onClick={() => { setPrice(''); setListing({ type: 'item', item }); }}>
                               На площадку
                             </button>
@@ -224,7 +227,7 @@ export function InventoryPage() {
                         {complete ? ' · собран полностью' : ''}
                       </span>
                       <button type="button" className="btn btn-primary btn-small"
-                        disabled={!complete || busyKey !== ''}
+                        disabled={!complete || busy(`craft-${animeId}`)}
                         aria-describedby={complete ? undefined : `craft-hint-${animeId}`}
                         onClick={() => void act(
                           `craft-${animeId}`,
@@ -262,7 +265,7 @@ export function InventoryPage() {
                           </span>
                           <RarityTag rarity={card.rarity} />
                           <button type="button" className="btn btn-ghost btn-small"
-                            disabled={busyKey !== '' || card.ownedCount <= 0}
+                            disabled={card.ownedCount <= 0}
                             onClick={() => {
                               setPrice('');
                               setListing({ type: 'card', card, titleName });
@@ -291,20 +294,20 @@ export function InventoryPage() {
 
       <AppDialog
         open={listing !== null}
-        onOpenChange={(open) => { if (!open && busyKey === '') setListing(null); }}
+        onOpenChange={(open) => { if (!open && !busy('list')) setListing(null); }}
         title="Выставить на площадку"
         testId="market-list-dialog"
         footer={listing ? (
           <>
-            <button type="button" className="btn btn-ghost" disabled={busyKey !== ''}
+            <button type="button" className="btn btn-ghost" disabled={busy('list')}
               onClick={() => setListing(null)}>
               Отмена
             </button>
             <button type="button" className="btn btn-primary"
-              disabled={!priceValid || busyKey !== ''}
+              disabled={!priceValid || busy('list')}
               data-testid="market-list-confirm"
               onClick={() => void submitListing()}>
-              {busyKey === 'list' ? 'Выставляем…' : 'Выставить'}
+              {busy('list') ? 'Выставляем…' : 'Выставить'}
             </button>
           </>
         ) : null}

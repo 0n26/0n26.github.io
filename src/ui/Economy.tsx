@@ -45,12 +45,14 @@ export function RarityTag({ rarity }: { rarity: Rarity }) {
  * вокруг силуэта, остальное — глиф по виду. Без картинки — градиент по
  * редкости, не битая иконка.
  */
-export function ItemPreview({ kind, name, rarity, data, large = false }: {
+export function ItemPreview({ kind, name, rarity, data, large = false, priority = false }: {
   kind: string;
   name: string;
   rarity: Rarity;
   data: Record<string, unknown>;
   large?: boolean;
+  /** Первый видимый ряд сетки: картинка не ждёт ленивой загрузки. */
+  priority?: boolean;
 }) {
   const imageUrl = itemImageUrl(data);
   const paint = framePaint(data);
@@ -58,7 +60,7 @@ export function ItemPreview({ kind, name, rarity, data, large = false }: {
   if (kind === 'background' && imageUrl) {
     return (
       <span className={className}>
-        <img src={imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer" />
+        <img src={imageUrl} alt="" loading={priority ? 'eager' : 'lazy'} decoding="async" referrerPolicy="no-referrer" />
       </span>
     );
   }
@@ -82,7 +84,7 @@ export function ItemPreview({ kind, name, rarity, data, large = false }: {
   return (
     <span className={className} aria-hidden="true">
       {imageUrl
-        ? <img src={imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer" />
+        ? <img src={imageUrl} alt="" loading={priority ? 'eager' : 'lazy'} decoding="async" referrerPolicy="no-referrer" />
         : (
           <svg viewBox="0 0 24 24" width={large ? 44 : 32} height={large ? 44 : 32}
             fill="none" stroke="currentColor" strokeWidth="1.7"
@@ -167,5 +169,26 @@ export function KindLine({ kind, rarity }: { kind: string; rarity: Rarity }) {
       <span className="muted small">{kindLabel(kind)}</span>
       <RarityTag rarity={rarity} />
     </span>
+  );
+}
+
+/** Скелетон сетки экономики: та же геометрия карточек, без прыжка. */
+export function EconomySkeleton({ label }: { label: string }) {
+  return (
+    <div role="status" aria-busy="true" aria-label={label}>
+      <span className="sr-only">{label}</span>
+      <ul className="economy-grid economy-skeleton" aria-hidden="true">
+        {Array.from({ length: 6 }, (_, i) => (
+          <li key={i} className="economy-card economy-skeleton-card">
+            <span className="item-preview" />
+            <span className="economy-card-body">
+              <span className="skeleton-line" />
+              <span className="skeleton-line short" />
+              <span className="skeleton-line" />
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
