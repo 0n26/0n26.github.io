@@ -146,13 +146,13 @@ export function ProfileHero({
           </span>
         ) : avatar}
         <div className="steam-hero-text">
-          <h1 id="steam-profile-title" className="steam-hero-name">{name}</h1>
+          <h1 id="steam-profile-title" className="steam-hero-name" title={name}>{name}</h1>
           <p className="steam-hero-meta">
             <span>@{person.username}</span>
             <RoleBadge role={person.role} />
           </p>
           {person.statusLine ? (
-            <p className="steam-hero-status">{person.statusLine}</p>
+            <p className="steam-hero-status" title={person.statusLine}>{person.statusLine}</p>
           ) : null}
           {since ? (
             <p className="steam-hero-since">
