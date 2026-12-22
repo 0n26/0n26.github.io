@@ -377,6 +377,10 @@ export interface AdminPeople {
   invitesTruncated: boolean | null;
   unavailableBlocks: string[];
   counts: PeopleCounts;
+  /** Пагинация сервера: всего по фильтру и окно страницы. */
+  filteredTotal: number;
+  limit: number;
+  offset: number;
 }
 
 // --- нормализация: optional-блоки и вариации формы ответа ---
@@ -930,7 +934,7 @@ export function normalizePeople(raw: unknown): AdminPeople {
       .filter((i): i is Invite => i !== null);
 
   const rawCounts = asRecord(root.counts);
-  const byRoleRaw = asRecord(rawCounts.byRole ?? rawCounts.roles);
+  const byRoleRaw = asRecord(root.usersByRole ?? rawCounts.byRole ?? rawCounts.roles);
   const computed: Record<Role, number> = {
     developer: 0, admin: 0, moderator: 0, member: 0,
   };
@@ -951,11 +955,15 @@ export function normalizePeople(raw: unknown): AdminPeople {
       ? root.invitesTruncated : null,
     unavailableBlocks: asStringArray(root.unavailableBlocks),
     counts: {
-      total: asNullableNumber(rawCounts.total) ?? users.length,
+      total: asNullableNumber(rawCounts.total)
+        ?? (root.usersByRole ? byRole.developer + byRole.admin + byRole.moderator + byRole.member : users.length),
       byRole,
-      shikimoriLinked: asNullableNumber(rawCounts.shikimoriLinked)
+      shikimoriLinked: asNullableNumber(root.usersShikimoriLinked ?? rawCounts.shikimoriLinked)
         ?? users.filter((u) => u.shikimori).length,
     },
+    filteredTotal: asNullableNumber(root.usersTotal) ?? users.length,
+    limit: asNullableNumber(root.usersLimit) ?? users.length,
+    offset: asNullableNumber(root.usersOffset) ?? 0,
   };
 }
 
@@ -1155,8 +1163,22 @@ export async function fetchAdminStorage(): Promise<AdminStorage> {
   return normalizeStorage(await apiRequest<unknown>('/api/admin/storage', { auth: true }));
 }
 
-export async function fetchAdminPeople(): Promise<AdminPeople> {
-  return normalizePeople(await apiRequest<unknown>('/api/admin/people', { auth: true }));
+export interface AdminPeopleQuery {
+  limit?: number;
+  offset?: number;
+  query?: string;
+  role?: string;
+}
+
+export async function fetchAdminPeople(params: AdminPeopleQuery = {}): Promise<AdminPeople> {
+  const search = new URLSearchParams();
+  search.set('limit', String(params.limit ?? 30));
+  search.set('offset', String(params.offset ?? 0));
+  if (params.query?.trim()) search.set('q', params.query.trim());
+  if (params.role && params.role !== 'all') search.set('role', params.role);
+  return normalizePeople(await apiRequest<unknown>(
+    `/api/admin/people?${search.toString()}`, { auth: true },
+  ));
 }
 
 /** Смена роли участника (developer). Возвращает обновлённого участника, если backend его отдал. */

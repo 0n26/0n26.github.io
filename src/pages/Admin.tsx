@@ -12,8 +12,8 @@ import type { Role, User } from '../app/api';
 import {
   ROLES, adminErrorMessage, canChangeRoles, canManageInvites, canRebuildCatalog,
   fetchAdminCatalog, fetchAdminOverview, fetchAdminPeople, fetchAdminStorage,
-  fetchAdminSystem, filterPeople, normalizeRole, overviewHealth, overviewProblemBadges,
-  personDisplayName, rebuildCatalog, roleChangeBlockReason, roleLabel,
+  fetchAdminSystem, normalizeRole, overviewHealth, overviewProblemBadges,
+  personDisplayName, rebuildCatalog, roleLabel,
   systemProblemBadges, updatePersonRole,
   type AdminCatalog, type AdminOverview, type AdminPeople, type AdminPerson,
   type AdminStorage, type AdminSystem, type Count,
@@ -30,7 +30,6 @@ import { sourceLabel } from '../app/catalog-admin';
 import { InvitesPanel } from '../ui/InvitesPanel';
 import { ErrorState } from '../ui/States';
 import { AppDialog } from '../ui/overlays/Dialog';
-import { AppSelect } from '../ui/overlays/Select';
 import { AdminShell } from './AdminShell';
 
 // --- общие кусочки ---
@@ -1494,24 +1493,59 @@ function PersonAvatar({ person }: { person: AdminPerson }) {
 }
 
 function PeopleContent({ user }: { user: User }) {
-  const { data, setData, error, loading, reload } = useLoader<AdminPeople>(fetchAdminPeople);
+  const [data, setData] = useState<AdminPeople | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
-  const [sort, setSort] = useState('name');
+  const [offset, setOffset] = useState(0);
   const [pendingRole, setPendingRole] = useState<{ person: AdminPerson; role: Role } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const requestRef = useRef(0);
   const mayChangeRoles = canChangeRoles(user.role);
   const mayManageInvites = canManageInvites(user.role);
   const invitesUnavailable = data?.unavailableBlocks.includes('invites') ?? false;
+  const pageSize = 30;
+
+  const load = useCallback(async (nextOffset: number, nextQuery: string, nextRole: string) => {
+    const request = ++requestRef.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const page = await fetchAdminPeople({
+        limit: pageSize, offset: nextOffset, query: nextQuery, role: nextRole,
+      });
+      if (requestRef.current !== request) return;
+      // Страница уехала за конец после смены роли/фильтра: честно
+      // возвращаемся на последнюю существующую, а не показываем пустоту.
+      if (page.users.length === 0 && page.filteredTotal > 0 && nextOffset >= page.filteredTotal) {
+        const last = Math.floor((page.filteredTotal - 1) / pageSize) * pageSize;
+        setOffset(last);
+        return;
+      }
+      setData(page);
+    } catch (e) {
+      if (requestRef.current === request) setError(e);
+    } finally {
+      if (requestRef.current === request) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => { void load(offset, query, roleFilter); }, query ? 300 : 0);
+    return () => window.clearTimeout(timer);
+  }, [load, offset, query, roleFilter]);
+
+  const reload = useCallback(() => load(offset, query, roleFilter), [load, offset, query, roleFilter]);
 
   const applyRole = async () => {
     if (!pendingRole || !data) return;
     const { person, role } = pendingRole;
-    const blocked = roleChangeBlockReason(user, person, role, data.users);
-    if (blocked) {
-      setActionError(blocked);
+    const developers = data.counts.byRole.developer;
+    if (person.role === 'developer' && role !== 'developer' && developers <= 1) {
+      setActionError('Нельзя убрать последнего разработчика AnHub.');
       setPendingRole(null);
       return;
     }
@@ -1538,8 +1572,6 @@ function PeopleContent({ user }: { user: User }) {
       setNotice(`Роль ${personDisplayName(person)}: ${roleLabel(role)}.`);
       setPendingRole(null);
     } catch (e) {
-      // Backend мог отказать из-за гонки (последний developer, своя роль):
-      // показываем его причину, а не молчим и не меняем список локально.
       setActionError(adminErrorMessage(e));
       setPendingRole(null);
     } finally {
@@ -1547,26 +1579,9 @@ function PeopleContent({ user }: { user: User }) {
     }
   };
 
-  const filtered = useMemo(() => {
-    const rows = filterPeople(data?.users ?? [], query, roleFilter);
-    const roleOrder = new Map(ROLES.map((role, index) => [role, index]));
-    return [...rows].sort((a, b) => {
-      if (sort === 'joined-desc' || sort === 'joined-asc') {
-        const va = a.createdAt ? Date.parse(a.createdAt) : NaN;
-        const vb = b.createdAt ? Date.parse(b.createdAt) : NaN;
-        if (!Number.isFinite(va) && !Number.isFinite(vb)) return 0;
-        if (!Number.isFinite(va)) return 1;
-        if (!Number.isFinite(vb)) return -1;
-        return sort === 'joined-desc' ? vb - va : va - vb;
-      }
-      if (sort === 'role') {
-        return (roleOrder.get(a.role) ?? 9) - (roleOrder.get(b.role) ?? 9)
-          || personDisplayName(a).localeCompare(personDisplayName(b), 'ru');
-      }
-      return personDisplayName(a).localeCompare(personDisplayName(b), 'ru');
-    });
-  }, [data, query, roleFilter, sort]);
   const filtersActive = query.trim() !== '' || roleFilter !== 'all';
+  const from = data && data.users.length ? offset + 1 : 0;
+  const to = data ? offset + data.users.length : 0;
 
   return (
     <>
@@ -1612,63 +1627,57 @@ function PeopleContent({ user }: { user: User }) {
                 <input className="input" type="search" value={query}
                   placeholder="Имя, статус, username или Shikimori"
                   data-testid="admin-people-search"
-                  onInput={(e) => setQuery((e.target as HTMLInputElement).value)} />
+                  onInput={(e) => {
+                    setQuery((e.target as HTMLInputElement).value);
+                    setOffset(0);
+                  }} />
               </label>
-              <AppSelect
-                label="Роль"
-                items={[
-                  { value: 'all', label: 'Все роли' },
-                  ...ROLES.map((role) => ({ value: role, label: roleLabel(role) })),
-                ]}
-                value={roleFilter}
-                onValueChange={setRoleFilter}
-                testId="admin-people-role-filter"
-              />
-              <AppSelect
-                label="Сортировка"
-                items={[
-                  { value: 'name', label: 'По имени' },
-                  { value: 'role', label: 'По роли' },
-                  { value: 'joined-desc', label: 'Сначала новые' },
-                  { value: 'joined-asc', label: 'Сначала давние' },
-                ]}
-                value={sort}
-                onValueChange={setSort}
-                testId="admin-people-sort"
-              />
+              <label className="field">
+                <span className="field-label">Роль</span>
+                <select className="input admin-native-select" value={roleFilter}
+                  data-testid="admin-people-role-filter"
+                  onChange={(e) => {
+                    setRoleFilter((e.target as HTMLSelectElement).value);
+                    setOffset(0);
+                  }}>
+                  <option value="all">Все роли</option>
+                  {ROLES.map((role) => (
+                    <option key={role} value={role}>{roleLabel(role)}</option>
+                  ))}
+                </select>
+              </label>
             </div>
 
             <p className="muted small admin-shown" role="status" data-testid="admin-people-shown">
-              {filtersActive
-                ? `Показано ${filtered.length} из ${data.users.length}`
-                : `Показано ${filtered.length} из ${data.counts.total}`}
+              {data.filteredTotal === 0
+                ? 'Показано 0'
+                : `Показано ${from}–${to} из ${formatCount(data.filteredTotal)}`}
+              {filtersActive ? ' по фильтру' : ''}
               {loading ? ' · обновляем…' : ''}
             </p>
 
-            {filtered.length === 0 ? (
+            {data.users.length === 0 ? (
               <div className="empty-state" role="status" data-testid="admin-people-empty">
-                <strong>
-                  {data.users.length === 0 ? 'Участников пока нет.' : 'Никого не нашлось.'}
-                </strong>
+                <strong>{data.counts.total === 0 ? 'Участников пока нет.' : 'Никого не нашлось.'}</strong>
                 <span>
-                  {data.users.length === 0
+                  {data.counts.total === 0
                     ? 'Список пуст: всего 0.'
                     : 'Измените поиск или фильтр роли.'}
                 </span>
                 {filtersActive ? (
                   <button type="button" className="btn btn-ghost"
-                    onClick={() => { setQuery(''); setRoleFilter('all'); }}>
+                    onClick={() => { setQuery(''); setRoleFilter('all'); setOffset(0); }}>
                     Сбросить фильтры
                   </button>
                 ) : null}
               </div>
             ) : (
               <ul className="admin-people-list">
-                {filtered.map((person) => {
+                {data.users.map((person) => {
                   const isSelf = person.id === user.id;
                   const displayName = personDisplayName(person);
                   const lastDeveloper = person.role === 'developer'
-                    && data.users.filter((u) => u.role === 'developer').length <= 1;
+                    && data.counts.byRole.developer <= 1;
                   return (
                     <li key={person.id} className="admin-person-row" data-testid="admin-person">
                       <PersonAvatar person={person} />
@@ -1694,37 +1703,30 @@ function PeopleContent({ user }: { user: User }) {
                         {isSelf && mayChangeRoles ? (
                           <span className="muted small">Свою роль изменить нельзя.</span>
                         ) : lastDeveloper && mayChangeRoles ? (
-                          <span className="muted small">
-                            Последний разработчик: понизить нельзя.
-                          </span>
+                          <span className="muted small">Последний разработчик: понизить нельзя.</span>
                         ) : null}
                       </span>
                       {mayChangeRoles && !isSelf ? (
-                        <span className="admin-person-role">
-                          <AppSelect
-                            label="Роль"
-                            ariaLabel={`Роль: ${displayName}`}
-                            items={ROLES.map((role) => ({
-                              value: role,
-                              label: roleLabel(role),
-                              disabled: roleChangeBlockReason(
-                                user, person, role, data.users) !== null,
-                            }))}
-                            value={person.role}
+                        <label className="admin-person-role">
+                          <span className="field-label">Роль: {displayName}</span>
+                          <select className="input admin-native-select" value={person.role}
                             disabled={busyId === person.id}
-                            onValueChange={(v) => {
-                              const role = normalizeRole(v);
-                              const blocked = roleChangeBlockReason(
-                                user, person, role, data.users);
-                              if (blocked) {
-                                setActionError(blocked);
+                            data-testid={`admin-person-role-${person.id}`}
+                            onChange={(e) => {
+                              const role = normalizeRole((e.target as HTMLSelectElement).value);
+                              if (person.role === 'developer' && role !== 'developer'
+                                && data.counts.byRole.developer <= 1) {
+                                setActionError('Нельзя убрать последнего разработчика AnHub.');
+                                (e.target as HTMLSelectElement).value = person.role;
                                 return;
                               }
                               if (role !== person.role) setPendingRole({ person, role });
-                            }}
-                            testId={`admin-person-role-${person.id}`}
-                          />
-                        </span>
+                            }}>
+                            {ROLES.map((role) => (
+                              <option key={role} value={role}>{roleLabel(role)}</option>
+                            ))}
+                          </select>
+                        </label>
                       ) : (
                         <span className={`admin-role-label admin-role-${person.role}`}>
                           {roleLabel(person.role)}
@@ -1735,6 +1737,25 @@ function PeopleContent({ user }: { user: User }) {
                 })}
               </ul>
             )}
+
+            {data.filteredTotal > pageSize ? (
+              <nav className="admin-pagination" aria-label="Страницы участников">
+                <button type="button" className="btn btn-ghost" disabled={offset === 0 || loading}
+                  data-testid="admin-people-prev"
+                  onClick={() => setOffset(Math.max(0, offset - pageSize))}>
+                  Назад
+                </button>
+                <span className="muted small">
+                  Страница {Math.floor(offset / pageSize) + 1} из {Math.ceil(data.filteredTotal / pageSize)}
+                </span>
+                <button type="button" className="btn btn-ghost"
+                  disabled={offset + pageSize >= data.filteredTotal || loading}
+                  data-testid="admin-people-next"
+                  onClick={() => setOffset(offset + pageSize)}>
+                  Вперёд
+                </button>
+              </nav>
+            ) : null}
           </Block>
 
           {mayManageInvites ? (
