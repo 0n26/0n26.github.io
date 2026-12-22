@@ -138,8 +138,8 @@ async function fetchManifest(url) {
 
 /** Сборки Pages за 30 дней по обоим окружениям; null без токена. */
 async function fetchQuota() {
-  const token = process.env.CLOUDFLARE_API_TOKEN;
-  const account = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const token = process.env.CLOUDFLARE_API_TOKEN?.trim();
+  const account = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
   if (!token || !account || process.env.WATCHDOG_QUOTA !== '1') return null;
   const since = new Date(Date.now() - 30 * DAY_MS).toISOString();
   let count = 0;
@@ -150,7 +150,10 @@ async function fetchQuota() {
         `/pages/projects/0n26/deployments?env=${env}&per_page=50&page=${page}`,
         { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) },
       ).catch(() => null);
-      if (!response?.ok) return null;
+      if (!response?.ok) {
+        console.log(`::warning::API деплойментов Pages: ${response?.status ?? 'нет ответа'}`);
+        return null;
+      }
       const body = await response.json();
       const result = body.result ?? [];
       count += result.filter((item) => (item.created_on ?? '') >= since).length;
