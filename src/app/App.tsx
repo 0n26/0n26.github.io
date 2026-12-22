@@ -30,6 +30,7 @@ import {
 import { displayNameOf } from './display-name';
 import type { ComponentType } from 'preact';
 import { MobileNav } from '../ui/MobileNav';
+import { DRAWER_NAV_ITEMS } from './mobile-nav';
 
 const nav = [
   { path: '/', label: 'Каталог' },
@@ -191,25 +192,23 @@ function Header({ path, theme, onTheme, user }: {
       <div className="container header-inner">
         <div className="mobile-only">
           <AppDrawer trigger="☰" ariaLabel="Открыть меню навигации" title="AnHub" testId="nav-drawer-trigger">
-            <nav className="drawer-nav" aria-label="Основная навигация">
-              {nav.map((item) => (
-                <a key={item.path} href={item.path} aria-current={navPath === item.path ? 'page' : undefined}>
+            <nav className="drawer-nav" aria-label="Ещё разделы">
+              <span className="drawer-nav-label">Ещё разделы</span>
+              {DRAWER_NAV_ITEMS.map((item) => (
+                <a key={item.path} href={item.path}
+                  aria-current={path === item.path ? 'page' : undefined}>
                   {item.label}
                 </a>
               ))}
-              <a href="/inventory" aria-current={path === '/inventory' ? 'page' : undefined}>Инвентарь</a>
-              <a href="/market" aria-current={path === '/market' ? 'page' : undefined}>Торговая площадка</a>
-              <a href="/about" aria-current={path === '/about' ? 'page' : undefined}>О проекте</a>
-              <a href="/changelog" aria-current={path === '/changelog' ? 'page' : undefined}>Что нового</a>
               {adminHome ? (
                 <a href={adminHome}
                   aria-current={path?.startsWith('/admin') ? 'page' : undefined}>
                   Админка
                 </a>
               ) : null}
-              {user
-                ? <a href="/profile" aria-current={path === '/profile' ? 'page' : undefined}>{displayNameOf(user)}</a>
-                : <a href="/login" aria-current={path === '/login' ? 'page' : undefined}>Вход</a>}
+              {!user ? (
+                <a href="/login" aria-current={path === '/login' ? 'page' : undefined}>Вход</a>
+              ) : null}
             </nav>
           </AppDrawer>
         </div>

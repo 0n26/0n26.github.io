@@ -4,10 +4,20 @@ import type { RoutePath } from './router';
 
 export const MOBILE_NAV_ITEMS = [
   { path: '/', label: 'Каталог', icon: 'grid' },
-  { path: '/recommendations', label: 'Рекомендации', icon: 'compass' },
+  { path: '/recommendations', label: 'Для вас', icon: 'compass' },
   { path: '/schedule', label: 'Расписание', icon: 'calendar' },
   { path: '/feed', label: 'Лента', icon: 'list' },
   { path: '/profile', label: 'Профиль', icon: 'user' },
+] as const;
+
+/** Боковое меню телефона: только разделы вне нижней панели, без дублей. */
+export const DRAWER_NAV_ITEMS = [
+  { path: '/members', label: 'Участники' },
+  { path: '/shop', label: 'Магазин' },
+  { path: '/inventory', label: 'Инвентарь' },
+  { path: '/market', label: 'Торговая площадка' },
+  { path: '/about', label: 'О проекте' },
+  { path: '/changelog', label: 'Что нового' },
 ] as const;
 
 export type MobileNavPath = (typeof MOBILE_NAV_ITEMS)[number]['path'];

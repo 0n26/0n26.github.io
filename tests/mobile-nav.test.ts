@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { MOBILE_NAV_ITEMS, mobileNavActive, mobileNavVisible } from '../src/app/mobile-nav';
+import {
+  DRAWER_NAV_ITEMS, MOBILE_NAV_ITEMS, mobileNavActive, mobileNavVisible,
+} from '../src/app/mobile-nav';
 
 describe('mobile-nav: нижняя панель', () => {
   it('пять пунктов, все маршруты уникальны', () => {
@@ -7,6 +9,14 @@ describe('mobile-nav: нижняя панель', () => {
     expect(new Set(MOBILE_NAV_ITEMS.map((item) => item.path)).size).toBe(5);
     expect(MOBILE_NAV_ITEMS.map((item) => item.path)).toEqual([
       '/', '/recommendations', '/schedule', '/feed', '/profile',
+    ]);
+  });
+
+  it('боковое меню не дублирует нижнюю панель', () => {
+    const bottom = new Set(MOBILE_NAV_ITEMS.map((item) => item.path));
+    expect(DRAWER_NAV_ITEMS.every((item) => !bottom.has(item.path as never))).toBe(true);
+    expect(DRAWER_NAV_ITEMS.map((item) => item.path)).toEqual([
+      '/members', '/shop', '/inventory', '/market', '/about', '/changelog',
     ]);
   });
 
