@@ -725,3 +725,34 @@ describe('recommendations: оптимистичный feedback по id', () => {
     expect(rollbackFeedbackDelete(reactedAgain, base[0])).toEqual(reactedAgain);
   });
 });
+
+describe('recommendations: кэш по идентичности входов', () => {
+  it('тот же items и тот же signals не пересчитываются, новый signals пересчитывает', () => {
+    const catalog = Array.from({ length: 40 }, (_, i) => title({
+      shikimoriId: i + 1, rating: 9 - i / 10, year: 2026 - (i % 5),
+    }));
+    const input = signals({ lists: [entry(1, 'completed', 10)] });
+    const first = buildRecommendations(catalog, input, { currentYear: YEAR });
+    const second = buildRecommendations(catalog, input, { currentYear: YEAR });
+    expect(second).toBe(first);
+    // Другой limit — другой результат, кэш его не подменяет.
+    const limited = buildRecommendations(catalog, input, {
+      currentYear: YEAR, limit: 2,
+    });
+    expect(limited).not.toBe(first);
+    expect(limited.shelves[0].items).toHaveLength(2);
+    // Новая реакция приходит новым объектом signals: пересчёт честный,
+    // скрытый тайтл уходит из витрин.
+    const reacted = buildRecommendations(catalog, signals({
+      lists: input.lists,
+      feedback: [{ shikimoriId: first.shelves[0].items[0].title.shikimoriId, kind: 'hidden' }],
+    }), { currentYear: YEAR });
+    expect(reacted).not.toBe(first);
+    expect(allIds(reacted))
+      .not.toContain(first.shelves[0].items[0].title.shikimoriId);
+    // Причины отобранных карточек на месте во всех витринах.
+    for (const shelf of first.shelves) {
+      for (const item of shelf.items) expect(item.reason.length).toBeGreaterThan(0);
+    }
+  });
+});

@@ -406,8 +406,21 @@ interface TasteProfile {
   usable: boolean;
 }
 
+/**
+ * Ключ жанра с кэшем: различных жанров в каталоге десятки, а genreKey
+ * зовётся для каждого жанра каждого кандидата (десятки тысяч раз на
+ * полном каталоге) — trim/toLowerCase с аллокацией там лишние.
+ */
+const genreKeyCache = new Map<string, string>();
+
 function genreKey(genre: string): string {
-  return genre.trim().toLowerCase();
+  let key = genreKeyCache.get(genre);
+  if (key === undefined) {
+    key = genre.trim().toLowerCase();
+    // Страховка от мусора в снимке: кэш не растёт бесконечно.
+    if (genreKeyCache.size < 512) genreKeyCache.set(genre, key);
+  }
+  return key;
 }
 
 function normalizeVector(weights: Map<string, number>): Map<string, number> {
@@ -492,7 +505,11 @@ function genreAffinity(profile: TasteProfile, title: CanonicalTitle): number {
 
 function typeAffinity(profile: TasteProfile, title: CanonicalTitle): number {
   if (!title.type) return 0;
-  return profile.typeWeights.get(title.type.toLowerCase()) ?? 0;
+  // Типы каталога уже в нижнем регистре: прямой get без аллокации,
+  // toLowerCase только как запасной путь.
+  return profile.typeWeights.get(title.type)
+    ?? profile.typeWeights.get(title.type.toLowerCase())
+    ?? 0;
 }
 
 /** Жанры кандидата, которые профиль любит, сильнейшие первыми. */
@@ -597,31 +614,54 @@ function friendReason(aggregate: FriendAggregate): string {
 
 // --- bounded top-N пул ---
 
+/**
+ * Код причины вместо готовой строки: matchedGenres и текст причины
+ * считаются только для отобранных в витрины карточек (десятки), а не
+ * для всех кандидатов каталога (десятки тысяч). Раньше причина строилась
+ * до TopPool для каждого тайтла и съедала большую часть времени
+ * buildRecommendations на полном каталоге.
+ */
+const REASON_PERSONAL = 0;
+const REASON_COLD_NEW = 1;
+const REASON_RATING = 2;
+const REASON_FRIENDS = 3;
+const REASON_NEW = 4;
+type ReasonCode =
+  | typeof REASON_PERSONAL | typeof REASON_COLD_NEW | typeof REASON_RATING
+  | typeof REASON_FRIENDS | typeof REASON_NEW;
+
 interface ScoredCandidate {
   title: CanonicalTitle;
   score: number;
-  reason: string;
-  friendNames: string[];
-  friendCount: number;
+  reasonCode: ReasonCode;
+  friend: FriendAggregate | null;
 }
 
 /** Детерминированный порядок: счёт, рейтинг, год, id. */
-function isBetter(a: ScoredCandidate, b: ScoredCandidate): boolean {
-  if (a.score !== b.score) return a.score > b.score;
-  const ratingA = visibleRating(a.title.rating) ?? -1;
-  const ratingB = visibleRating(b.title.rating) ?? -1;
+function isBetter(
+  titleA: CanonicalTitle, scoreA: number,
+  titleB: CanonicalTitle, scoreB: number,
+): boolean {
+  if (scoreA !== scoreB) return scoreA > scoreB;
+  const ratingA = visibleRating(titleA.rating) ?? -1;
+  const ratingB = visibleRating(titleB.rating) ?? -1;
   if (ratingA !== ratingB) return ratingA > ratingB;
-  const yearA = a.title.year ?? -1;
-  const yearB = b.title.year ?? -1;
+  const yearA = titleA.year ?? -1;
+  const yearB = titleB.year ?? -1;
   if (yearA !== yearB) return yearA > yearB;
-  return a.title.shikimoriId < b.title.shikimoriId;
+  return titleA.shikimoriId < titleB.shikimoriId;
+}
+
+function candidateIsBetter(a: ScoredCandidate, b: ScoredCandidate): boolean {
+  return isBetter(a.title, a.score, b.title, b.score);
 }
 
 /**
  * Пул лучших кандидатов фиксированной ёмкости: худший элемент известен,
  * большинство кандидатов отсекается одним сравнением с порогом, полной
  * сортировки каталога нет. Ёмкость мала (десятки), пересчёт худшего при
- * замене — линейный по пулу.
+ * замене — линейный по пулу. Отсечённый кандидат объект не аллоцирует:
+ * offer принимает примитивы и сравнивает с порогом до создания записи.
  */
 class TopPool {
   private items: ScoredCandidate[] = [];
@@ -629,16 +669,25 @@ class TopPool {
 
   constructor(private readonly capacity: number) {}
 
-  offer(candidate: ScoredCandidate): void {
+  offer(
+    title: CanonicalTitle,
+    score: number,
+    reasonCode: ReasonCode,
+    friend: FriendAggregate | null = null,
+  ): void {
     if (this.capacity <= 0) return;
     if (this.items.length < this.capacity) {
-      this.items.push(candidate);
+      this.items.push({ title, score, reasonCode, friend });
       if (this.items.length === this.capacity) this.recomputeWorst();
       return;
     }
     if (this.worstIndex < 0) this.recomputeWorst();
-    if (isBetter(candidate, this.items[this.worstIndex])) {
-      this.items[this.worstIndex] = candidate;
+    const worst = this.items[this.worstIndex];
+    if (isBetter(title, score, worst.title, worst.score)) {
+      worst.title = title;
+      worst.score = score;
+      worst.reasonCode = reasonCode;
+      worst.friend = friend;
       this.recomputeWorst();
     }
   }
@@ -646,27 +695,67 @@ class TopPool {
   private recomputeWorst(): void {
     this.worstIndex = 0;
     for (let i = 1; i < this.items.length; i += 1) {
-      if (isBetter(this.items[this.worstIndex], this.items[i])) this.worstIndex = i;
+      if (candidateIsBetter(this.items[this.worstIndex], this.items[i])) {
+        this.worstIndex = i;
+      }
     }
   }
 
   /** Пул по убыванию счёта (сортируются только десятки элементов пула). */
   sorted(): ScoredCandidate[] {
-    return this.items.slice().sort((a, b) => (isBetter(a, b) ? -1 : isBetter(b, a) ? 1 : 0));
+    return this.items.slice().sort((a, b) => (
+      candidateIsBetter(a, b) ? -1 : candidateIsBetter(b, a) ? 1 : 0
+    ));
+  }
+}
+
+/** Текст причины отобранной карточки: единственный вызов matchedGenres. */
+function buildReason(candidate: ScoredCandidate, profile: TasteProfile): string {
+  switch (candidate.reasonCode) {
+    case REASON_PERSONAL: {
+      const matched = matchedGenres(profile, candidate.title);
+      return matched.length > 0
+        ? `Совпадает с вашими вкусами: ${matched.join(', ')}`
+        : ratingReason(candidate.title);
+    }
+    case REASON_COLD_NEW:
+      // Год и число рейтинга уже в мете и бейдже карточки.
+      return 'Недавний выход в каталоге';
+    case REASON_FRIENDS:
+      return candidate.friend ? friendReason(candidate.friend) : ratingReason(candidate.title);
+    case REASON_NEW:
+      // Год и статус уже в мете карточки, причина говорит, чем свеж.
+      return candidate.title.status === 'ongoing'
+        ? 'Новые серии ещё выходят'
+        : candidate.title.status === 'anons'
+          ? 'Выход ещё впереди'
+          : 'Один из самых свежих тайтлов подборки';
+    default:
+      return ratingReason(candidate.title);
   }
 }
 
 /**
  * Жадный отбор из пула с разнообразием и дедупом между витринами:
  * повтор жанров и типа уже отобранных штрафует кандидата, тайтлы из
- * предыдущих витрин пропускаются (пул с запасом даёт замену).
+ * предыдущих витрин пропускаются (пул с запасом даёт замену). Причина
+ * и имена друзей материализуются только для отобранных карточек.
  */
 function selectDiverse(
   pool: ScoredCandidate[],
   limit: number,
   alreadyShown: Set<number>,
+  profile: TasteProfile,
 ): RecommendationItem[] {
-  const remaining = pool.filter((c) => !alreadyShown.has(c.title.shikimoriId));
+  const remaining = pool
+    .filter((c) => !alreadyShown.has(c.title.shikimoriId))
+    .map((candidate) => ({
+      candidate,
+      genreKeys: (candidate.title.genres ?? [])
+        .filter((g) => typeof g === 'string' && g.trim())
+        .map(genreKey),
+      typeKey: candidate.title.type ? candidate.title.type.toLowerCase() : null,
+    }));
   const selected: RecommendationItem[] = [];
   const genreCounts = new Map<string, number>();
   const typeCounts = new Map<string, number>();
@@ -674,40 +763,34 @@ function selectDiverse(
     let bestIndex = 0;
     let bestAdjusted = -Infinity;
     for (let i = 0; i < remaining.length; i += 1) {
-      const candidate = remaining[i];
-      const genres = (candidate.title.genres ?? [])
-        .filter((g) => typeof g === 'string' && g.trim());
+      const { candidate, genreKeys, typeKey } = remaining[i];
       let genrePenalty = 0;
-      for (const genre of genres) genrePenalty += genreCounts.get(genreKey(genre)) ?? 0;
-      genrePenalty = (genrePenalty / Math.sqrt(Math.max(1, genres.length))) * 0.45;
-      const typePenalty = candidate.title.type
-        ? (typeCounts.get(candidate.title.type.toLowerCase()) ?? 0) * 0.2
-        : 0;
+      for (const key of genreKeys) genrePenalty += genreCounts.get(key) ?? 0;
+      genrePenalty = (genrePenalty / Math.sqrt(Math.max(1, genreKeys.length))) * 0.45;
+      const typePenalty = typeKey ? (typeCounts.get(typeKey) ?? 0) * 0.2 : 0;
       const adjusted = candidate.score - genrePenalty - typePenalty;
       if (adjusted > bestAdjusted
-        || (adjusted === bestAdjusted && isBetter(candidate, remaining[bestIndex]))) {
+        || (adjusted === bestAdjusted
+          && candidateIsBetter(candidate, remaining[bestIndex].candidate))) {
         bestAdjusted = adjusted;
         bestIndex = i;
       }
     }
-    const [picked] = remaining.splice(bestIndex, 1);
+    const [{ candidate: picked, genreKeys: pickedGenreKeys, typeKey: pickedTypeKey }] =
+      remaining.splice(bestIndex, 1);
     selected.push({
       title: picked.title,
       score: picked.score,
-      reason: picked.reason,
-      friendNames: picked.friendNames,
-      friendCount: picked.friendCount,
+      reason: buildReason(picked, profile),
+      friendNames: picked.friend ? picked.friend.names.slice(0, 2) : [],
+      friendCount: picked.friend ? picked.friend.count : 0,
     });
     alreadyShown.add(picked.title.shikimoriId);
-    for (const genre of picked.title.genres ?? []) {
-      if (typeof genre === 'string' && genre.trim()) {
-        const key = genreKey(genre);
-        genreCounts.set(key, (genreCounts.get(key) ?? 0) + 1);
-      }
+    for (const key of pickedGenreKeys) {
+      genreCounts.set(key, (genreCounts.get(key) ?? 0) + 1);
     }
-    if (picked.title.type) {
-      const type = picked.title.type.toLowerCase();
-      typeCounts.set(type, (typeCounts.get(type) ?? 0) + 1);
+    if (pickedTypeKey) {
+      typeCounts.set(pickedTypeKey, (typeCounts.get(pickedTypeKey) ?? 0) + 1);
     }
   }
   return selected;
@@ -721,11 +804,17 @@ function ratingComponent(title: CanonicalTitle): number {
   return Math.max(-1.2, Math.min(1.2, (rating - 7) / 2));
 }
 
+/** min(0.3, log1p(n) * 0.12) для n=0..64: log1p на каждого кандидата лишний. */
+const RELEASE_AVAILABILITY = Array.from(
+  { length: 65 },
+  (_, n) => Math.min(0.3, Math.log1p(n) * 0.12),
+);
+
 function availabilityComponent(title: CanonicalTitle): number {
   // Релизы — только внутренний сигнал «есть что смотреть»; источник и
   // число релизов в UI не показываются.
   const releases = title.releases?.length ?? 0;
-  let score = releases > 0 ? Math.min(0.3, Math.log1p(releases) * 0.12) : -1.2;
+  let score = releases > 0 ? RELEASE_AVAILABILITY[Math.min(releases, 64)] : -1.2;
   if (title.status === 'ongoing') score += 0.15;
   if (title.status === 'anons') score -= 1.2;
   return score;
@@ -739,6 +828,18 @@ function ratingReason(title: CanonicalTitle): string {
 }
 
 /**
+ * Кэш результата по идентичности входов: тот же массив items и тот же
+ * объект signals (страница пересобирает signals новым объектом при
+ * каждой реакции, снимок каталога между разделами держится в памяти)
+ * не пересчитывают витрины повторно. Входы считаются неизменяемыми:
+ * мутация массива или сигналов на месте кэш не увидит.
+ */
+const recommendationsCache = new WeakMap<
+  readonly CanonicalTitle[],
+  WeakMap<RecommendationSignals, Map<string, RecommendationsResult>>
+>();
+
+/**
  * Построить витрины рекомендаций по снимку каталога и сигналам.
  * Исключаются из всех витрин: все свои list entries (watching, planned,
  * completed, on_hold, dropped) и весь feedback (hidden, not_interested).
@@ -750,6 +851,30 @@ export function buildRecommendations(
 ): RecommendationsResult {
   const limit = Math.max(1, Math.floor(options.limit ?? 12));
   const currentYear = options.currentYear ?? new Date().getFullYear();
+  const cacheKey = `${limit}:${currentYear}`;
+  let bySignals = recommendationsCache.get(items);
+  const cached = bySignals?.get(signals)?.get(cacheKey);
+  if (cached) return cached;
+  const result = computeRecommendations(items, signals, limit, currentYear);
+  if (!bySignals) {
+    bySignals = new WeakMap();
+    recommendationsCache.set(items, bySignals);
+  }
+  let byOptions = bySignals.get(signals);
+  if (!byOptions) {
+    byOptions = new Map();
+    bySignals.set(signals, byOptions);
+  }
+  byOptions.set(cacheKey, result);
+  return result;
+}
+
+function computeRecommendations(
+  items: readonly CanonicalTitle[],
+  signals: RecommendationSignals,
+  limit: number,
+  currentYear: number,
+): RecommendationsResult {
   const shelfCount = 4;
   // Запас пула на дедуп между витринами: предыдущие витрины могут забрать
   // до limit тайтлов каждая, последней всё равно хватит кандидатов.
@@ -801,65 +926,46 @@ export function buildRecommendations(
         ? Math.max(0, 3 - (currentYear - title.year)) * 0.35
         : 0;
       const isNew = title.year !== null && title.year >= currentYear - 1;
-      personalPool.offer({
+      personalPool.offer(
         title,
-        score: rating * 1.6 + recency + availability,
-        // Год и число рейтинга уже в мете и бейдже карточки.
-        reason: isNew
-          ? 'Недавний выход в каталоге'
-          : ratingReason(title),
-        friendNames: [],
-        friendCount: 0,
-      });
+        rating * 1.6 + recency + availability,
+        isNew ? REASON_COLD_NEW : REASON_RATING,
+      );
     } else {
-      const matched = matchedGenres(profile, title);
-      personalPool.offer({
+      // matchedGenres здесь не считается: причина отложена до отбора.
+      personalPool.offer(
         title,
-        score: genre * 3 + type * 0.4 + rating * 0.7 + availability,
-        reason: matched.length > 0
-          ? `Совпадает с вашими вкусами: ${matched.join(', ')}`
-          : ratingReason(title),
-        friendNames: [],
-        friendCount: 0,
-      });
+        genre * 3 + type * 0.4 + rating * 0.7 + availability,
+        REASON_PERSONAL,
+      );
     }
 
     // «Друзья смотрят»: только присланные entries, вкус — лёгкая поправка.
     const friend = friendsByTitle.get(title.shikimoriId);
     if (friend) {
-      friendsPool.offer({
+      friendsPool.offer(
         title,
-        score: friend.score * 2 + genre * 0.8 + rating * 0.4 + availability * 0.5,
-        reason: friendReason(friend),
-        friendNames: friend.names.slice(0, 2),
-        friendCount: friend.count,
-      });
+        friend.score * 2 + genre * 0.8 + rating * 0.4 + availability * 0.5,
+        REASON_FRIENDS,
+        friend,
+      );
     }
 
     // «Популярное»: рейтинг зрителей и доступность; своих данных о
     // просмотрах у клиента нет, поэтому причина честно про рейтинг.
-    popularPool.offer({
+    popularPool.offer(
       title,
-      score: (title.rating ?? 0) * 1.5 + availability + rating * 0.5,
-      reason: ratingReason(title),
-      friendNames: [],
-      friendCount: 0,
-    });
+      (title.rating ?? 0) * 1.5 + availability + rating * 0.5,
+      REASON_RATING,
+    );
 
     // «Новинки»: год главный, рейтинг — тай-брейк внутри года.
     if (title.year !== null && Number.isFinite(title.year)) {
-      newPool.offer({
+      newPool.offer(
         title,
-        score: title.year + rating * 0.4 + availability * 0.5,
-        // Год и статус уже в мете карточки, причина говорит, чем свеж.
-        reason: title.status === 'ongoing'
-          ? 'Новые серии ещё выходят'
-          : title.status === 'anons'
-            ? 'Выход ещё впереди'
-            : 'Один из самых свежих тайтлов подборки',
-        friendNames: [],
-        friendCount: 0,
-      });
+        title.year + rating * 0.4 + availability * 0.5,
+        REASON_NEW,
+      );
     }
   }
 
@@ -868,22 +974,22 @@ export function buildRecommendations(
     {
       id: 'personal',
       title: 'Тебе понравится',
-      items: selectDiverse(personalPool.sorted(), limit, shown),
+      items: selectDiverse(personalPool.sorted(), limit, shown, profile),
     },
     {
       id: 'friends',
       title: 'Друзья смотрят',
-      items: selectDiverse(friendsPool.sorted(), limit, shown),
+      items: selectDiverse(friendsPool.sorted(), limit, shown, profile),
     },
     {
       id: 'popular',
       title: 'Популярное',
-      items: selectDiverse(popularPool.sorted(), limit, shown),
+      items: selectDiverse(popularPool.sorted(), limit, shown, profile),
     },
     {
       id: 'new',
       title: 'Новинки',
-      items: selectDiverse(newPool.sorted(), limit, shown),
+      items: selectDiverse(newPool.sorted(), limit, shown, profile),
     },
   ];
 
