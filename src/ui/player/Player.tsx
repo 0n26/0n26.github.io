@@ -281,7 +281,8 @@ export function Player({
     const ratio = coverage.ratio(duration);
     if (!coverage.reached(duration)) return;
     const now = performance.now();
-    if (now - (progressLastAttempt.current.get(forEpisode) ?? 0) < 15_000) return;
+    const lastAttempt = progressLastAttempt.current.get(forEpisode);
+    if (lastAttempt !== undefined && now - lastAttempt < 15_000) return;
     progressLastAttempt.current.set(forEpisode, now);
     progressInFlight.current.add(forEpisode);
     void reportPlayerProgress(shikimoriId, forEpisode, episodesTotal, ratio)
