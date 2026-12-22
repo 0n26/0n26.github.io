@@ -128,3 +128,65 @@ export function reservedVersionsFromGit(baseVersion) {
   const tags = git('tag', '--list', 'v[0-9]*.[0-9]*.[0-9]*').split('\n').filter(Boolean);
   return reservedVersionsFromTags(tags, baseVersion);
 }
+
+const backportTrailer = /^Hotfix-Backport:[ \t]*(v\d+\.\d+\.\d+)[ \t]*$/m;
+
+/** Трейлер backport в теле squash-коммита main: `Hotfix-Backport: vX.Y.Z`. */
+export function parseBackportTrailer(body) {
+  return backportTrailer.exec(body ?? '')?.[1] ?? null;
+}
+
+/**
+ * Ожидающие backport: hotfix-версии, чей трейлер ещё не появился в
+ * main. Обычный релиз до backport заблокирован (0N2-291), иначе
+ * накопленный набор уехал бы в production без срочного исправления и
+ * откатил бы его молча.
+ */
+export function pendingBackports({ hotfixVersions, mainBodies }) {
+  const done = new Set(mainBodies.map((body) => parseBackportTrailer(body)).filter(Boolean));
+  return hotfixVersions
+    .map((version) => (version.startsWith('v') ? version : `v${version}`))
+    .filter((tag) => tagPattern.test(tag) && !done.has(tag))
+    .sort((a, b) => compareVersions(a.slice(1), b.slice(1)));
+}
+
+export function assertOrdinaryReleaseAllowed(pending) {
+  if (pending?.length) {
+    throw new Error(
+      `Обычный релиз заблокирован: нет backport в main для ${pending.join(', ')}. ` +
+      'Сначала backport PR с трейлером Hotfix-Backport, затем релиз.',
+    );
+  }
+  return true;
+}
+
+/**
+ * Ожидающие backport по git: релизный тег, чей исходный коммит не
+ * предок main, — hotfix-ветка (обычный релиз всегда из main), пока в
+ * main нет его трейлера. Маркер release-incident.json в дереве тега,
+ * если есть, подтверждает вид операции в аудите.
+ */
+export function pendingBackportsFromGit(mainRef = 'origin/main') {
+  const tags = git('tag', '--list', 'v[0-9]*.[0-9]*.[0-9]*').split('\n').filter(Boolean);
+  const hotfixVersions = tags.filter((tag) => !isAncestor(tagSourceSha(tag), mainRef));
+  const bodies = git('log', '--format=%B%x00', mainRef).split('\0');
+  return pendingBackports({ hotfixVersions, mainBodies: bodies });
+}
+
+if (import.meta.main) {
+  const [mode, ...args] = process.argv.slice(2);
+  const option = (name, fallback = null) => {
+    const index = args.indexOf(name);
+    return index === -1 ? fallback : args[index + 1];
+  };
+  if (mode === 'check-backport') {
+    const pending = pendingBackportsFromGit(option('--ref', 'origin/main'));
+    if (pending.length) {
+      console.error(`backport pending: ${pending.join(', ')} — обычный релиз заблокирован`);
+      process.exit(2);
+    }
+    console.log('backport pending: нет, обычный релиз не заблокирован');
+  } else {
+    throw new Error('Укажите check-backport (остальные режимы добавляются задачами этапа).');
+  }
+}

@@ -14,6 +14,8 @@ const sections = new Map([
 
 /** Impact изменения: trailer squash-коммита, иначе тип заголовка. */
 export function impactOf(title, body = '') {
+  // Backport hotfix не дублируется в changelog следующего релиза.
+  if (/^Hotfix-Backport:[ \t]*v\d+\.\d+\.\d+[ \t]*$/m.test(body)) return 'none';
   const trailer = parseImpactTrailer(body);
   if (trailer) return trailer.impact;
   const change = /^(feat|fix|perf|docs|style|refactor|test|build|ci|chore|revert|deps)(?:\([A-Za-z0-9._/-]+\))?(!)?: [^\s].*$/.exec(title);
@@ -137,7 +139,7 @@ function describeBody(message) {
   if (!section) return '';
   const description = body.slice(section.index + section[0].length).split(/^##[ \t]+/m, 1)[0];
   return publicChangelogText(description
-    .split(/^(?:BREAKING[ -]CHANGE|Release-Impact(?:-Override)?|Release-As|Co-authored-by|Signed-off-by|Reviewed-by|Refs|Fixes|Closes)(?::| #)/mi, 1)[0]);
+    .split(/^(?:BREAKING[ -]CHANGE|Release-Impact(?:-Override)?|Hotfix-Backport|Release-As|Co-authored-by|Signed-off-by|Reviewed-by|Refs|Fixes|Closes)(?::| #)/mi, 1)[0]);
 }
 
 function command(executable, args, options) {
