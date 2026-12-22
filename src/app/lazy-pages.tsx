@@ -1,7 +1,8 @@
 // Ленивые маршруты: тяжёлые разделы (админка, профиль, участники, вход,
-// changelog, about) не входят в главный чанк и подгружаются динамическим
-// импортом при первом переходе. Каталог/расписание/тайтл остаются статичными:
-// это основной сценарий, их код нужен сразу.
+// changelog, about, расписание) не входят в главный чанк и подгружаются
+// динамическим импортом при первом переходе. Каталог и тайтл остаются
+// статичными: это основной сценарий, их код нужен сразу, а расписание
+// ушло в ленивый чанк ради бюджета главного (150 KiB gzip).
 //
 // Фокус навигации не трогаем: useRoute в App.tsx переводит фокус в #content
 // при popstate, а обёртка рендерится внутри #content и фокус не перехватывает —
@@ -124,3 +125,7 @@ export const AdminReportsPage = lazyPage('жалобы', () =>
   import('../pages/AdminReports').then((m) => m.AdminReportsPage));
 export const AdminVersionsPage = lazyPage('версии', () =>
   import('../pages/AdminVersions').then((m) => m.AdminVersionsPage));
+export const SchedulePage = lazyPage('расписание', () =>
+  import('../pages/Schedule').then((m) => m.SchedulePage));
+export const NotFoundPage = lazyPage('страницу', () =>
+  import('../pages/Empty').then((m) => m.NotFoundPage));

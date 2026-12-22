@@ -25,16 +25,19 @@ import {
   CATALOG_SORT_ITEMS, catalogSortHint, parseCatalogSort, sortCatalogItems, type CatalogSort,
 } from '../app/catalog-sort';
 import {
-  catalogLoadMoreAriaLabel, catalogLoadMoreLabel, catalogShownLabel,
-  formatCatalogCount,
+  CATALOG_PAGE_SIZE, catalogLoadMoreAriaLabel, catalogLoadMoreLabel,
+  catalogShownLabel, formatCatalogCount,
 } from '../app/catalog-pagination';
+import {
+  parseCatalogReturnState, withCatalogReturnState, type CatalogReturnState,
+} from '../app/catalog-return';
 import { formatTime, listContinue, type WatchPosition } from '../app/positions';
 import { animePath } from '../app/router';
 import { AppSelect } from '../ui/overlays/Select';
 import { ErrorState, LoginRequired, SkeletonGrid, isUnauthorized } from '../ui/States';
 import { Poster, TitleCard } from '../ui/TitleCard';
 
-const PAGE_SIZE = 60;
+const PAGE_SIZE = CATALOG_PAGE_SIZE;
 const ALL = 'all';
 
 const typeItems = [
@@ -129,7 +132,10 @@ function syncUrl(filters: FilterState): void {
   }
   if (filters.sort !== 'default') params.set('sort', filters.sort);
   const query = params.toString();
-  window.history.replaceState(null, '', query ? `/?${query}` : '/');
+  // Состояние возврата в history.state не затираем сменой фильтра.
+  window.history.replaceState(
+    window.history.state, '', query ? `/?${query}` : '/',
+  );
 }
 
 function ContinueRow({ items }: { items: WatchPosition[] }) {
@@ -188,7 +194,13 @@ function CatalogCacheIndicator({ status, fallback }: {
 
 type Phase = 'init' | 'snapshot' | 'fallback';
 
-export function CatalogPage() {
+export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
+  // Возврат по Back/Forward: запись каталога несёт shown/scroll/фокус в
+  // history.state (catalog-return.ts). Прямая навигация создаёт запись
+  // без состояния: первая порция и верх страницы.
+  const [returnState] = useState<CatalogReturnState | null>(
+    () => parseCatalogReturnState(window.history.state, PAGE_SIZE),
+  );
   const [filters, setFilters] = useState<FilterState>(initialFilters);
   const [searchInput, setSearchInput] = useState(filters.q);
   const [phase, setPhase] = useState<Phase>('init');
@@ -196,7 +208,8 @@ export function CatalogPage() {
   const [cacheStatus, setCacheStatus] = useState<CatalogCacheStatus>(
     { state: 'loading', version: null, builtAt: null },
   );
-  const [shown, setShown] = useState(PAGE_SIZE);
+  const savedPlace = restorePlace ? returnState : null;
+  const [shown, setShown] = useState(savedPlace?.shown ?? PAGE_SIZE);
   // Запасной постраничный путь: свои items/total, чтобы ошибка страницы
   // не теряла уже загруженное и не смешивалась с локальным снимком.
   const [fallbackItems, setFallbackItems] = useState<CanonicalTitle[] | null>(null);
@@ -213,7 +226,34 @@ export function CatalogPage() {
   const filtersRef = useRef(filters);
   filtersRef.current = filters;
   const prevFiltersRef = useRef<FilterState | null>(null);
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
+  const fallbackCountRef = useRef(0);
+  const focusHrefRef = useRef(savedPlace?.focusHref ?? null);
+  // Восстановление места после Back ждёт карточек; пока оно не применено,
+  // сохранение состояния выключено, иначе промежуточный верх страницы
+  // затрёт сохранённую позицию.
+  const restoreRef = useRef(
+    savedPlace && (savedPlace.scrollY > 0 || savedPlace.focusHref)
+      ? savedPlace
+      : null,
+  );
   const hasSession = Boolean(getSession());
+
+  const saveReturnState = () => {
+    if (restoreRef.current || window.location.pathname !== '/') return;
+    window.history.replaceState(
+      withCatalogReturnState(window.history.state, {
+        shown: Math.max(shownRef.current, fallbackCountRef.current),
+        scrollY: window.scrollY | 0,
+        focusHref: focusHrefRef.current,
+      }),
+      '',
+      window.location.pathname + window.location.search,
+    );
+  };
+  const saveReturnStateRef = useRef(saveReturnState);
+  saveReturnStateRef.current = saveReturnState;
 
   const applySnapshot = (next: CatalogSnapshotData) => {
     const previous = snapshotRef.current;
@@ -223,6 +263,9 @@ export function CatalogPage() {
     const scrollY = previous && previous.version !== next.version ? window.scrollY : null;
     snapshotRef.current = next;
     setSnapshot(next);
+    if (fallbackCountRef.current > shownRef.current) {
+      setShown(fallbackCountRef.current);
+    }
     phaseRef.current = 'snapshot';
     setPhase('snapshot');
     setError(null);
@@ -234,18 +277,21 @@ export function CatalogPage() {
     }
   };
 
-  const loadFallback = async (offset: number, append: boolean) => {
+  const loadFallback = async (
+    offset: number, append: boolean,
+  ): Promise<{ count: number; total: number } | null> => {
     const seq = ++requestSeq.current;
     try {
       const page = await fetchCatalog(toApiFilters(filtersRef.current, offset));
-      if (seq !== requestSeq.current) return;
+      if (seq !== requestSeq.current) return null;
       setFallbackTotal(page.total);
       setFallbackDegraded(page.degraded ?? []);
       setError(null);
       setAppendError(false);
       setFallbackItems((prev) => (append && prev ? [...prev, ...page.items] : page.items));
+      return { count: page.items.length, total: page.total };
     } catch (e) {
-      if (seq !== requestSeq.current) return;
+      if (seq !== requestSeq.current) return null;
       if (append) {
         // Уже загруженные карточки остаются, повтор — кнопкой у алерта.
         setAppendError(true);
@@ -253,8 +299,21 @@ export function CatalogPage() {
         setFallbackItems((prev) => prev ?? null);
         setError(e);
       }
+      return null;
     } finally {
       if (seq === requestSeq.current) setLoadingMore(false);
+    }
+  };
+
+  // Первый вход и возврат по Back в запасном пути: догружаем страницы,
+  // пока не наберётся сохранённое число карточек (или весь результат).
+  const loadFallbackInitial = async (target: number = shownRef.current) => {
+    let loaded = 0;
+    for (;;) {
+      const page = await loadFallback(loaded, loaded > 0);
+      if (!page || page.count === 0) return;
+      loaded += page.count;
+      if (loaded >= target || loaded >= page.total) return;
     }
   };
 
@@ -277,7 +336,7 @@ export function CatalogPage() {
         // попытки по расписанию и при появлении снимка переключит экран.
         phaseRef.current = 'fallback';
         setPhase('fallback');
-        void loadFallback(0, false);
+        void loadFallbackInitial();
       }
     } finally {
       syncingRef.current = false;
@@ -304,7 +363,7 @@ export function CatalogPage() {
         // сразу, пока полный снимок качается фоном для офлайна и поиска.
         phaseRef.current = 'fallback';
         setPhase('fallback');
-        void loadFallback(0, false);
+        void loadFallbackInitial();
       }
       void syncRef.current();
     })();
@@ -332,6 +391,27 @@ export function CatalogPage() {
     };
   }, [hasSession]);
 
+  // Позиция и число карточек пишутся в запись каталога по мере прокрутки
+  // и подгрузки, чтобы Back из тайтла вернул ровно сюда. Вмешательство
+  // пользователя до завершения восстановления отменяет его.
+  useEffect(() => {
+    if (!hasSession) return;
+    let timer = 0;
+    const onScroll = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => saveReturnStateRef.current(), 150);
+    };
+    const cancelRestore = () => { restoreRef.current = null; };
+    const events = ['wheel', 'touchmove', 'keydown', 'pointerdown'] as const;
+    window.addEventListener('scroll', onScroll, { passive: true });
+    events.forEach((event) => window.addEventListener(event, cancelRestore, { passive: true }));
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      events.forEach((event) => window.removeEventListener(event, cancelRestore));
+      window.clearTimeout(timer);
+    };
+  }, [hasSession]);
+
   // Поиск с дебаунсом: запрос уходит после паузы в наборе.
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -343,7 +423,13 @@ export function CatalogPage() {
   useEffect(() => {
     if (!hasSession) return;
     syncUrl(filters);
-    setShown(PAGE_SIZE);
+    // Монтирование (в т.ч. возврат по Back с подгруженными карточками)
+    // shown не сбрасывает; сброс — только на реальную смену фильтра.
+    if (prevFiltersRef.current !== null) {
+      restoreRef.current = null;
+      focusHrefRef.current = null;
+      setShown(PAGE_SIZE);
+    }
     // Смена только сортировки сеть не дёргает: она локальная и в запасном
     // пути применяется к уже загруженным карточкам.
     const prev = prevFiltersRef.current;
@@ -358,7 +444,7 @@ export function CatalogPage() {
       setFallbackItems(null);
       setError(null);
       setAppendError(false);
-      void loadFallback(0, false);
+      void loadFallbackInitial(PAGE_SIZE);
     }
     // loadFallback читает фильтры из ref; пересоздание не нужно.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -389,6 +475,50 @@ export function CatalogPage() {
         : null;
   const total = phase === 'fallback' ? fallbackTotal : filtered.length;
   const degraded = phase === 'fallback' ? fallbackDegraded : (snapshot?.degraded ?? []);
+  fallbackCountRef.current = fallbackItems?.length ?? 0;
+
+  // Число подгруженных карточек — часть состояния возврата.
+  useEffect(() => {
+    saveReturnStateRef.current();
+  }, [shown, fallbackItems]);
+
+  // Восстановление места после Back: ждём, пока карточки реально на
+  // экране в сохранённом числе, затем прокрутка и фокус на карточку
+  // без сдвига страницы (preventScroll), чтобы фокус не уводил от места.
+  const itemsLength = items?.length ?? null;
+  useEffect(() => {
+    const restore = restoreRef.current;
+    if (!restore || itemsLength === null) return;
+    if (itemsLength < Math.min(restore.shown, total)) return;
+    let attempts = 0;
+    let timer = 0;
+    let cancelled = false;
+    const apply = () => {
+      if (cancelled || restoreRef.current !== restore) return;
+      window.scrollTo(0, restore.scrollY);
+      attempts += 1;
+      const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+      if (Math.abs(window.scrollY - restore.scrollY) > 2
+        && restore.scrollY <= maxScroll + 2 && attempts < 20) {
+        timer = window.setTimeout(apply, 100);
+        return;
+      }
+      const card = restore.focusHref
+        ? document.querySelector(`a[href="${restore.focusHref}"]`)
+        : null;
+      const target = (card as HTMLElement | null)
+        ?? document.getElementById('content');
+      target?.focus({ preventScroll: true });
+      restoreRef.current = null;
+      saveReturnStateRef.current();
+    };
+    const raf = window.requestAnimationFrame(apply);
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
+  }, [itemsLength, total]);
 
   if (!hasSession || isUnauthorized(error)) {
     return (
@@ -419,16 +549,26 @@ export function CatalogPage() {
       setShown((prev) => prev + PAGE_SIZE);
     }
   };
+  // Клик по карточке фиксирует фокус и позицию до push в тайтл: Back
+  // вернёт фокус на эту карточку, а не на верх страницы.
+  const onCatalogClickCapture = (event: MouseEvent) => {
+    const anchor = (event.target as HTMLElement).closest?.('a');
+    const href = anchor?.getAttribute('href');
+    if (href?.startsWith('/anime/')) {
+      focusHrefRef.current = href;
+      saveReturnStateRef.current();
+    }
+  };
   const retry = () => {
     setError(null);
     setAppendError(false);
     void syncRef.current().then(() => {
-      if (phaseRef.current === 'fallback' && !fallbackItems) void loadFallback(0, false);
+      if (phaseRef.current === 'fallback' && !fallbackItems) void loadFallbackInitial();
     });
   };
 
   return (
-    <main className="container page">
+    <main className="container page" onClickCapture={onCatalogClickCapture}>
       <h1 className="page-title">Каталог</h1>
       <p className="muted">Весь каталог аниме в одном месте.</p>
       <CatalogCacheIndicator status={cacheStatus} fallback={phase === 'fallback'} />
