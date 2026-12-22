@@ -2941,6 +2941,13 @@ a.community-actor:hover .community-actor-name { color: var(--accent); }
 .recommendation-action:hover { background: var(--surface-muted); border-color: var(--accent); }
 .recommendation-action:active { background: var(--surface-muted); }
 .recommendation-action[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
+/* «Планирую» на анонсе «Скоро выйдет»: текстовая кнопка на всю ширину
+   карточки, цель 44px, та же геометрия, что действия скрытых. */
+.recommendation-plan {
+  width: 100%; min-height: 44px; margin-top: auto; padding: 8px 10px;
+  font-size: 14px; white-space: nowrap;
+}
+.recommendation-plan[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
 /* Вид «Скрытые»: фильтры, бейдж вида с датой, возврат и смена вида. */
 .recommendations-hidden-filters {
   display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 20px;

@@ -349,11 +349,13 @@ describe('recommendations: анонсы и доступность новинок
         entries: [entry(2, 'planned')],
       }],
     }), { currentYear: YEAR, limit: 6 });
-    expect(allIds(result)).not.toContain(2);
-    for (const shelf of result.shelves) {
+    for (const shelf of result.shelves.filter((x) => x.id !== 'upcoming')) {
+      expect(shelf.items.map((item) => item.title.shikimoriId), shelf.id)
+        .not.toContain(2);
       expect(shelf.items.every((item) => item.title.status !== 'anons'), shelf.id)
         .toBe(true);
     }
+    expect(shelfIds(result, 'upcoming')).toContain(2);
   });
 
   it('холодный старт тоже без анонсов', () => {
@@ -369,7 +371,11 @@ describe('recommendations: анонсы и доступность новинок
       currentYear: YEAR, limit: 6,
     });
     expect(result.coldStart).toBe('no-lists');
-    expect(allIds(result)).not.toContain(1);
+    for (const shelf of result.shelves.filter((x) => x.id !== 'upcoming')) {
+      expect(shelf.items.map((item) => item.title.shikimoriId), shelf.id)
+        .not.toContain(1);
+    }
+    expect(shelfIds(result, 'upcoming')).toContain(1);
   });
 
   it('«Новинки» только с релизами: свежий без релизов не попадает', () => {
@@ -392,6 +398,92 @@ describe('recommendations: анонсы и доступность новинок
     const fresh = shelfIds(result, 'new');
     expect(fresh).not.toContain(1);
     expect(fresh).toContain(3);
+  });
+});
+
+describe('recommendations: витрина «Скоро выйдет»', () => {
+  const anons = (partial: Partial<CanonicalTitle> & { shikimoriId: number }) => title({
+    status: 'anons', releases: [], rating: 7, genres: ['Комедия'], ...partial,
+  });
+
+  it('последняя витрина, только анонсы, ближайший год раньше далёкого сильного', () => {
+    const catalog = [
+      title({ shikimoriId: 1, genres: ['Драма'], rating: 9 }),
+      anons({ shikimoriId: 2, year: YEAR + 1 }),
+      // 2028 с максимальными сигналами: жанр, рейтинг, друг планирует.
+      anons({ shikimoriId: 3, year: YEAR + 2, genres: ['Драма'], rating: 10 }),
+      anons({ shikimoriId: 4, year: YEAR }),
+      ...Array.from({ length: 20 }, (_, i) => title({
+        shikimoriId: 100 + i, rating: 8, year: 2015 + (i % 10),
+      })),
+    ];
+    const result = buildRecommendations(catalog, signals({
+      lists: [entry(1, 'completed', 10)],
+      friends: [{
+        id: 'f1', username: 'anna', displayName: 'Анна', avatarUrl: null,
+        entries: [entry(3, 'planned')],
+      }],
+    }), { currentYear: YEAR, limit: 12 });
+    expect(result.shelves[result.shelves.length - 1].id).toBe('upcoming');
+    const upcoming = shelfIds(result, 'upcoming');
+    expect(upcoming).toEqual(expect.arrayContaining([2, 3, 4]));
+    expect(upcoming.indexOf(2)).toBeLessThan(upcoming.indexOf(3));
+    expect(upcoming.indexOf(4)).toBeLessThan(upcoming.indexOf(3));
+    const shelf = result.shelves.find((x) => x.id === 'upcoming')!;
+    expect(shelf.title).toBe('Скоро выйдет');
+    expect(shelf.items.every((item) => item.title.status === 'anons')).toBe(true);
+    for (const item of shelf.items) {
+      expect(item.reason).toContain('Выход ещё впереди');
+    }
+    const ids = allIds(result);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it('без года только сильные сигналы: жанр, друг или рейтинг', () => {
+    const catalog = [
+      title({ shikimoriId: 1, genres: ['Драма'], rating: 9 }),
+      anons({ shikimoriId: 2, year: null }),
+      anons({ shikimoriId: 3, year: null, genres: ['Драма'] }),
+      anons({ shikimoriId: 4, year: null, rating: 9 }),
+      anons({ shikimoriId: 5, year: null }),
+      anons({ shikimoriId: 6, year: YEAR - 3 }),
+      anons({ shikimoriId: 7, year: YEAR + 5 }),
+    ];
+    const result = buildRecommendations(catalog, signals({
+      lists: [entry(1, 'completed', 10)],
+      friends: [{
+        id: 'f1', username: 'anna', displayName: 'Анна', avatarUrl: null,
+        entries: [entry(5, 'planned')],
+      }],
+    }), { currentYear: YEAR, limit: 12 });
+    const upcoming = shelfIds(result, 'upcoming');
+    expect(upcoming).toEqual(expect.arrayContaining([3, 4, 5]));
+    expect(upcoming).not.toContain(2);
+    expect(upcoming).not.toContain(6);
+    expect(upcoming).not.toContain(7);
+    const shelf = result.shelves.find((x) => x.id === 'upcoming')!;
+    const byFriend = shelf.items.find((item) => item.title.shikimoriId === 5)!;
+    expect(byFriend.reason).toContain('Анна');
+    expect(byFriend.reason).toContain('год пока не объявлен');
+    expect(byFriend.friendCount).toBe(1);
+  });
+
+  it('скрытые, не интересно и свои списки убирают анонс как везде', () => {
+    const catalog = [
+      title({ shikimoriId: 1, genres: ['Драма'], rating: 9 }),
+      anons({ shikimoriId: 2, year: YEAR + 1, genres: ['Драма'] }),
+      anons({ shikimoriId: 3, year: YEAR + 1, genres: ['Драма'] }),
+      anons({ shikimoriId: 4, year: YEAR + 1, genres: ['Драма'] }),
+      anons({ shikimoriId: 5, year: YEAR + 1, genres: ['Драма'] }),
+    ];
+    const result = buildRecommendations(catalog, signals({
+      lists: [entry(1, 'completed', 10), entry(4, 'planned')],
+      feedback: [
+        { shikimoriId: 2, kind: 'hidden' },
+        { shikimoriId: 3, kind: 'not_interested' },
+      ],
+    }), { currentYear: YEAR, limit: 12 });
+    expect(shelfIds(result, 'upcoming')).toEqual([5]);
   });
 });
 
@@ -431,7 +523,8 @@ describe('recommendations: разнообразие и дедуп', () => {
     const ids = allIds(result);
     expect(new Set(ids).size).toBe(ids.length);
     for (const shelf of result.shelves) {
-      expect(shelf.items.length, shelf.id).toBe(8);
+      // Анонсов в каталоге нет: «Скоро выйдет» честно пустая.
+      expect(shelf.items.length, shelf.id).toBe(shelf.id === 'upcoming' ? 0 : 8);
     }
   });
 });

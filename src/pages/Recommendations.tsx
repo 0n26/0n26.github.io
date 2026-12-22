@@ -1,5 +1,6 @@
 // Рекомендации /recommendations (0N2-114, вид «Скрытые» 0N2-440):
 // витрины «Тебе понравится», «Друзья смотрят», «Популярное», «Новинки»
+// и «Скоро выйдет» с анонсами и действием «Планирую»
 // и ?view=hidden со всем feedback (скрытые и «не интересно») с возвратом
 // и сменой вида реакции. Алгоритм локальный (src/app/recommendations.ts)
 // по снимку каталога из IndexedDB — как каталог: локальная копия сразу
@@ -15,7 +16,9 @@ import {
   type CatalogCacheStatus, type CatalogSnapshotData,
 } from '../app/catalog-cache';
 import { catalogFirstRowCount } from '../app/catalog-pagination';
-import { LIST_STATUS_LABELS } from '../app/list-entry';
+import {
+  LIST_STATUS_LABELS, deleteMyListEntry, putMyListEntry,
+} from '../app/list-entry';
 import {
   buildHiddenFeedbackItems, buildRecommendations, deleteRecommendationFeedback,
   feedbackDateLabel, feedbackKindLabel, fetchRecommendationSignals,
@@ -35,7 +38,9 @@ const SHELF_SUBTITLES: Record<RecommendationShelf['id'], string> = {
   personal: 'По жанрам и оценкам из ваших списков. Уже показанные выше не повторяются.',
   friends: 'Что смотрят и высоко оценивают ваши друзья. Уже показанные выше не повторяются.',
   popular: 'Сначала тайтлы с высокими оценками зрителей. Уже показанные выше не повторяются.',
-  new: 'Сначала самые свежие по году выхода. Уже показанные выше не повторяются.',
+  new: 'Сначала самые свежие по году выхода и доступные к просмотру. Уже показанные выше не повторяются.',
+  upcoming: 'Анонсы ближайшего года по вашим жанрам и спискам друзей. '
+    + 'Добавить в план можно кнопкой «Планирую».',
 };
 
 /** Скрытые показываются страницами по 24: сетка не растёт бесконечно. */
@@ -79,6 +84,8 @@ function focusSegmentAfterNotice(button: HTMLElement | null, view: Recommendatio
 
 interface Notice {
   id: number;
+  /** feedback: реакция рекомендаций, planned: добавление в «Планирую». */
+  action: 'feedback' | 'planned';
   shikimoriId: number;
   titleName: string;
   message: string;
@@ -112,12 +119,14 @@ function ThumbsDownIcon() {
   );
 }
 
-function RecommendationCard({ item, busy, priority, onFeedback }: {
+function RecommendationCard({ item, busy, priority, onFeedback, onPlan }: {
   item: RecommendationItem;
   busy: boolean;
   /** Постер первого видимого ряда: eager + fetchpriority, остальные lazy. */
   priority: boolean;
   onFeedback: (item: RecommendationItem, kind: FeedbackKind, button: HTMLElement) => void;
+  /** Только витрина «Скоро выйдет»: добавить анонс в «Планирую». */
+  onPlan?: (item: RecommendationItem, button: HTMLElement) => void;
 }) {
   const name = recommendationTitleName(item.title);
   return (
@@ -158,6 +167,19 @@ function RecommendationCard({ item, busy, priority, onFeedback }: {
       <p className="recommendation-reason" data-testid="recommendation-reason">
         {item.reason}
       </p>
+      {onPlan ? (
+        <button
+          type="button"
+          className="btn btn-ghost recommendation-plan"
+          aria-disabled={busy || undefined}
+          aria-busy={busy || undefined}
+          aria-label={`Добавить «${name}» в «Планирую»`}
+          data-testid="recommendation-plan"
+          onClick={(event) => onPlan(item, event.currentTarget)}
+        >
+          Планирую
+        </button>
+      ) : null}
     </article>
   );
 }
@@ -481,6 +503,7 @@ export function RecommendationsPage() {
     if (!silent) {
       showNotice({
         id: noticeId,
+        action: 'feedback',
         shikimoriId,
         titleName,
         message,
@@ -531,6 +554,7 @@ export function RecommendationsPage() {
     if (!silent) {
       showNotice({
         id: noticeId,
+        action: 'feedback',
         shikimoriId,
         titleName,
         message,
@@ -545,6 +569,78 @@ export function RecommendationsPage() {
         updateFeedback((feedback) => rollbackFeedbackDelete(feedback, previous));
         setNotice((prev) => (prev?.id === noticeId ? null : prev));
         setActionError(`Не удалось вернуть «${titleName}»: ${friendlyError(e)}`);
+      })
+      .finally(() => setBusy(shikimoriId, false));
+  };
+
+  // «Планирую» на анонсе: оптимистично в свои списки, карточка уходит
+  // из всех витрин как любой свой тайтл. Ошибка откатывает только эту
+  // запись, отмена в тосте удаляет её на сервере.
+  const applyPlan = (item: RecommendationItem, button: HTMLElement) => {
+    const shikimoriId = item.title.shikimoriId;
+    if (busyRef.current.has(shikimoriId)) return;
+    if (signalsRef.current?.lists.some((e) => e.shikimoriId === shikimoriId)) return;
+    focusAfterCardAction(button, 'recommendation-plan', 'recommendations-view-shelves');
+    const name = recommendationTitleName(item.title);
+    const optimistic = {
+      shikimoriId, status: 'planned' as const, episodes: 0, score: null,
+      createdAt: null, updatedAt: null,
+    };
+    setActionError('');
+    setSignals((prev) => (prev
+      ? { ...prev, lists: [...prev.lists, optimistic] } : prev));
+    setBusy(shikimoriId, true);
+    const noticeId = ++noticeSeq.current;
+    showNotice({
+      id: noticeId,
+      action: 'planned',
+      shikimoriId,
+      titleName: name,
+      message: `«${name}» добавлено в «Планирую».`,
+      undoKind: null,
+      state: 'pending',
+      showHiddenButton: false,
+    });
+    putMyListEntry(shikimoriId, { status: 'planned' })
+      .then((saved) => {
+        if (saved) {
+          setSignals((prev) => (prev ? {
+            ...prev,
+            lists: prev.lists.map((e) => (e.shikimoriId === shikimoriId ? saved : e)),
+          } : prev));
+        }
+        finishNotice(noticeId);
+      })
+      .catch((e) => {
+        setSignals((prev) => (prev ? {
+          ...prev,
+          lists: prev.lists.filter((entry) => entry !== optimistic
+            && !(entry.shikimoriId === shikimoriId && entry.status === 'planned'
+              && entry.createdAt === null)),
+        } : prev));
+        setNotice((prev) => (prev?.id === noticeId ? null : prev));
+        setActionError(`Не удалось добавить «${name}» в «Планирую»: ${friendlyError(e)}`);
+      })
+      .finally(() => setBusy(shikimoriId, false));
+  };
+
+  const undoPlan = (shikimoriId: number, titleName: string) => {
+    const previous = signalsRef.current?.lists
+      .find((e) => e.shikimoriId === shikimoriId) ?? null;
+    if (!previous) return;
+    setActionError('');
+    setSignals((prev) => (prev ? {
+      ...prev, lists: prev.lists.filter((e) => e.shikimoriId !== shikimoriId),
+    } : prev));
+    setBusy(shikimoriId, true);
+    deleteMyListEntry(shikimoriId)
+      .catch((e) => {
+        setSignals((prev) => (prev
+          && !prev.lists.some((entry) => entry.shikimoriId === shikimoriId)
+          ? { ...prev, lists: [...prev.lists, previous] } : prev));
+        setActionError(
+          `Не удалось убрать «${titleName}» из «Планирую»: ${friendlyError(e)}`,
+        );
       })
       .finally(() => setBusy(shikimoriId, false));
   };
@@ -607,6 +703,10 @@ export function RecommendationsPage() {
     focusSegmentAfterNotice(button, viewRef.current);
     const { shikimoriId, titleName, undoKind } = notice;
     showNotice(null);
+    if (notice.action === 'planned') {
+      undoPlan(shikimoriId, titleName);
+      return;
+    }
     // Отмена действует молча: новый тост с обратным «Отменить» только путает,
     // а повторная реакция доступна на карточке и в виде «Скрытые».
     if (undoKind === null) {
@@ -877,6 +977,7 @@ export function RecommendationsPage() {
                       busy={busyIds.has(item.title.shikimoriId)}
                       priority={shelf.id === 'personal' && index < firstRowCount}
                       onFeedback={onFeedback}
+                      onPlan={shelf.id === 'upcoming' ? applyPlan : undefined}
                     />
                   ))}
                 </div>
