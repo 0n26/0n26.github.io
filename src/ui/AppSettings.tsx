@@ -31,7 +31,7 @@ interface SwState {
   deltaBytes: number;
   downloadedBytes: number;
   optionalStatus: string;
-  optionalReady?: Partial<Record<'player' | 'scene3d', boolean>>;
+  optionalReady?: Partial<Record<'player' | 'scene3d' | 'deferred', boolean>>;
   error: string | null;
   failedBuildId: string | null;
   lastCheckedAt: number;

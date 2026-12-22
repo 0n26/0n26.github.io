@@ -139,6 +139,17 @@ a, .btn, .nav-link, .overlay-item, .drawer-nav a, .input, .select-trigger,
   padding: 24px; margin: 24px 0; color: var(--text-muted);
 }
 .empty-state strong { color: var(--text); font-size: 17px; }
+/* Единое появление поверхностей волны 4: вход, пустые состояния,
+   установка и обновление не возникают рывком. Только opacity/transform,
+   180 мс; reduced motion гасит общим правилом ниже. */
+@keyframes surface-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+.auth-card, .empty-state.tall, .pwa-update-prompt, .pwa-force-card,
+.pwa-install {
+  animation: surface-in var(--motion-base) var(--motion-ease) both;
+}
 .empty-state.tall { padding: 48px 24px; align-items: center; text-align: center; background: linear-gradient(160deg, var(--surface), var(--surface-muted)); }
 
 .poster-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 20px; }

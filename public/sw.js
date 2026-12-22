@@ -321,9 +321,9 @@ const PWA_POINTER_PATH = '/__anhub/pwa-pointer.json';
 const PWA_MANIFEST_PATH = '/__anhub/release-manifest.json';
 const PWA_BOOT_MAX_ATTEMPTS = 2;
 const PWA_DOWNLOAD_CONCURRENCY = 4;
-const PWA_PACKAGES = ['core', 'routes', 'player', 'scene3d', 'fonts'];
+const PWA_PACKAGES = ['core', 'routes', 'player', 'scene3d', 'fonts', 'deferred'];
 const PWA_REQUIRED_PACKAGES = ['core', 'routes', 'fonts'];
-const PWA_OPTIONAL_PACKAGES = ['player', 'scene3d'];
+const PWA_OPTIONAL_PACKAGES = ['player', 'scene3d', 'deferred'];
 const SHA256_RE = /^[0-9a-f]{64}$/;
 
 function generationCacheName(buildId) {

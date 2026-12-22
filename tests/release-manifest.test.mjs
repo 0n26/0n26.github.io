@@ -31,6 +31,8 @@ const bundle = {
   'assets/ru-eee.js': chunk('locale'),
   'assets/Scene3D-fff.js': chunk('scene'),
   'assets/LazyScene-ggg.js': chunk('lazy', ['assets/Scene3D-fff.js']),
+  'assets/Admin-iii.js': chunk('admin'),
+  'assets/Changelog-jjj.js': chunk('changelog'),
   'assets/inter-cyrillic-wght-normal-hhh.woff2': { type: 'asset', source: Buffer.from('font') },
 };
 
@@ -62,6 +64,8 @@ describe('release manifest', () => {
     expect(packages.get('assets/economy-hhh.js')).toBe('routes');
     expect(packages.get('assets/Scene3D-fff.js')).toBe('scene3d');
     expect(packages.get('assets/LazyScene-ggg.js')).toBe('scene3d');
+    expect(packages.get('assets/Admin-iii.js')).toBe('deferred');
+    expect(packages.get('assets/Changelog-jjj.js')).toBe('deferred');
   });
 
   it('пишет метаданные, хэши, размеры и обязательность пакетов', () => {
@@ -89,6 +93,7 @@ describe('release manifest', () => {
     expect(manifest.packages.routes.required).toBe(true);
     expect(manifest.packages.player.required).toBe(false);
     expect(manifest.packages.scene3d.required).toBe(false);
+    expect(manifest.packages.deferred.required).toBe(false);
     expect(manifest.packages.fonts.size).toBe(4);
   });
 

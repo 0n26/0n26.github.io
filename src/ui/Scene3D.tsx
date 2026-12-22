@@ -17,7 +17,9 @@ export default function Scene3D() {
     const darkTheme = document.documentElement.classList.contains('dark');
 
     const renderer = new THREE.WebGPURenderer({ antialias: true, alpha: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // DPR 1.5: на retina разница с 2 не видна в декоративной сцене,
+    // а пикселей на кадр на 44% меньше.
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     renderer.setSize(mount.clientWidth, mount.clientHeight);
     renderer.domElement.setAttribute('aria-hidden', 'true');
     mount.appendChild(renderer.domElement);
@@ -30,19 +32,19 @@ export default function Scene3D() {
     scene.add(group);
     const accent = new THREE.Color(darkTheme ? 0x9a8cff : 0x5b4bd6);
     const knot = new THREE.Mesh(
-      new THREE.TorusKnotGeometry(1.25, 0.36, 200, 32),
+      new THREE.TorusKnotGeometry(1.25, 0.36, 140, 24),
       new THREE.MeshStandardMaterial({ color: accent, roughness: 0.25, metalness: 0.45 }),
     );
     group.add(knot);
     const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(2.15, 0.035, 16, 128),
+      new THREE.TorusGeometry(2.15, 0.035, 12, 96),
       new THREE.MeshStandardMaterial({ color: accent, roughness: 0.4, metalness: 0.2, transparent: true, opacity: 0.55 }),
     );
     ring.rotation.x = Math.PI / 2.6;
     group.add(ring);
 
     // Частицы в палитре акцента.
-    const count = 260;
+    const count = 180;
     const positions = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
       positions[i * 3] = (Math.random() - 0.5) * 9;
@@ -81,6 +83,45 @@ export default function Scene3D() {
     };
     window.addEventListener('resize', onResize);
 
+    // Пауза вне экрана и на скрытой вкладке: декоративная сцена не
+    // должна жечь батарею под контентом. Скорость от delta-time,
+    // поэтому 120 Гц экран не крутит сцену вдвое быстрее.
+    let visible = true;
+    let running = false;
+    let last = 0;
+    const frame = (now: number) => {
+      const dt = Math.min(0.05, last ? (now - last) / 1000 : 0.016);
+      last = now;
+      knot.rotation.x += 0.24 * dt;
+      knot.rotation.y += 0.36 * dt;
+      ring.rotation.z += 0.12 * dt;
+      points.rotation.y += 0.036 * dt;
+      const ease = 1 - Math.exp(-dt * 2.5);
+      group.rotation.x += (targetX - group.rotation.x) * ease;
+      group.rotation.y += (targetY - group.rotation.y) * ease;
+      renderer.render(scene, camera);
+    };
+    const syncLoop = () => {
+      const shouldRun = visible && !document.hidden && !reduced && !disposed;
+      if (shouldRun && !running) {
+        running = true;
+        last = 0;
+        renderer.setAnimationLoop(frame);
+      } else if (!shouldRun && running) {
+        running = false;
+        renderer.setAnimationLoop(null);
+      }
+    };
+    const observer = typeof IntersectionObserver !== 'undefined'
+      ? new IntersectionObserver((entries) => {
+        visible = entries.some((entry) => entry.isIntersecting);
+        syncLoop();
+      }, { threshold: 0.05 })
+      : null;
+    observer?.observe(mount);
+    const onVisibility = () => syncLoop();
+    document.addEventListener('visibilitychange', onVisibility);
+
     renderer.init().then(() => {
       if (disposed) return;
       if (reduced) {
@@ -88,15 +129,7 @@ export default function Scene3D() {
         renderer.render(scene, camera);
         return;
       }
-      renderer.setAnimationLoop(() => {
-        knot.rotation.x += 0.004;
-        knot.rotation.y += 0.006;
-        ring.rotation.z += 0.002;
-        points.rotation.y += 0.0006;
-        group.rotation.x += (targetX - group.rotation.x) * 0.04;
-        group.rotation.y += (targetY - group.rotation.y) * 0.04;
-        renderer.render(scene, camera);
-      });
+      syncLoop();
     }).catch(() => {
       // Ошибка инициализации: остаётся статичный градиентный fallback под канвасом.
       renderer.domElement.remove();
@@ -104,6 +137,8 @@ export default function Scene3D() {
 
     return () => {
       disposed = true;
+      observer?.disconnect();
+      document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pointermove', onPointer);
       window.removeEventListener('resize', onResize);
       renderer.setAnimationLoop(null);
