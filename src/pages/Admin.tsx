@@ -554,9 +554,9 @@ function CloudflareFull({ data }: { data: AdminCloudflare | null }) {
           ? ` Срок токена: ${formatDateTime(data.tokenExpiresAt)}.`
           : ' Срок токена в конфигурации не указан.'}
       </p>
-      {data.gaps.length > 0 ? (
+      {data.gaps.some((gap) => !gap.includes('R2')) ? (
         <ul className="analytics-list muted small">
-          {data.gaps.map((gap) => <li key={gap}>{gap}</li>)}
+          {data.gaps.filter((gap) => !gap.includes('R2')).map((gap) => <li key={gap}>{gap}</li>)}
         </ul>
       ) : null}
     </>
@@ -1223,7 +1223,7 @@ function MatchingSourcesTable({ catalog }: { catalog: CatalogAnalytics }) {
   );
 }
 
-// --- хранилище и free-лимиты Cloudflare (developer/admin) ---
+// --- хранилище каталога (developer/admin); Cloudflare и R2 здесь не показываются ---
 
 function LimitRow({ name, limit, usage }: {
   name: string; limit: string; usage?: string;
@@ -1290,26 +1290,7 @@ function StorageBody({ data }: { data: AdminStorage }) {
             d1.sizeBytes === null ? 'размер базы не отдан' : null,
           ].filter(Boolean).join(' · ') || undefined}
         />
-        <Stat
-          label="R2"
-          value={data.r2.enabled === null ? '—' : data.r2.enabled ? 'включён' : 'не включён'}
-          hint={data.r2.enabled === null ? 'состояние не отдано' : data.r2.note ?? undefined}
-        />
-        <Stat
-          label="Workers: запросы и CPU"
-          value={data.cloudflare?.summary
-            ? formatCount(data.cloudflare.summary.accountWorkersRequests)
-            : data.workers.available === null
-              ? '—'
-              : data.workers.available ? 'доступно' : 'недоступно'}
-          hint={data.workers.available === null
-            ? 'доступность телеметрии не отдана'
-            : `всего по аккаунту за 24 часа · лимит ${formatCount(data.workers.limits.requestsPerDay)} запросов/день, ${formatCount(data.workers.limits.cpuMsPerRequest)} мс CPU`}
-        />
       </div>
-
-      <h3 className="admin-subhead">Cloudflare сегодня</h3>
-      <CloudflareSummary data={data.cloudflare} />
 
       <h3 className="admin-subhead">KV по группам ключей</h3>
       {data.kv.groups.length === 0 ? (
@@ -1406,9 +1387,9 @@ function StorageBody({ data }: { data: AdminStorage }) {
 
       <h3 className="admin-subhead">Лимиты free-плана</h3>
       <p className="hint">
-        Лимиты — справочные границы плана. Использование KV/D1 — текущие
-        сутки UTC из Cloudflare Analytics, Workers — последние 24 часа по
-        всему аккаунту. Где цифры нет, честно указан прочерк, а не ноль.
+        Лимиты — справочные границы плана. Использование показано там, где
+        его видно изнутри; где цифры нет, честно указан прочерк, а не ноль.
+        Операции и запросы Cloudflare — в обзоре и системе.
       </p>
       <div className="analytics-table-wrap" tabIndex={0} role="region"
         aria-label="Таблица: Лимиты бесплатного плана. Прокручивается по горизонтали">
@@ -1429,50 +1410,32 @@ function StorageBody({ data }: { data: AdminStorage }) {
                 : undefined} />
             <LimitRow name="KV: размер значения" limit={formatBytes(kv.limits.valueBytes)}
               usage="по ключам снимка выше" />
-            <LimitRow name="KV: чтения в день" limit={formatCount(kv.limits.readsPerDay)}
-              usage={data.cloudflare?.summary ? `${formatCount(data.cloudflare.summary.kvReads)} сегодня · ${percentOfLimit(data.cloudflare.summary.kvReads, kv.limits.readsPerDay) ?? ''}` : undefined} />
-            <LimitRow name="KV: записи в день" limit={formatCount(kv.limits.writesPerDay)}
-              usage={data.cloudflare?.summary ? `${formatCount(data.cloudflare.summary.kvWrites)} сегодня · ${percentOfLimit(data.cloudflare.summary.kvWrites, kv.limits.writesPerDay) ?? ''}` : undefined} />
-            <LimitRow name="KV: удаления в день" limit={formatCount(kv.limits.deletesPerDay)}
-              usage={data.cloudflare?.summary ? `${formatCount(data.cloudflare.summary.kvDeletes)} сегодня · ${percentOfLimit(data.cloudflare.summary.kvDeletes, kv.limits.deletesPerDay) ?? ''}` : undefined} />
-            <LimitRow name="KV: списки в день" limit={formatCount(kv.limits.listsPerDay)}
-              usage={data.cloudflare?.summary ? `${formatCount(data.cloudflare.summary.kvLists)} сегодня · ${percentOfLimit(data.cloudflare.summary.kvLists, kv.limits.listsPerDay) ?? ''}` : undefined} />
+            <LimitRow name="KV: чтения в день" limit={formatCount(kv.limits.readsPerDay)} />
+            <LimitRow name="KV: записи в день" limit={formatCount(kv.limits.writesPerDay)} />
+            <LimitRow name="KV: удаления в день" limit={formatCount(kv.limits.deletesPerDay)} />
+            <LimitRow name="KV: списки в день" limit={formatCount(kv.limits.listsPerDay)} />
             <LimitRow name="D1: размер базы" limit={formatBytes(d1.limits.databaseBytes)}
               usage={d1.sizeBytes !== null
                 ? `${formatBytes(d1.sizeBytes)} · ${percentOfLimit(d1.sizeBytes, d1.limits.databaseBytes) ?? 'доля неизвестна'}`
                 : undefined} />
             <LimitRow name="D1: размер по аккаунту" limit={formatBytes(d1.limits.accountBytes)} />
             <LimitRow name="D1: строк чтения в день"
-              limit={formatCount(d1.limits.rowsReadPerDay)}
-              usage={data.cloudflare?.summary ? `${formatCount(data.cloudflare.summary.d1RowsRead)} сегодня · ${percentOfLimit(data.cloudflare.summary.d1RowsRead, d1.limits.rowsReadPerDay) ?? ''}` : undefined} />
+              limit={formatCount(d1.limits.rowsReadPerDay)} />
             <LimitRow name="D1: строк записи в день"
-              limit={formatCount(d1.limits.rowsWrittenPerDay)}
-              usage={data.cloudflare?.summary ? `${formatCount(data.cloudflare.summary.d1RowsWritten)} сегодня · ${percentOfLimit(data.cloudflare.summary.d1RowsWritten, d1.limits.rowsWrittenPerDay) ?? ''}` : undefined} />
-            <LimitRow name="R2: хранение в месяц"
-              limit={formatBytes(data.r2.limits.storageBytesMonth)}
-              usage={data.r2.enabled === false ? 'R2 не включён' : undefined} />
-            <LimitRow name="R2: операции класса A в месяц"
-              limit={formatCount(data.r2.limits.classAPerMonth)}
-              usage={data.r2.enabled === false ? 'R2 не включён' : undefined} />
-            <LimitRow name="R2: операции класса B в месяц"
-              limit={formatCount(data.r2.limits.classBPerMonth)}
-              usage={data.r2.enabled === false ? 'R2 не включён' : undefined} />
+              limit={formatCount(d1.limits.rowsWrittenPerDay)} />
             <LimitRow name="Workers: запросы в день"
-              limit={formatCount(data.workers.limits.requestsPerDay)}
-              usage={data.cloudflare?.summary ? `${formatCount(data.cloudflare.summary.accountWorkersRequests)} по аккаунту за 24 часа · ${percentOfLimit(data.cloudflare.summary.accountWorkersRequests, data.workers.limits.requestsPerDay) ?? ''}` : undefined} />
+              limit={formatCount(data.workers.limits.requestsPerDay)} />
             <LimitRow name="Workers: CPU на запрос, мс"
               limit={formatCount(data.workers.limits.cpuMsPerRequest)} />
           </tbody>
         </table>
       </div>
 
-      {data.r2.note ? <p className="hint">{data.r2.note}</p> : null}
-      {data.workers.note ? <p className="hint">{data.workers.note}</p> : null}
-      {data.gaps.length > 0 ? (
+      {data.gaps.some((gap) => !gap.includes('R2')) ? (
         <>
           <h3 className="admin-subhead">Границы данных хранилища</h3>
           <ul className="analytics-list muted small">
-            {data.gaps.map((gap) => <li key={gap}>{gap}</li>)}
+            {data.gaps.filter((gap) => !gap.includes('R2')).map((gap) => <li key={gap}>{gap}</li>)}
           </ul>
         </>
       ) : null}
@@ -1483,8 +1446,8 @@ function StorageBody({ data }: { data: AdminStorage }) {
 function StorageBlock() {
   const { data, error, loading, reload } = useLoader<AdminStorage>(fetchAdminStorage);
   return (
-    <Block title="Хранилище и free-лимиты Cloudflare" testId="admin-catalog-storage" wide
-      hint="Размеры и группы ключей изнутри, операции и запросы — реальная аналитика Cloudflare.">
+    <Block title="Хранилище каталога" testId="admin-catalog-storage" wide
+      hint="Размеры и группы ключей каталога и базы изнутри; аналитика Cloudflare — в обзоре и системе.">
       <StatusBar
         generatedAt={data?.generatedAt ?? null}
         loading={loading}
