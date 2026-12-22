@@ -5,7 +5,9 @@
 // функции записи релиза переиспользуются из scripts/release.mjs.
 
 import { execFileSync } from 'node:child_process';
-import { decideAccumulation, recalculateCandidate } from './release-accumulation.mjs';
+import {
+  candidateVersion, decideAccumulation, recalculateCandidate,
+} from './release-accumulation.mjs';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { collectChanges, latestBase } from './release-shadow.mjs';
@@ -117,16 +119,158 @@ export function tagSourceSha(tag) {
   return git('rev-parse', source);
 }
 
+function isAncestor(ancestor, descendant) {
+  try {
+    git('merge-base', '--is-ancestor', ancestor, descendant);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function releaseTags() {
+  return git('tag', '--list', 'v[0-9]*.[0-9]*.[0-9]*')
+    .split('\n').filter(Boolean)
+    .filter((tag) => /^v\d+\.\d+\.\d+$/.test(tag));
+}
+
+/**
+ * Resume частично опубликованного релиза: snapshot-тег уже создан на
+ * том же frozen SHA, но второе зеркало ещё не доехало. Последний тег
+ * в этом состоянии — сам кандидат, поэтому обычное накопление от него
+ * пустое и повторный dispatch раньше умирал. Здесь восстанавливаются
+ * исходные база, набор и кандидат из тега и истории, без пересчёта
+ * резерва: номер уже выпущен и не должен сдвигаться из-за самого себя.
+ * Тег на том же SHA, не сходящийся с набором, changelog или базой, —
+ * чужой: жёсткая остановка, а не молчаливое переиспользование номера.
+ * Возвращает null, когда тега на frozen SHA нет и заморозка обычная.
+ */
+export function resumeFreezeFromGit({ frozenSha, baseTag = null, now, stageReady = false }) {
+  const tags = releaseTags();
+  const atFrozen = tags.filter((tag) => tagSourceSha(tag) === frozenSha);
+  if (!atFrozen.length) return null;
+  if (atFrozen.length > 1) {
+    throw new Error(
+      `На frozen SHA несколько релизных тегов (${atFrozen.join(', ')}): resume неоднозначен, стоп.`,
+    );
+  }
+  const [tag] = atFrozen;
+  const candidate = tag.slice(1);
+  const newer = tags.filter((name) => compareVersions(name.slice(1), candidate) > 0);
+  if (newer.length) {
+    throw new Error(
+      `Resume ${tag} остановлен: уже существует более новый релизный тег ${newer.sort((a, b) => compareVersions(a.slice(1), b.slice(1))).at(-1)}.`,
+    );
+  }
+  let changelog;
+  try {
+    changelog = git('show', `refs/tags/${tag}:changelog.md`);
+  } catch {
+    throw new Error(`Тег ${tag} на frozen SHA без changelog: чужой тег, resume запрещён.`);
+  }
+  const heading = /^## \[?(\d+\.\d+\.\d+)\]?(?:\([^)]*\/compare\/v(\d+\.\d+\.\d+)\.\.\.v(\d+\.\d+\.\d+)\))?/m
+    .exec(changelog);
+  if (!heading || heading[1] !== candidate
+    || (heading[3] && heading[3] !== candidate)) {
+    throw new Error(
+      `Тег ${tag} на frozen SHA не сходится с changelog (${heading?.[1] ?? 'нет записи'}): чужой тег, resume запрещён.`,
+    );
+  }
+  // Исходная база — старший релизный тег-предок frozen SHA младше
+  // кандидата. Сам кандидат из выбора исключён, иначе набор пуст.
+  const bases = tags
+    .filter((name) => compareVersions(name.slice(1), candidate) < 0)
+    .map((name) => ({ tag: name, source: tagSourceSha(name) }))
+    .filter(({ source }) => source !== frozenSha && isAncestor(source, frozenSha))
+    .sort((a, b) => compareVersions(a.tag.slice(1), b.tag.slice(1)));
+  const base = bases.at(-1);
+  if (!base) {
+    throw new Error(`Для resume ${tag} не найдена исходная база-предок frozen SHA: стоп.`);
+  }
+  if (baseTag && baseTag !== base.tag) {
+    throw new Error(
+      `Resume ${tag} восстанавливает базу ${base.tag}, а не запрошенную ${baseTag}: стоп.`,
+    );
+  }
+  const changes = collectChanges(base.source, frozenSha);
+  const snapshot = git('show', '-s', '--format=%s', `refs/tags/${tag}`) === `Release snapshot: ${tag}`;
+  const frozenAt = snapshot
+    ? new Date(git('show', '-s', '--format=%cI', `refs/tags/${tag}`)).toISOString()
+    : now;
+  const decision = decideAccumulation({
+    baseVersion: base.tag.slice(1), changes, now: frozenAt, stageReady,
+  });
+  if (!decision.candidate) {
+    throw new Error(`Тег ${tag} на frozen SHA без пользовательских изменений набора: чужой тег, resume запрещён.`);
+  }
+  // Compare в заголовке называет источник истории changelog: базу или
+  // резервный hotfix, от которого кандидат был пересчитан при первой
+  // заморозке. Кандидат обязан сходиться ровно с одним из этих путей,
+  // иначе тег не принадлежит этому набору.
+  const historySource = heading[2] ?? base.tag.slice(1);
+  if (compareVersions(historySource, base.tag.slice(1)) < 0
+    || compareVersions(historySource, candidate) >= 0
+    || !tags.includes(`v${historySource}`)) {
+    throw new Error(
+      `Тег ${tag} называет источник истории v${historySource} вне базы ${base.tag} и кандидата: чужой тег, resume запрещён.`,
+    );
+  }
+  const expected = candidateVersion(historySource, decision.maxImpact);
+  if (expected !== candidate) {
+    throw new Error(
+      `Тег ${tag} не сходится с набором от ${base.tag} (ожидался кандидат ${expected}): чужой тег, resume запрещён.`,
+    );
+  }
+  const reservedVersions = historySource === base.tag.slice(1) ? [] : [historySource];
+  // Тег уже создан, значит триггер при первой заморозке сработал.
+  // Count/age восстанавливаются из набора; если их не было, это был
+  // готовый этап, даже когда повторный dispatch флаг не передал.
+  const triggers = decision.triggers.length ? decision.triggers : ['stage'];
+  return {
+    state: 'frozen',
+    baseTag: base.tag,
+    baseVersion: base.tag.slice(1),
+    candidate,
+    previousCandidate: decision.candidate === candidate ? null : decision.candidate,
+    reservedVersions,
+    candidateExplanation:
+      `resume существующего тега ${tag}: исходные база, набор и кандидат восстановлены без пересчёта резерва`,
+    rolledBackFrom: null,
+    maxImpact: decision.maxImpact,
+    trigger: triggers[0],
+    triggers,
+    frozenSha,
+    frozenAt,
+    userCount: decision.userCount,
+    noneCount: decision.noneCount,
+    firstUserAt: decision.firstUserAt,
+    changes: decision.changes.map((change) => ({
+      sha: change.sha,
+      number: change.number ?? null,
+      title: change.title,
+      impact: change.impact,
+      mergedAt: change.mergedAt,
+    })),
+    nextAccumulationFrom: frozenSha,
+    idempotencyKey: `${base.tag}..${frozenSha}->${tag}`,
+    resume: true,
+    resumedTag: tag,
+  };
+}
+
 /**
  * Заморозка по git-истории: база — последний релизный тег-предок
  * frozenSha (или явный baseTag для dry-run replay истории), набор —
  * коммиты базы..frozenSha. Frozen SHA обязан быть предком или равен
  * HEAD проверяемого дерева, иначе набор не соответствует коду.
+ * Существующий тег кандидата на том же SHA — resume того же релиза.
  */
 export function freezeFromGit({ frozenSha, baseTag = null, now, stageReady = false, reservedVersions = null }) {
   assertSha(frozenSha, 'frozen SHA');
   const resolved = git('rev-parse', `${frozenSha}^{commit}`);
   if (resolved !== frozenSha) throw new Error(`Frozen SHA не коммит: ${frozenSha}`);
+  const resumed = resumeFreezeFromGit({ frozenSha, baseTag, now, stageReady });
+  if (resumed) return resumed;
   const base = baseTag
     ? { tag: baseTag, source: tagSourceSha(baseTag) }
     : latestBase(frozenSha);
@@ -181,8 +325,13 @@ export function createLedger(frozen, at = frozen.frozenAt) {
     holdReason: null,
     heldAt: null,
     heldFrom: null,
-    previousCandidate: null,
-    history: [{ state: 'frozen', event: 'freeze', at, detail: frozen.trigger }],
+    previousCandidate: frozen.previousCandidate ?? null,
+    history: [{
+      state: 'frozen',
+      event: 'freeze',
+      at,
+      detail: frozen.resume ? `resume ${frozen.resumedTag}, ${frozen.trigger}` : frozen.trigger,
+    }],
   };
 }
 
@@ -320,6 +469,7 @@ export function renderTrainLedger(ledger, now) {
   if (ledger.state === 'held') {
     lines.push(`- Удержан: ${ledger.holdReason} (возраст ${Math.floor(holdAgeMs(ledger, now) / 60000)} мин, номер не сгорел)`);
   }
+  if (ledger.resume) lines.push(`- Resume существующего тега ${ledger.resumedTag}: база, набор и кандидат восстановлены без пересчёта резерва`);
   if (ledger.previousCandidate) lines.push(`- Кандидат пересчитан: ${ledger.previousCandidate} -> ${ledger.candidate}`);
   lines.push('', '| Состояние | Событие | Время | Детали |', '|---|---|---|---|');
   for (const row of ledger.history) {
@@ -508,6 +658,18 @@ export function verifyPublish(ledger, { latestBaseTag, productionVersion = null,
   if (tag.exists) {
     if (tag.parentSha !== ledger.frozenSha || tag.changelogVersion !== ledger.candidate) {
       throw new Error(`Тег v${ledger.candidate} уже существует на другом содержимом.`);
+    }
+    // Resume того же номера не должен откатывать уже уехавший вперёд
+    // релиз: более новый тег или production новее кандидата — стоп.
+    if (latestBaseTag && compareVersions(latestBaseTag.slice(1), ledger.candidate) > 0) {
+      throw new Error(
+        `Resume v${ledger.candidate} остановлен: последний релиз уже ${latestBaseTag}.`,
+      );
+    }
+    if (productionVersion && compareVersions(productionVersion, ledger.candidate) > 0) {
+      throw new Error(
+        `Resume v${ledger.candidate} остановлен: production уже на ${productionVersion}.`,
+      );
     }
     return { resume: true };
   }

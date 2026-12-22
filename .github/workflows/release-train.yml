@@ -393,17 +393,21 @@ jobs:
             --commit-hash="$FROZEN_SHA" \
             --commit-message="Release train $FROZEN_SHA from GitHub Actions"
 
-  deploy-github:
+  # Upload и deploy GitHub Pages — разные job: deploy в том же job
+  # может не увидеть только что загруженный артефакт из-за задержки
+  # видимости (первый живой релиз 2.29.0). Имя артефакта
+  # детерминировано кандидатом и frozen SHA: retry того же run
+  # находит существующий артефакт и второй не плодит.
+  upload-github-pages:
     needs: [freeze, gate, publish-tag]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      actions: read
+    outputs:
+      already: ${{ steps.already.outputs.already }}
+      artifact_name: github-pages-${{ needs.freeze.outputs.candidate }}-${{ needs.freeze.outputs.frozen_sha }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -418,17 +422,66 @@ jobs:
             && [[ "$(jq -r .version /tmp/manifest.json)" == "$CANDIDATE" ]] \
             && [[ "$(jq -r .buildId /tmp/manifest.json)" == "$FROZEN_SHA" ]]; then
             echo "already=true" >> "$GITHUB_OUTPUT"
+            echo "Зеркало уже на кандидате, upload пропущен (resume того же релиза)"
           else
             echo "already=false" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+      - name: Check Pages artifact already uploaded in this run
+        id: artifact
         if: steps.already.outputs.already == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_NAME: github-pages-${{ needs.freeze.outputs.candidate }}-${{ needs.freeze.outputs.frozen_sha }}
+        run: |
+          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
+            --jq "[.artifacts[] | select(.name == \"$ARTIFACT_NAME\" and .expired == false)] | length")
+          echo "Pages-артефактов $ARTIFACT_NAME в run: $count"
+          [[ "$count" -le 1 ]] || { echo "::error::В run больше одного Pages-артефакта кандидата"; exit 1; }
+          [[ "$count" == 1 ]] && echo "exists=true" >> "$GITHUB_OUTPUT" || echo "exists=false" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+        if: steps.already.outputs.already == 'false' && steps.artifact.outputs.exists == 'false'
         with:
+          name: github-pages-${{ needs.freeze.outputs.candidate }}-${{ needs.freeze.outputs.frozen_sha }}
           path: dist
+
+  deploy-github:
+    needs: [freeze, gate, publish-tag, upload-github-pages]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      # Отдельный job после upload плюс явное ожидание видимости
+      # ровно одного артефакта кандидата в API run: deploy-pages не
+      # стартует, пока артефакт не виден, и не выбирает между двумя.
+      - name: Wait for Pages artifact visibility
+        if: needs.upload-github-pages.outputs.already == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_NAME: ${{ needs.upload-github-pages.outputs.artifact_name }}
+        run: |
+          for attempt in $(seq 1 12); do
+            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
+              --jq "[.artifacts[] | select(.name == \"$ARTIFACT_NAME\" and .expired == false)] | length")
+            echo "Pages-артефактов $ARTIFACT_NAME видно: $count (попытка $attempt)"
+            [[ "$count" -le 1 ]] || { echo "::error::В run больше одного Pages-артефакта кандидата"; exit 1; }
+            [[ "$count" == 1 ]] && exit 0
+            sleep 10
+          done
+          echo "::error::Pages-артефакт $ARTIFACT_NAME не стал виден в run"
+          exit 1
       - name: Deploy candidate artifact to GitHub Pages mirror
         id: deployment
-        if: steps.already.outputs.already == 'false'
+        if: needs.upload-github-pages.outputs.already == 'false'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+        with:
+          artifact_name: ${{ needs.upload-github-pages.outputs.artifact_name }}
 
   smoke:
     needs: [freeze, gate, deploy-cloudflare, deploy-github]
