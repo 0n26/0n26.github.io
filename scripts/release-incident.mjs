@@ -6,9 +6,13 @@
 // переиспользуются, а не дублируются второй машиной состояний.
 
 import { execFileSync } from 'node:child_process';
-import { candidateVersion } from './release-accumulation.mjs';
+import { candidateVersion, recalculateCandidate } from './release-accumulation.mjs';
 import { collectChanges } from './release-shadow.mjs';
-import { assertSha, compareVersions, tagSourceSha } from './release-train.mjs';
+import {
+  assertSha, candidateFiles, compareVersions, createCandidateTag, createLedger,
+  renderDigest, renderTrainLedger, simulatePublish, tagSourceSha,
+} from './release-train.mjs';
+import { readFileSync, writeFileSync } from 'node:fs';
 
 const tagPattern = /^v\d+\.\d+\.\d+$/;
 const versionPattern = /^\d+\.\d+\.\d+$/;
@@ -291,12 +295,132 @@ export function renderRollbackDigest(ledger) {
   ].join('\n');
 }
 
+// --- Единая очередь релиза, hotfix и rollback (0N2-293) ---
+
+const operationPriority = { rollback: 0, hotfix: 1, release: 2 };
+
+/**
+ * Монотонность операции относительно текущего production: релиз и
+ * hotfix только вперёд, rollback только явный назад от текущей
+ * версии. Устаревшая операция из очереди production молча не
+ * откатывает — ей нужен refreeze/новый план, а не деплой как есть.
+ */
+export function assertOperationMonotonic(operation, productionVersion) {
+  assertVersion(productionVersion, 'production версия');
+  if (operation.kind === 'rollback') {
+    if (operation.fromVersion !== productionVersion) {
+      throw new Error(
+        `Rollback устарел: production уже ${productionVersion}, а не ${operation.fromVersion}.`,
+      );
+    }
+    if (compareVersions(operation.candidate, productionVersion) >= 0) {
+      throw new Error('Rollback не ведёт на более старую версию.');
+    }
+    return operation;
+  }
+  if (compareVersions(operation.candidate, productionVersion) <= 0) {
+    throw new Error(
+      `${operation.kind} ${operation.candidate} не новее production ${productionVersion}: нужен refreeze.`,
+    );
+  }
+  if (operation.kind === 'hotfix' && operation.baseVersion !== productionVersion) {
+    throw new Error(
+      `Hotfix устарел: база ${operation.baseVersion}, production уже ${productionVersion}.`,
+    );
+  }
+  return operation;
+}
+
+/**
+ * Единая очередь: активная операция не вытесняется, ожидающие идут
+ * rollback -> hotfix -> обычный релиз, внутри вида по порядку
+ * постановки. Дубликат по idempotencyKey второй операцией не
+ * становится. В Actions та же очередь — concurrency-группа
+ * release-train у обоих workflow без отмены.
+ */
+export function enqueueOperation(queue, operation) {
+  if (!(operation.kind in operationPriority)) {
+    throw new Error(`Неизвестный вид операции: ${operation.kind}`);
+  }
+  const known = [queue.active, ...queue.waiting].filter(Boolean);
+  if (known.some((item) => item.idempotencyKey === operation.idempotencyKey)) {
+    return { queue, duplicate: true };
+  }
+  if (!queue.active) {
+    return { queue: { active: operation, waiting: queue.waiting }, duplicate: false };
+  }
+  const waiting = [...queue.waiting, operation]
+    .map((item, index) => ({ item, index }))
+    .sort((a, b) => operationPriority[a.item.kind] - operationPriority[b.item.kind]
+      || a.index - b.index)
+    .map(({ item }) => item);
+  return { queue: { active: queue.active, waiting }, duplicate: false };
+}
+
+/**
+ * Завершение активной операции: production становится её кандидатом,
+ * следующая операция проверяется на монотонность уже от новой
+ * версии. Устаревшая следующая не запускается молча, а возвращается
+ * как blocked с причиной для refreeze.
+ */
+export function completeOperation(queue, productionVersion) {
+  if (!queue.active) throw new Error('Очередь пуста: завершать нечего.');
+  if (queue.active.state !== 'done') {
+    throw new Error(`Активная операция в состоянии ${queue.active.state}, а не done.`);
+  }
+  assertOperationMonotonic(queue.active, productionVersion);
+  const nextProduction = queue.active.candidate;
+  const [next = null, ...waiting] = queue.waiting;
+  let blocked = null;
+  if (next) {
+    try {
+      assertOperationMonotonic(next, nextProduction);
+    } catch (error) {
+      blocked = { operation: next, reason: error.message };
+    }
+  }
+  return {
+    queue: { active: blocked ? null : next, waiting: blocked ? queue.waiting : waiting },
+    productionVersion: nextProduction,
+    blocked,
+  };
+}
+
+/** Маркер инцидента в дереве hotfix-тега для аудита и backport-скана. */
+export function incidentMarker(ledger) {
+  return {
+    'release-incident.json': `${JSON.stringify({
+      kind: ledger.kind,
+      baseTag: ledger.baseTag ?? null,
+      candidate: ledger.candidate,
+      frozenSha: ledger.frozenSha,
+      reason: ledger.reason ?? null,
+      backportTrailer: ledger.backport?.trailer ?? null,
+    }, null, 2)}\n`,
+  };
+}
+
+/** Файлы hotfix-кандидата: changelog одной записью плюс маркер. */
+export function hotfixFiles(ledger, repository, read, baseChangelog) {
+  const { entry, files } = candidateFiles(ledger, repository, read, baseChangelog);
+  return { entry, files: { ...files, ...incidentMarker(ledger) } };
+}
+
+export function createHotfixTag(ledger, { repository, push = false } = {}) {
+  return createCandidateTag(ledger, {
+    repository, push, extraFiles: incidentMarker(ledger),
+  });
+}
+
+
+
 if (import.meta.main) {
   const [mode, ...args] = process.argv.slice(2);
   const option = (name, fallback = null) => {
     const index = args.indexOf(name);
     return index === -1 ? fallback : args[index + 1];
   };
+  const now = option('--at', new Date().toISOString());
   if (mode === 'check-backport') {
     const pending = pendingBackportsFromGit(option('--ref', 'origin/main'));
     if (pending.length) {
@@ -304,7 +428,130 @@ if (import.meta.main) {
       process.exit(2);
     }
     console.log('backport pending: нет, обычный релиз не заблокирован');
+  } else if (mode === 'plan-hotfix') {
+    const productionTag = option('--production-tag');
+    const fixSha = option('--fix-sha');
+    const reason = option('--reason');
+    // Учебный dry-run: набор синтетический и явно помечен, реальный
+    // план проверяет ветку от тега и утечку накопления по git.
+    const plan = args.includes('--training')
+      ? {
+        ...planHotfix({
+          productionTag, fixSha, now, reason,
+          changes: [{
+            sha: fixSha, number: null, title: 'fix(site): учебное срочное исправление',
+            impact: 'patch', mergedAt: now,
+          }],
+        }),
+        training: true,
+      }
+      : hotfixFromGit({ productionTag, fixSha, now, reason });
+    console.log(JSON.stringify(createLedger(plan), null, 2));
+  } else if (mode === 'plan-rollback') {
+    const targetTag = option('--target-tag');
+    const plan = planRollback({
+      productionVersion: option('--production-version'),
+      previousVersion: option('--previous-version'),
+      targetTag,
+      targetSha: tagSourceSha(targetTag),
+      now,
+      reason: option('--reason'),
+    });
+    console.log(JSON.stringify(plan, null, 2));
+  } else if (mode === 'materialize') {
+    const ledger = JSON.parse(readFileSync(option('--ledger'), 'utf8'));
+    if (ledger.kind !== 'hotfix') throw new Error('Materialize только для hotfix-ledger.');
+    const baseChangelog = git('show', `refs/tags/${ledger.baseTag}:changelog.md`) + '\n';
+    const { entry, files } = hotfixFiles(
+      ledger, process.env.GITHUB_REPOSITORY ?? '0n26/0n26.github.io',
+      (file) => readFileSync(file, 'utf8'), baseChangelog,
+    );
+    for (const [file, content] of Object.entries(files)) writeFileSync(file, content);
+    console.log(entry);
+  } else if (mode === 'tag') {
+    const ledger = JSON.parse(readFileSync(option('--ledger'), 'utf8'));
+    if (ledger.kind !== 'hotfix' || !['ready-for-release', 'tagging'].includes(ledger.state)) {
+      throw new Error(`Тег hotfix из состояния ${ledger.state} запрещён: нужен ready-for-release.`);
+    }
+    const result = createHotfixTag(ledger, {
+      repository: process.env.GITHUB_REPOSITORY ?? '0n26/0n26.github.io',
+      push: args.includes('--push'),
+    });
+    if (option('--notes-file') && result.entry) {
+      writeFileSync(option('--notes-file'), `${result.entry}\n`);
+    }
+    console.log(JSON.stringify({ tag: result.tag, commit: result.commit, created: result.created }));
+  } else if (mode === 'simulate') {
+    const ledger = JSON.parse(readFileSync(option('--ledger'), 'utf8'));
+    const done = ledger.kind === 'rollback'
+      ? simulateRollback(ledger, { at: now, failMirrorOnce: option('--fail-mirror') })
+      : simulatePublish(ledger, { at: now, failMirrorOnce: option('--fail-mirror') });
+    console.log(args.includes('--render') && ledger.kind !== 'rollback'
+      ? renderTrainLedger(done, now)
+      : JSON.stringify(done, null, 2));
+  } else if (mode === 'digest') {
+    const ledger = JSON.parse(readFileSync(option('--ledger'), 'utf8'));
+    if (ledger.kind === 'rollback') {
+      const done = ledger.state === 'done' ? ledger : simulateRollback(ledger, { at: now });
+      console.log(renderRollbackDigest(done));
+    } else {
+      const done = ledger.state === 'done' ? ledger : simulatePublish(ledger, { at: now });
+      console.log(renderDigest(done, readFileSync(option('--entry-file'), 'utf8')));
+    }
+  } else if (mode === 'training') {
+    // Учебный прогон целиком без тега и деплоя: hotfix, резерв и
+    // пересчёт кандидата, блокировка backport, откат и очередь.
+    const productionTag = option('--production-tag');
+    const fixSha = option('--fix-sha', git('rev-parse', 'HEAD'));
+    const baseVersion = productionTag.slice(1);
+    const hotfix = createLedger({
+      ...planHotfix({
+        productionTag, fixSha, now, reason: 'учебный инцидент dry-run',
+        changes: [{
+          sha: fixSha, number: null, title: 'fix(site): учебное срочное исправление',
+          impact: 'patch', mergedAt: now,
+        }],
+      }),
+      training: true,
+    });
+    const recalculated = recalculateCandidate({
+      baseVersion, maxImpact: 'patch', reservedVersions: [hotfix.candidate],
+    });
+    const pending = pendingBackports({ hotfixVersions: [hotfix.candidate], mainBodies: [] });
+    let blocked = '';
+    try { assertOrdinaryReleaseAllowed(pending); } catch (error) { blocked = error.message; }
+    const unblocked = pendingBackports({
+      hotfixVersions: [hotfix.candidate],
+      mainBodies: [`backport\n\nHotfix-Backport: v${hotfix.candidate}`],
+    });
+    const hotfixDone = simulatePublish(hotfix, { at: now, failMirrorOnce: 'github' });
+    const rollback = simulateRollback(planRollback({
+      productionVersion: hotfix.candidate,
+      previousVersion: baseVersion,
+      targetTag: productionTag,
+      targetSha: tagSourceSha(productionTag),
+      now,
+      reason: 'учебный откат dry-run',
+    }), { at: now, failMirrorOnce: 'github' });
+    const ordinary = {
+      kind: 'release', candidate: recalculated.candidate,
+      baseVersion, state: 'frozen', idempotencyKey: 'training-release',
+    };
+    let queue = enqueueOperation({ active: null, waiting: [] }, ordinary).queue;
+    queue = enqueueOperation(queue, { ...hotfix, state: 'frozen' }).queue;
+    queue = enqueueOperation(queue, { ...rollback, state: 'planned' }).queue;
+    console.log([
+      '## Учебный прогон hotfix/rollback (dry-run, тег и зеркала не трогались)',
+      '',
+      `- Hotfix: ${productionTag} -> v${hotfix.candidate} без накопления, ветка ${hotfix.branch}, симуляция ${hotfixDone.state}, зеркала ${hotfixDone.mirrors.cloudflare}/${hotfixDone.mirrors.github}`,
+      `- Резерв: ${recalculated.explanation}`,
+      `- Backport: pending ${pending.join(', ')}; обычный релиз заблокирован (${blocked}); после трейлера pending ${unblocked.length}`,
+      `- Rollback: ${rollback.fromVersion} -> ${rollback.candidate}, симуляция ${rollback.state}, плохой номер ${rollback.fromVersion} не переиспользуется, исправление ${nextCandidateAfterRollback({ badVersion: rollback.fromVersion, maxImpact: 'patch' }).candidate}`,
+      `- Очередь: активна ${queue.active.kind} ${queue.active.candidate}, ждут ${queue.waiting.map((item) => `${item.kind} ${item.candidate}`).join(', ')} (активная не вытесняется)`,
+      '',
+      renderRollbackDigest(rollback),
+    ].join('\n'));
   } else {
-    throw new Error('Укажите check-backport (остальные режимы добавляются задачами этапа).');
+    throw new Error('Укажите check-backport|plan-hotfix|plan-rollback|materialize|tag|simulate|digest|training.');
   }
 }

@@ -403,6 +403,16 @@ export function smokeArtifact(dir, { version, buildId }) {
  * версии package/lock. Запись собирает существующий releaseEntry:
  * только секция «Изменения», none не публикуется, служебное вырезано.
  */
+/**
+ * Тег, чья история changelog — основа записи кандидата: при резерве
+ * hotfix это тег hotfix, иначе запись hotfix потерялась бы в
+ * следующем накопленном релизе. Без резерва — базовый тег.
+ */
+export function changelogSourceTag(ledger) {
+  const reserved = [...(ledger.reservedVersions ?? [])].sort(compareVersions);
+  return reserved.length ? `v${reserved.at(-1)}` : ledger.baseTag;
+}
+
 export function candidateFiles(ledger, repository, read, baseChangelog) {
   const changes = ledger.changes.map((change) => {
     const [subject, ...lines] = git('show', '-s', '--format=%s%n%b', change.sha).split('\n');
@@ -414,7 +424,7 @@ export function candidateFiles(ledger, repository, read, baseChangelog) {
       sha: change.sha,
     };
   });
-  const entry = releaseEntry(repository, ledger.baseVersion, ledger.candidate, ledger.frozenAt, changes);
+  const entry = releaseEntry(repository, changelogSourceTag(ledger).slice(1), ledger.candidate, ledger.frozenAt, changes);
   const heading = /^## \[?\d+\.\d+\.\d+\b/m;
   const start = baseChangelog.search(heading);
   if (start < 0) throw new Error(`В changelog базы ${ledger.baseTag} нет истории релизов.`);
@@ -555,7 +565,7 @@ export function simulatePublish(ledger, { at, failMirrorOnce = null } = {}) {
  * ровно замороженный SHA, код релиза не меняется. Существующий тег
  * проверяется и не перезаписывается. push — только явным флагом.
  */
-export function createCandidateTag(ledger, { repository, push = false } = {}) {
+export function createCandidateTag(ledger, { repository, push = false, extraFiles = {} } = {}) {
   const tag = `v${ledger.candidate}`;
   const existing = (() => {
     try { return git('rev-parse', `refs/tags/${tag}`); } catch { return null; }
@@ -570,11 +580,11 @@ export function createCandidateTag(ledger, { repository, push = false } = {}) {
     const entry = changelog.split(/^## /m)[1];
     return { tag, commit: existing, created: false, entry: entry ? `## ${entry.trimEnd()}` : null };
   }
-  const baseChangelog = git('show', `refs/tags/${ledger.baseTag}:changelog.md`) + '\n';
+  const baseChangelog = git('show', `refs/tags/${changelogSourceTag(ledger)}:changelog.md`) + '\n';
   const { entry, files } = candidateFiles(
     ledger, repository, (file) => git('show', `${ledger.frozenSha}:${file}`), baseChangelog,
   );
-  const commit = snapshot(tag, ledger.frozenSha, ledger.frozenAt, files);
+  const commit = snapshot(tag, ledger.frozenSha, ledger.frozenAt, { ...files, ...extraFiles });
   if (push) {
     git('-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential',
       'push', 'origin', `${commit}:refs/tags/${tag}`);
@@ -655,7 +665,7 @@ if (import.meta.main) {
     console.log(JSON.stringify(args.includes('--ledger') ? createLedger(frozen) : frozen, null, 2));
   } else if (mode === 'materialize') {
     const ledger = JSON.parse(readFileSync(option('--ledger'), 'utf8'));
-    const baseChangelog = git('show', `refs/tags/${ledger.baseTag}:changelog.md`) + '\n';
+    const baseChangelog = git('show', `refs/tags/${changelogSourceTag(ledger)}:changelog.md`) + '\n';
     const { entry, files } = candidateFiles(
       ledger, process.env.GITHUB_REPOSITORY ?? '0n26/0n26.github.io',
       (file) => readFileSync(file, 'utf8'), baseChangelog,
