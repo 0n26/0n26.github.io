@@ -59,7 +59,8 @@ export interface RecommendationSignals {
   friends: FriendSignal[];
 }
 
-export type RecommendationShelfId = 'personal' | 'friends' | 'popular' | 'new';
+export type RecommendationShelfId =
+  | 'personal' | 'friends' | 'popular' | 'new' | 'upcoming';
 
 export interface RecommendationItem {
   title: CanonicalTitle;
@@ -626,9 +627,10 @@ const REASON_COLD_NEW = 1;
 const REASON_RATING = 2;
 const REASON_FRIENDS = 3;
 const REASON_NEW = 4;
+const REASON_UPCOMING = 5;
 type ReasonCode =
   | typeof REASON_PERSONAL | typeof REASON_COLD_NEW | typeof REASON_RATING
-  | typeof REASON_FRIENDS | typeof REASON_NEW;
+  | typeof REASON_FRIENDS | typeof REASON_NEW | typeof REASON_UPCOMING;
 
 interface ScoredCandidate {
   title: CanonicalTitle;
@@ -727,9 +729,20 @@ function buildReason(candidate: ScoredCandidate, profile: TasteProfile): string 
       // Год и статус уже в мете карточки, причина говорит, чем свеж.
       return candidate.title.status === 'ongoing'
         ? 'Новые серии ещё выходят'
-        : candidate.title.status === 'anons'
-          ? 'Выход ещё впереди'
-          : 'Один из самых свежих тайтлов подборки';
+        : 'Один из самых свежих тайтлов подборки';
+    case REASON_UPCOMING: {
+      // Год и «Анонс» уже в мете карточки; без года причина честно
+      // говорит, что дата ещё не объявлена.
+      const noYear = candidate.title.year === null
+        ? ', год пока не объявлен' : '';
+      if (candidate.friend) {
+        return `${friendReason(candidate.friend)}. Выход ещё впереди${noYear}`;
+      }
+      const matched = matchedGenres(profile, candidate.title);
+      return matched.length > 0
+        ? `Выход ещё впереди${noYear}. Совпадает с вашими вкусами: ${matched.join(', ')}`
+        : `Выход ещё впереди${noYear}`;
+    }
     default:
       return ratingReason(candidate.title);
   }
@@ -828,6 +841,52 @@ function ratingReason(title: CanonicalTitle): string {
 }
 
 /**
+ * Сильный сигнал анонса без близкого года: жанровый вкус, друг в
+ * списках или высокий рейтинг зрителей. Без него анонс без года,
+ * далёкого или прошлого года в «Скоро выйдет» не попадает: одного
+ * факта анонса мало, таких в каталоге сотни.
+ */
+function hasStrongUpcomingSignal(
+  title: CanonicalTitle,
+  genre: number,
+  friend: FriendAggregate | null,
+): boolean {
+  if (genre >= 0.3) return true;
+  if (friend && friend.score >= 0.4) return true;
+  const rating = visibleRating(title.rating);
+  return rating !== null && rating >= 8.5;
+}
+
+/**
+ * Счёт анонса для «Скоро выйдет» или null, если тайтл в витрину не
+ * проходит. Ближайший год (текущий и следующий) проходит всегда и
+ * идёт первым; без года только сильные сигналы; далёкий и прошлый
+ * год только сильные и с таким понижением яруса, что наверху витрины
+ * они не окажутся, пока есть ближайшие анонсы. Штрафа за отсутствие
+ * релизов нет: у анонса их и не должно быть.
+ */
+function upcomingScore(
+  title: CanonicalTitle,
+  genre: number,
+  type: number,
+  rating: number,
+  friend: FriendAggregate | null,
+  currentYear: number,
+): number | null {
+  const personal = genre * 3 + type * 0.4 + rating * 0.7
+    + (friend ? friend.score * 2 : 0);
+  const year = title.year !== null && Number.isFinite(title.year)
+    ? title.year : null;
+  if (year === currentYear) return personal + 1.2;
+  if (year === currentYear + 1) return personal + 0.8;
+  if (!hasStrongUpcomingSignal(title, genre, friend)) return null;
+  if (year === null) return personal - 1;
+  // Далёкий будущий и просроченный анонс: заполняют хвост витрины,
+  // но не обходят ближайший год даже с максимальными сигналами.
+  return personal - 10;
+}
+
+/**
  * Кэш результата по идентичности входов: тот же массив items и тот же
  * объект signals (страница пересобирает signals новым объектом при
  * каждой реакции, снимок каталога между разделами держится в памяти)
@@ -841,6 +900,7 @@ const recommendationsCache = new WeakMap<
 
 /**
  * Построить витрины рекомендаций по снимку каталога и сигналам.
+ * Анонсы только в «Скоро выйдет» после основных витрин.
  * Исключаются из всех витрин: все свои list entries (watching, planned,
  * completed, on_hold, dropped) и весь feedback (hidden, not_interested).
  */
@@ -875,7 +935,7 @@ function computeRecommendations(
   limit: number,
   currentYear: number,
 ): RecommendationsResult {
-  const shelfCount = 4;
+  const shelfCount = 5;
   // Запас пула на дедуп между витринами: предыдущие витрины могут забрать
   // до limit тайтлов каждая, последней всё равно хватит кандидатов.
   const poolCapacity = limit * shelfCount;
@@ -912,16 +972,25 @@ function computeRecommendations(
   const friendsPool = new TopPool(poolCapacity);
   const popularPool = new TopPool(poolCapacity);
   const newPool = new TopPool(poolCapacity);
+  const upcomingPool = new TopPool(poolCapacity);
 
   for (const title of candidates) {
-    // Анонс ещё нельзя посмотреть: в основные витрины он не попадает
-    // вообще, а не штрафом. Штраф -1.2 год выхода в «Новинках»
-    // перекрывал, и анонсы занимали почти всю витрину.
-    if (title.status === 'anons') continue;
     const rating = ratingComponent(title);
-    const availability = availabilityComponent(title);
     const genre = genreAffinity(profile, title);
     const type = typeAffinity(profile, title);
+    const friend = friendsByTitle.get(title.shikimoriId) ?? null;
+    // Анонс ещё нельзя посмотреть: в основные витрины он не попадает
+    // вообще, а не штрафом. Штраф -1.2 год выхода в «Новинках»
+    // перекрывал, и анонсы занимали почти всю витрину. Его место
+    // только в «Скоро выйдет» после основных витрин.
+    if (title.status === 'anons') {
+      const score = upcomingScore(title, genre, type, rating, friend, currentYear);
+      if (score !== null) {
+        upcomingPool.offer(title, score, REASON_UPCOMING, friend);
+      }
+      continue;
+    }
+    const availability = availabilityComponent(title);
 
     // «Тебе понравится»: жанровый вкус главный, рейтинг и доступность —
     // поправки. Холодный старт: популярное + свежесть, честно в причине.
@@ -945,7 +1014,6 @@ function computeRecommendations(
     }
 
     // «Друзья смотрят»: только присланные entries, вкус — лёгкая поправка.
-    const friend = friendsByTitle.get(title.shikimoriId);
     if (friend) {
       friendsPool.offer(
         title,
@@ -997,6 +1065,11 @@ function computeRecommendations(
       id: 'new',
       title: 'Новинки',
       items: selectDiverse(newPool.sorted(), limit, shown, profile),
+    },
+    {
+      id: 'upcoming',
+      title: 'Скоро выйдет',
+      items: selectDiverse(upcomingPool.sorted(), limit, shown, profile),
     },
   ];
 
