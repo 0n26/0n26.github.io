@@ -1069,7 +1069,9 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
             <button type="button" className="btn btn-primary" onClick={resetFilters}>
               Сбросить поиск и фильтры
             </button>
-          ) : null}
+          ) : (
+            <a className="btn btn-primary" href="/schedule">Посмотреть расписание</a>
+          )}
         </div>
       ) : (
         <>

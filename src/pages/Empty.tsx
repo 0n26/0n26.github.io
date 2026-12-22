@@ -1,26 +1,17 @@
-interface Props { title: string; stage: string; text: string }
-
-export function EmptyPage({ title, stage, text }: Props) {
-  return (
-    <main className="container page">
-      <h1 className="page-title">{title}</h1>
-      <div className="empty-state tall" role="status">
-        <strong>{title} — {stage}.</strong>
-        <span>{text}</span>
-        <a className="btn btn-primary" href="/">В каталог</a>
-      </div>
-    </main>
-  );
-}
-
+// 404: честный тупик с выходами в каталог, расписание и профиль.
 export function NotFoundPage() {
   return (
     <main className="container page">
       <h1 className="page-title">404</h1>
       <div className="empty-state tall" role="status">
         <strong>Такой страницы в AnHub нет.</strong>
-        <span>Проверьте адрес или вернитесь в каталог.</span>
+        <span>
+          Адрес мог устареть или в нём опечатка. Каталог, расписание и
+          профиль на месте.
+        </span>
         <a className="btn btn-primary" href="/">В каталог</a>
+        <a className="btn btn-ghost" href="/schedule">Расписание</a>
+        <a className="btn btn-ghost" href="/profile">Профиль</a>
       </div>
     </main>
   );

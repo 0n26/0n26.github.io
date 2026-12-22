@@ -30,7 +30,8 @@
       html.dark body { background: #101014; }
       #anhub-boot {
         --boot-bg: #FAFAF8; --boot-text: #17171C; --boot-muted: #55555F;
-        --boot-accent: #5B4BD6; --boot-on-accent: #FFFFFF; --boot-ring: rgba(91, 75, 214, .22);
+        --boot-accent: #5B4BD6; --boot-on-accent: #FFFFFF; --boot-ring: rgba(91, 75, 214, .45);
+        --boot-moon: #D98A00; --boot-play: #C2438B;
         position: fixed; inset: 0; z-index: 1000;
         display: grid; place-items: center;
         padding: max(24px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right))
@@ -42,6 +43,7 @@
       html.dark #anhub-boot {
         --boot-bg: #101014; --boot-text: #F4F4F2; --boot-muted: #A9A9B5;
         --boot-accent: #9A8CFF; --boot-on-accent: #17122B; --boot-ring: rgba(154, 140, 255, .28);
+        --boot-moon: #FFD27C; --boot-play: #F0A8CC;
       }
       #anhub-boot.is-leaving { opacity: 0; pointer-events: none; }
       .anhub-boot-inner { display: grid; justify-items: center; gap: 24px; text-align: center; }
@@ -55,11 +57,11 @@
         animation: anhub-boot-breathe 2.4s cubic-bezier(.22, 1, .36, 1) infinite;
       }
       .anhub-boot-moon {
-        fill: #FFD27C; transform-origin: 48px 48px;
+        fill: var(--boot-moon); transform-origin: 48px 48px;
         animation: anhub-boot-drift 3.2s cubic-bezier(.22, 1, .36, 1) infinite;
       }
       .anhub-boot-play {
-        fill: #F0A8CC; transform-origin: 66px 40px;
+        fill: var(--boot-play); transform-origin: 66px 40px;
         animation: anhub-boot-pulse 1.8s cubic-bezier(.22, 1, .36, 1) infinite;
       }
       @keyframes anhub-boot-breathe {

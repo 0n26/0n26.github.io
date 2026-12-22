@@ -43,6 +43,8 @@ export function summarizePackages(input: {
   hasActiveGeneration: boolean;
   optionalReady?: Partial<Record<'player' | 'scene3d' | 'deferred', boolean>>;
   optionalStatus?: string | null;
+  /** false — service worker недоступен: состояние пакетов неизвестно. */
+  hasServiceWorker?: boolean;
 }): PackageSummary[] {
   const { manifest } = input;
   return PWA_PACKAGES.map((pkg) => {
@@ -54,7 +56,7 @@ export function summarizePackages(input: {
       else if (input.optionalReady?.[pkg as 'player' | 'scene3d' | 'deferred']) state = 'ready';
       else if (input.optionalStatus === 'downloading') state = 'downloading';
       else state = 'missing';
-    } else if (manifest) {
+    } else if (manifest && input.hasServiceWorker !== false) {
       state = 'missing';
     }
     return {

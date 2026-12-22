@@ -97,8 +97,13 @@ export function MembersPage() {
           <span>
             {search
               ? `По запросу «${search}» участников нет.`
-              : 'Участников пока нет.'}
+              : 'Участников пока нет. Пригласите друга из профиля, когда появятся приглашения.'}
           </span>
+          {search ? (
+            <a className="btn btn-primary" href="/members">Показать всех участников</a>
+          ) : (
+            <a className="btn btn-primary" href="/profile">Открыть профиль</a>
+          )}
         </div>
       ) : (
         <>

@@ -100,8 +100,17 @@ export function normalizeStoredSnapshot(raw: unknown): CatalogSnapshotData | nul
 
 // --- хранилище снимка ---
 
+export interface CatalogSnapshotMeta {
+  storedAt: string | null;
+  builtAt: string | null;
+  version: number | null;
+  total: number | null;
+}
+
 export interface CatalogSnapshotStore {
   read(): Promise<CatalogSnapshotData | null>;
+  /** Только метаданные снимка, без чтения всех карточек (настройки PWA). */
+  readMeta?(): Promise<CatalogSnapshotMeta | null>;
   write(snapshot: CatalogSnapshotData): Promise<void>;
   /** Записать только изменившиеся карточки дельты и метаданные версии. */
   writeDelta?(snapshot: CatalogSnapshotData, delta: CatalogDeltaResponse): Promise<void>;
@@ -304,6 +313,34 @@ export function createIndexedDbCatalogStore(): CatalogSnapshotStore {
           if (items.length !== meta.total || items.length !== titles.length) return null;
           memory = normalizeStoredSnapshot({ ...meta, items });
           return memory;
+        } finally {
+          db.close();
+        }
+      } catch {
+        return null;
+      }
+    },
+    async readMeta() {
+      if (memory) {
+        return {
+          storedAt: memory.storedAt, builtAt: memory.builtAt,
+          version: memory.version, total: memory.total,
+        };
+      }
+      try {
+        const { db } = await openDb();
+        try {
+          const tx = db.transaction([META_STORE_NAME], 'readonly');
+          const meta = await idbRequest(
+            tx.objectStore(META_STORE_NAME).get(RECORD_KEY),
+          ) as CatalogMetaRecord | undefined;
+          if (!meta) return null;
+          return {
+            storedAt: typeof meta.storedAt === 'string' ? meta.storedAt : null,
+            builtAt: typeof meta.builtAt === 'string' ? meta.builtAt : null,
+            version: typeof meta.version === 'number' ? meta.version : null,
+            total: typeof meta.total === 'number' ? meta.total : null,
+          };
         } finally {
           db.close();
         }

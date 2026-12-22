@@ -32,8 +32,31 @@ export function useOnlineStatus(): boolean {
   return online;
 }
 
+function offlineText(pathname: string): string {
+  if (pathname === '/' || pathname.startsWith('/anime/')) {
+    return 'Нет сети: каталог показан из сохранённой копии и обновится сам, '
+      + 'когда сеть вернётся. Видео офлайн недоступно.';
+  }
+  if (pathname.startsWith('/admin/')) {
+    return 'Нет сети: админка требует сервер, данные на экране могут быть '
+      + 'устаревшими, а действия не выполнятся до возвращения сети.';
+  }
+  if (pathname === '/schedule') {
+    return 'Нет сети: расписание может быть устаревшим. Каталог из сохранённой '
+      + 'копии доступен, видео офлайн недоступно.';
+  }
+  return 'Нет сети: этот раздел требует сервер и может быть недоступен или '
+    + 'устаревшим. Сохранённый каталог доступен с главной, видео офлайн недоступно.';
+}
+
 export function OfflineBanner() {
   const online = useOnlineStatus();
+  const [pathname, setPathname] = useState(() => window.location.pathname);
+  useEffect(() => {
+    const sync = () => setPathname(window.location.pathname);
+    window.addEventListener('popstate', sync);
+    return () => window.removeEventListener('popstate', sync);
+  }, []);
   if (online) return null;
   return (
     <div
@@ -50,7 +73,7 @@ export function OfflineBanner() {
         fontWeight: 600,
       }}
     >
-      Нет сети, показываем сохранённый каталог — он обновится сам, когда сеть вернётся. Видео офлайн недоступно.
+      {offlineText(pathname)}
     </div>
   );
 }
