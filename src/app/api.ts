@@ -67,30 +67,71 @@ export class ApiError extends Error {
   readonly status: number;
   /** Вложенная политика из структурированного 426, если backend её прислал. */
   readonly clientPolicy: unknown;
+  /** Проверенный сервером returnTo из ошибки invite_required. */
+  readonly returnTo: string | null;
 
-  constructor(code: string, message: string, status = 0, clientPolicy: unknown = null) {
+  constructor(
+    code: string, message: string, status = 0,
+    clientPolicy: unknown = null, returnTo: string | null = null,
+  ) {
     super(message);
     this.name = 'ApiError';
     this.code = code;
     this.status = status;
     this.clientPolicy = clientPolicy;
+    this.returnTo = returnTo;
   }
 }
 
-/** Честный текст для участника, пока OAuth-приложения ещё не созданы. */
+/**
+ * Честный текст по коду ошибки. Сырое сообщение backend участнику не
+ * показываем: там могут быть служебные детали, а коды стабильны.
+ */
 export function friendlyError(error: unknown, provider: 'discord' | 'shikimori' = 'discord'): string {
-  if (error instanceof ApiError) {
-    if (error.code === 'oauth_not_configured') {
+  if (!(error instanceof ApiError)) return 'Что-то пошло не так. Попробуйте ещё раз.';
+  const providerName = provider === 'shikimori' ? 'Shikimori' : 'Discord';
+  switch (error.code) {
+    case 'oauth_not_configured':
       return provider === 'shikimori'
         ? 'Привязку Shikimori скоро подключим, приложение AnHub ещё не создано'
         : 'Вход через Discord скоро подключим, приложение AnHub ещё не создано';
-    }
-    if (error.code === 'network_error') {
+    case 'network_error':
       return 'Не удалось связаться с сервером AnHub. Проверьте соединение и попробуйте ещё раз.';
-    }
-    if (error.message) return error.message;
+    case 'timeout':
+      return 'Сервер AnHub не ответил вовремя. Проверьте соединение и попробуйте ещё раз.';
+    case 'invite_required':
+      return 'Аккаунта AnHub ещё нет: регистрация только по одноразовому приглашению.';
+    case 'invite_invalid':
+      return 'Приглашение недействительно, уже использовано или просрочено. Попросите новое у участника.';
+    case 'state_invalid':
+      return `Сессия входа через ${providerName} истекла. Начните ещё раз.`;
+    case 'discord_auth_failed':
+    case 'shikimori_auth_failed':
+      return `${providerName} не подтвердил вход. Попробуйте ещё раз.`;
+    case 'unauthorized':
+      return 'Сессия закончилась. Войдите снова.';
+    case 'forbidden':
+      return 'Недостаточно прав для этого действия.';
+    case 'rate_limited':
+      return 'Слишком много попыток. Подождите минуту и попробуйте ещё раз.';
+    case 'client_upgrade_required':
+      return 'Нужно обновить AnHub, чтобы продолжить.';
+    case 'source_error':
+    case 'upstream_unavailable':
+      return 'Сервис временно недоступен. Попробуйте ещё раз через минуту.';
+    case 'not_found':
+      return 'Не нашлось. Возможно, запись уже удалена.';
+    case 'already_decided':
+    case 'already_resolved':
+      return 'Действие уже выполнено. Обновите список.';
+    default:
+      return 'Что-то пошло не так. Попробуйте ещё раз.';
   }
-  return 'Что-то пошло не так. Попробуйте ещё раз.';
+}
+
+/** Код приглашения из вставки: пробелы и переносы не часть кода. */
+export function normalizeInviteCode(value: string): string {
+  return value.replace(/\s+/g, '');
 }
 
 // --- returnTo: только относительный чистый путь внутри AnHub ---
@@ -222,6 +263,8 @@ interface RequestOptions {
   method?: string;
   body?: unknown;
   auth?: boolean;
+  /** Таймаут запроса; auth-ручки задают его явно, остальные без таймаута. */
+  timeoutMs?: number;
 }
 
 /** Общий запрос к Gateway; каталог и админка этапа 3 ходят через него же. */
@@ -241,14 +284,24 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }
 
   let response: Response;
+  const controller = options.timeoutMs ? new AbortController() : null;
+  const timer = controller
+    ? setTimeout(() => controller.abort(), options.timeoutMs)
+    : null;
   try {
     response = await fetch(`${gatewayUrl()}${path}`, {
       method: options.method ?? 'GET',
       headers,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: controller?.signal,
     });
-  } catch {
+  } catch (error) {
+    if (controller?.signal.aborted) {
+      throw new ApiError('timeout', 'Сервер не ответил вовремя', 0);
+    }
     throw new ApiError('network_error', 'Сеть недоступна', 0);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 
   const text = await response.text();
@@ -274,11 +327,13 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
         /* вне браузера событие не нужно */
       }
     }
+    const rawReturnTo = (data as { returnTo?: unknown } | null)?.returnTo;
     throw new ApiError(
       typeof err?.code === 'string' ? err.code : 'http_error',
       typeof err?.message === 'string' ? err.message : `Сервер ответил ${response.status}`,
       response.status,
       clientPolicy,
+      typeof rawReturnTo === 'string' ? validateReturnTo(rawReturnTo) : null,
     );
   }
   return data as T;
@@ -289,11 +344,12 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 /** Старт входа/регистрации: возвращает authorizeUrl для перехода в Discord. */
 export async function startDiscord(returnTo: string, inviteCode?: string): Promise<string> {
   const body: { returnTo: string; inviteCode?: string } = { returnTo: validateReturnTo(returnTo) };
-  const code = inviteCode?.trim();
+  const code = inviteCode ? normalizeInviteCode(inviteCode) : '';
   if (code) body.inviteCode = code;
   const data = await apiRequest<{ authorizeUrl: string }>('/api/auth/discord/start', {
     method: 'POST',
     body,
+    timeoutMs: 15_000,
   });
   return data.authorizeUrl;
 }
@@ -305,7 +361,7 @@ export async function handleDiscordCallback(
 ): Promise<{ user: User; returnTo: string }> {
   const data = await apiRequest<{ sessionToken: string; user: User; returnTo?: string }>(
     '/api/auth/discord/callback',
-    { method: 'POST', body: { code, state } },
+    { method: 'POST', body: { code, state }, timeoutMs: 20_000 },
   );
   saveSession({ sessionToken: data.sessionToken, user: data.user });
   return { user: data.user, returnTo: validateReturnTo(data.returnTo) };
@@ -383,6 +439,7 @@ export async function startShikimori(returnTo = '/profile'): Promise<string> {
     method: 'POST',
     auth: true,
     body: { returnTo: safe },
+    timeoutMs: 15_000,
   });
   // Callback Shikimori не возвращает returnTo — помним его сами до редиректа.
   storage()?.setItem(SHIKIMORI_RETURN_KEY, safe);
@@ -397,6 +454,7 @@ export async function handleShikimoriCallback(
     method: 'POST',
     auth: true,
     body: { code, state },
+    timeoutMs: 20_000,
   });
   const returnTo = validateReturnTo(storage()?.getItem(SHIKIMORI_RETURN_KEY) ?? '/profile');
   storage()?.removeItem(SHIKIMORI_RETURN_KEY);

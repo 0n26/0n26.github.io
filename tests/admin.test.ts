@@ -806,6 +806,6 @@ describe('приглашения: код только при создании, �
       expect(adminErrorMessage(new ApiError(code, 'raw', 403))).toContain(text);
     }
     expect(adminErrorMessage(new ApiError('other', 'Сообщение backend', 400)))
-      .toBe('Сообщение backend');
+      .toBe('Что-то пошло не так. Попробуйте ещё раз.');
   });
 });
