@@ -144,17 +144,17 @@ async function fetchQuota() {
   const since = new Date(Date.now() - 30 * DAY_MS).toISOString();
   let count = 0;
   for (const env of ['preview', 'production']) {
-    for (let page = 1; page <= 5; page += 1) {
+    for (let page = 1; page <= 10; page += 1) {
       const response = await fetch(
         `https://api.cloudflare.com/client/v4/accounts/${account}` +
-        `/pages/projects/0n26/deployments?env=${env}&per_page=100&page=${page}`,
+        `/pages/projects/0n26/deployments?env=${env}&per_page=50&page=${page}`,
         { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) },
       ).catch(() => null);
       if (!response?.ok) return null;
       const body = await response.json();
       const result = body.result ?? [];
       count += result.filter((item) => (item.created_on ?? '') >= since).length;
-      if (result.length < 100) break;
+      if (result.length < 50) break;
     }
   }
   return count;
