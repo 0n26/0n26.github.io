@@ -6,8 +6,11 @@ import {
 } from '../app/catalog';
 import { animePath } from '../app/router';
 
-export function Poster({ url, name, className = 'poster-img', priority = false }: {
+export function Poster({ url, name, className = 'poster-img', priority = false, decorative = false }: {
   url: string | null; name: string; className?: string; priority?: boolean;
+  // Декоративный постер рядом с названием: пустой alt, скринридер не
+  // повторяет название карточки второй раз.
+  decorative?: boolean;
 }) {
   // Битый постер (404, мёртвый хост) не оставляет пустую рамку с иконкой
   // браузера: та же заглушка с первой буквой, что и при отсутствии URL.
@@ -17,7 +20,7 @@ export function Poster({ url, name, className = 'poster-img', priority = false }
       <img
         className={className}
         src={url}
-        alt={`Постер: ${name}`}
+        alt={decorative ? '' : `Постер: ${name}`}
         width={400}
         height={600}
         loading={priority ? 'eager' : 'lazy'}
@@ -35,6 +38,29 @@ export function Poster({ url, name, className = 'poster-img', priority = false }
   );
 }
 
+/**
+ * Полное название обрезанной карточки подсказкой при наведении и фокусе,
+ * общий паттерн каталога и расписания. Подсказка только когда название
+ * реально не влезло, иначе дублировала бы видимый текст. Обрезанность
+ * меряется в момент наведения/фокуса: сотни карточек не вешают каждая
+ * свой resize-слушатель и не читают layout при смене ширины окна.
+ * Escape прячет подсказку до следующего наведения или фокуса.
+ */
+export function useTruncatedTitle() {
+  const nameRef = useRef<HTMLSpanElement>(null);
+  const [truncated, setTruncated] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+  const measureName = () => {
+    const el = nameRef.current;
+    if (el) setTruncated(el.scrollHeight > el.clientHeight + 1);
+    setDismissed(false);
+  };
+  const dismissName = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') setDismissed(true);
+  };
+  return { nameRef, showFullTitle: truncated && !dismissed, measureName, dismissName };
+}
+
 /** Карточка канонического тайтла: постер, названия, год/тип/рейтинг, озвучки. Источники не показываются. Memo: подгрузка и смена фильтров не перерендеривают уже показанные карточки того же снимка. Высота карточек в ряду равна: название, альтернативное имя, мета и бейджи резервируют свои строки в CSS. */
 export const TitleCard = memo(function TitleCard({ title, priority = false }: { title: CanonicalTitle; priority?: boolean }) {
   const name = titleName(title.titles);
@@ -45,29 +71,20 @@ export const TitleCard = memo(function TitleCard({ title, priority = false }: { 
     statusLabel(title.status),
   ].filter(Boolean).join(' · ');
   // Озвучка, названная внутренним именем, бейджем не показывается:
-  // фильтрация общая с расписанием (visibleDubLabels).
+  // фильтрация visibleDubLabels.
   const dubs = visibleDubLabels(title.releases);
   const rating = visibleRating(title.rating);
   // Серии первым бейджем: дубли одного названия различимы по году, типу
   // и сериям без открытия, озвучки не вытесняют эту подпись за край.
   const episodes = cardEpisodesLabel(title);
-  // Название обрезано двумя строками; полное показывается подсказкой при
-  // наведении и фокусе с клавиатуры, но только когда оно реально не
-  // влезло, иначе подсказка дублировала бы видимый текст. Обрезанность
-  // меряется в момент наведения/фокуса: сотни карточек не вешают каждая
-  // свой resize-слушатель и не читают layout при смене ширины окна.
-  const nameRef = useRef<HTMLSpanElement>(null);
-  const [nameTruncated, setNameTruncated] = useState(false);
-  const measureName = () => {
-    const el = nameRef.current;
-    if (el) setNameTruncated(el.scrollHeight > el.clientHeight + 1);
-  };
+  const { nameRef, showFullTitle, measureName, dismissName } = useTruncatedTitle();
   return (
     <a
       className="title-card"
       href={animePath(title.shikimoriId)}
       onMouseEnter={measureName}
       onFocus={measureName}
+      onKeyDown={dismissName}
     >
       <span className="poster">
         <Poster url={title.posterUrl} name={name} priority={priority} />
@@ -78,8 +95,8 @@ export const TitleCard = memo(function TitleCard({ title, priority = false }: { 
         ) : null}
       </span>
       <span
-        className={`title-card-name-wrap${nameTruncated ? ' is-truncated' : ''}`}
-        data-full-title={nameTruncated ? name : undefined}
+        className={`title-card-name-wrap${showFullTitle ? ' is-truncated' : ''}`}
+        data-full-title={showFullTitle ? name : undefined}
       >
         <span ref={nameRef} className="title-card-name">{name}</span>
       </span>
