@@ -670,26 +670,63 @@ export function rejectMatch(source: string, sourceId: string): Promise<unknown> 
 // --- подписи для экранов ---
 
 /**
- * Озвучки для карточек участников: без пустых, без дублей и без внутренних
- * названий. Одна фильтрация на каталог и расписание. Внутреннее название
- * узнаётся целиком после снятия разделителей: известные написания
- * источников и провайдеров (включая прежнее AniLibria и кириллицу) с
- * доменными и служебными суффиксами вида .TV, .top, Team, Dub. Обычная
- * студия, где такое слово лишь часть другого названия, не скрывается:
- * совпадение обязано покрывать всю подпись.
+ * Подпись озвучки для участников: сама подпись, если её можно показать,
+ * иначе null. Внутреннее название узнаётся целиком после снятия
+ * разделителей: известные написания источников и провайдеров (включая
+ * прежнее AniLibria и кириллицу) с доменными и служебными суффиксами вида
+ * .TV, .top, Team, Dub. Обычная студия, где такое слово лишь часть другого
+ * названия, не скрывается: совпадение обязано покрывать всю подпись.
+ * Одна фильтрация на карточки, расписание и плеер.
  */
+export function visibleDubLabel(label: string | null | undefined): string | null {
+  const dub = label?.trim().replace(/\s+/g, ' ') ?? '';
+  if (!dub
+    || /^(?:www|studio|team)?(?:ani(?:lib(?:erty|ria|erti)|me(?:vost|lib|go))|yummy(?:anime)?|yani|kodik|(?:cdn)?videohub|sibnet|анили(?:брия|берти)|аниме(?:вост|либ|го)|ямми(?:аниме)?|кодик|сибнет)(?:tv|тв|online|онлайн|club|top|org|me|ru|info|com|site|xyz|team|studio|player|dub|voice|озвучка|\d)*$/
+      .test(dub.toLowerCase().replace(/[^a-zа-яё0-9]/g, ''))) return null;
+  return dub;
+}
+
+/** Озвучки для карточек участников: без пустых, без дублей, без внутренних. */
 export function visibleDubLabels(
   releases: readonly { dubLabel: string | null }[],
 ): string[] {
   const seen = new Set<string>();
   return releases.flatMap(({ dubLabel }) => {
-    const dub = dubLabel?.trim().replace(/\s+/g, ' ') ?? '';
-    const key = dub.toLowerCase();
-    if (!dub || seen.has(key)
-      || /^(?:www|studio|team)?(?:ani(?:lib(?:erty|ria|erti)|me(?:vost|lib|go))|yummy(?:anime)?|yani|kodik|(?:cdn)?videohub|sibnet|анили(?:брия|берти)|аниме(?:вост|либ|го)|ямми(?:аниме)?|кодик|сибнет)(?:tv|тв|online|онлайн|club|top|org|me|ru|info|com|site|xyz|team|studio|player|dub|voice|озвучка|\d)*$/
-        .test(key.replace(/[^a-zа-яё0-9]/g, ''))) return [];
+    const dub = visibleDubLabel(dubLabel);
+    const key = dub?.toLowerCase() ?? '';
+    if (!dub || seen.has(key)) return [];
     seen.add(key);
     return [dub];
+  });
+}
+
+/**
+ * Имена озвучек плеера для меню, заголовка и доступного имени: обычная
+ * студия показывается как есть, внутреннее название заменяется нейтральной
+ * «Озвучкой». Скрытых несколько — они нумеруются, чтобы пункты меню не
+ * сливались; одна скрытая номера не получает. Замена не совпадает с
+ * видимым именем студии: при столкновении номер сдвигается.
+ */
+export function displayVoiceNames(
+  voices: readonly { name: string }[],
+): string[] {
+  const visible = voices.map((voice) => visibleDubLabel(voice.name));
+  const hiddenCount = visible.filter((name) => name === null).length;
+  const taken = new Set(
+    visible.flatMap((name) => (name ? [name.toLowerCase()] : [])),
+  );
+  let hiddenIndex = 0;
+  return visible.map((name) => {
+    if (name) return name;
+    hiddenIndex += 1;
+    let number = hiddenCount === 1 ? 1 : hiddenIndex;
+    let candidate = hiddenCount === 1 ? 'Озвучка' : `Озвучка ${number}`;
+    while (taken.has(candidate.toLowerCase())) {
+      number += 1;
+      candidate = `Озвучка ${number}`;
+    }
+    taken.add(candidate.toLowerCase());
+    return candidate;
   });
 }
 

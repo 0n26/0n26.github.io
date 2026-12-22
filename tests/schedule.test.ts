@@ -1,7 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { visibleDubLabels, type ScheduleItem } from '../src/app/catalog';
+import {
+  displayVoiceNames, visibleDubLabel, visibleDubLabels, type ScheduleItem,
+} from '../src/app/catalog';
 import {
   groupByLocalDay, nextEpisodeLabel,
 } from '../src/app/schedule';
@@ -105,6 +107,15 @@ describe('visible dub labels', () => {
       .toEqual([]);
   });
 
+  it('visibleDubLabel is the shared single-label filter', () => {
+    expect(visibleDubLabel('  Студийная  ')).toBe('Студийная');
+    expect(visibleDubLabel('AniLibria.TV')).toBeNull();
+    expect(visibleDubLabel('Kodik Player')).toBeNull();
+    expect(visibleDubLabel('')).toBeNull();
+    expect(visibleDubLabel(null)).toBeNull();
+    expect(visibleDubLabel(undefined)).toBeNull();
+  });
+
   it('keeps ordinary studios, including ones with .TV or similar words', () => {
     const studios = [
       'AniDUB', 'AniStar', 'SHIZA Project', 'SovetRomantica', 'Studio Band',
@@ -113,6 +124,33 @@ describe('visible dub labels', () => {
     ];
     expect(visibleDubLabels(studios.map((dubLabel) => ({ dubLabel }))))
       .toEqual(studios);
+  });
+});
+
+describe('display voice names for the player', () => {
+  const names = (...list: string[]) => displayVoiceNames(list.map((name) => ({ name })));
+
+  it('shows ordinary studios and hides internal names behind a neutral label', () => {
+    expect(names('Студийная', 'AniLiberty')).toEqual(['Студийная', 'Озвучка']);
+    expect(names('Kodik')).toEqual(['Озвучка']);
+    expect(names('LostFilm.TV', 'AniDUB')).toEqual(['LostFilm.TV', 'AniDUB']);
+  });
+
+  it('numbers several hidden voices so menu items stay distinguishable', () => {
+    expect(names('AniLiberty', 'AnimeVost', 'Студийная'))
+      .toEqual(['Озвучка 1', 'Озвучка 2', 'Студийная']);
+    expect(names('YummyAnime.TV', 'Sibnet', 'CDNVideoHub'))
+      .toEqual(['Озвучка 1', 'Озвучка 2', 'Озвучка 3']);
+  });
+
+  it('does not collide with a real studio named like the fallback', () => {
+    expect(names('Озвучка', 'AniLiberty')).toEqual(['Озвучка', 'Озвучка 2']);
+    expect(names('Озвучка 2', 'AniLiberty', 'AnimeVost'))
+      .toEqual(['Озвучка 2', 'Озвучка 1', 'Озвучка 3']);
+  });
+
+  it('empty voice name falls back to the neutral label', () => {
+    expect(names('')).toEqual(['Озвучка']);
   });
 });
 

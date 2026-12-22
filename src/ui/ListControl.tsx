@@ -131,7 +131,9 @@ export function ListControl({ shikimoriId, episodesTotal }: {
       data-testid="list-control">
       <h2 id="list-control-title" className="card-title">Мой список</h2>
       {!loaded ? (
-        <p className="muted" role="status">Загружаем список…</p>
+        // Резерв высоты готовой строки полей: ответ списка не сдвигает
+        // плеер под карточкой.
+        <p className="muted list-control-loading" role="status">Загружаем список…</p>
       ) : (
         <>
           <div className="list-control-row">

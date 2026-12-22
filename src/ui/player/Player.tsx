@@ -31,8 +31,8 @@ import {
 import '@videojs/react/i18n/locales/ru/register';
 import '@videojs/react/video/skin.css';
 import {
-  dedupeVoices, fetchStream, fetchVoiceEpisodes, normalizeScreenshots,
-  type Stream, type Voice, type VoiceEpisode,
+  dedupeVoices, displayVoiceNames, fetchStream, fetchVoiceEpisodes,
+  normalizeScreenshots, type Stream, type Voice, type VoiceEpisode,
 } from '../../app/catalog';
 import {
   clearEpisodeSeconds, episodeSecondsFor, formatTime, readWatchPosition,
@@ -84,6 +84,15 @@ export function Player({
   shikimoriId, title, posterUrl, voices: rawVoices, screenshots,
 }: Props) {
   const voices = useMemo(() => dedupeVoices(rawVoices), [rawVoices]);
+  // Участнику видны только обычные студии: внутреннее название озвучки
+  // заменяется нейтральной подписью в меню, заголовке и доступном имени
+  // плеера (displayVoiceNames), id и логика выбора не меняются.
+  const displayVoices = useMemo(() => {
+    const names = displayVoiceNames(voices);
+    return voices.map((voice, i) => (
+      names[i] === voice.name ? voice : { ...voice, name: names[i] }
+    ));
+  }, [voices]);
   const saved = useMemo(() => readWatchPosition(shikimoriId), [shikimoriId]);
   const initialVoice = voices.find((v) => v.id === saved?.voiceId) ?? voices[0] ?? null;
   const initialEpisode = saved?.episode ?? 1;
@@ -223,7 +232,7 @@ export function Player({
   const lastSaved = useRef(initialSeconds);
   const wasPlaying = useRef(false);
 
-  const voice = voices.find((v) => v.id === voiceId) ?? null;
+  const displayVoice = displayVoices.find((v) => v.id === voiceId) ?? null;
   const episodeTitle = episodes?.find((e) => e.number === episode)?.title ?? null;
   const prevEpisode = episodes
     ? [...episodes].reverse().find((e) => e.number < episode) ?? null
@@ -696,7 +705,7 @@ export function Player({
   }, [enhanced, stream?.url, attempt]);
 
   const playerTitle = `Серия ${episode}${episodeTitle ? ` · ${episodeTitle}` : ''}`
-    + (voice ? ` · ${voice.name}` : '');
+    + (displayVoice ? ` · ${displayVoice.name}` : '');
 
   /**
    * PiP при включённом Anime4K: Document PiP с улучшенным канвасом, где
@@ -894,7 +903,7 @@ export function Player({
         onPointerUp={onPlayerPointerEnd}
         onPointerCancel={onPlayerPointerEnd}
         onPointerLeave={onPlayerPointerEnd}
-        aria-label={`Видеоплеер, серия ${episode}${voice ? `, озвучка ${voice.name}` : ''}`}
+        aria-label={`Видеоплеер, серия ${episode}${displayVoice ? `, озвучка ${displayVoice.name}` : ''}`}
       >
         <VideoPlayer poster={posterUrl ?? undefined} title={playerTitle}>
           <I18nProvider locale="ru">
@@ -968,9 +977,9 @@ export function Player({
               <Title className="media-title" />
               <RateSync rateRef={rateRef} defaultRate={playerSettings.defaultRate} />
               <PlayerControls
-                voices={voices}
+                voices={displayVoices}
                 voiceId={voiceId}
-                voiceName={voice?.name ?? null}
+                voiceName={displayVoice?.name ?? null}
                 episode={episode}
                 episodes={episodes}
                 streams={streams}
