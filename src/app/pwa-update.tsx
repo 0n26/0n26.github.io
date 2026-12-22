@@ -312,6 +312,8 @@ export function PwaUpdatePrompt() {
   const lastPolicyCheckRef = useRef(0);
   const lastActionRef = useRef<string | null>(null);
   const forcePrimaryRef = useRef<HTMLButtonElement | null>(null);
+  const forceCardRef = useRef<HTMLElement | null>(null);
+  const [dismissedError, setDismissedError] = useState<string | null>(null);
   const tabIdRef = useRef(`tab-${Math.random().toString(36).slice(2)}-${Date.now()}`);
 
   useEffect(() => {
@@ -469,8 +471,44 @@ export function PwaUpdatePrompt() {
 
   const forceScreen = Boolean(force && !forceBlock && forceDismissed !== forceKey);
   useEffect(() => {
-    if (forceScreen) forcePrimaryRef.current?.focus();
-  }, [forceScreen, forceKey]);
+    if (!forceScreen) return undefined;
+    const previousFocus = document.activeElement instanceof HTMLElement
+      && !forceCardRef.current?.contains(document.activeElement)
+      ? document.activeElement
+      : null;
+    forcePrimaryRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        // Escape равен явному «Каталог офлайн»: экран уходит в плашку,
+        // серверные разделы остаются закрыты политикой.
+        event.preventDefault();
+        setForceDismissed(forceKey);
+        return;
+      }
+      if (event.key !== 'Tab' || !forceCardRef.current) return;
+      const focusable = [...forceCardRef.current.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+      )].filter((el) => el.offsetParent !== null);
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      } else if (!forceCardRef.current.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true);
+      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
+    };
+  }, [forceScreen, forceKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Агрегатные отчёты ошибок обновления: только enum-тип/код, dedup внутри
   // reportUpdateEvent. Текст ошибки SW на сервер не уходит.
@@ -739,6 +777,7 @@ export function PwaUpdatePrompt() {
       return (
         <div className="pwa-force-backdrop" data-testid="pwa-force-screen">
           <section
+            ref={forceCardRef}
             className="pwa-force-card"
             role="alertdialog"
             aria-modal="true"
@@ -803,7 +842,10 @@ export function PwaUpdatePrompt() {
   const readyBuild = available?.buildId ?? 'router';
   const showReady = ready && dismissedBuild !== readyBuild && !appliedElsewhere;
   const showDownloading = state?.status === 'downloading';
-  const showError = state?.status === 'error' && Boolean(state.error);
+  const errorKey = state?.status === 'error' && state.error
+    ? `${state.failedBuildId ?? state.available?.buildId ?? 'error'}:${state.error}`
+    : null;
+  const showError = Boolean(errorKey && dismissedError !== errorKey);
   if (!showReady && !showDownloading && !showError && !appliedElsewhere && !deferred) {
     return null;
   }
@@ -873,8 +915,15 @@ export function PwaUpdatePrompt() {
         ) : showError ? (
           <>
             <button type="button" className="btn btn-primary btn-small" disabled={busy}
-              onClick={() => { void runAction('check'); }}>
+              onClick={() => { setDismissedError(null); void runAction('check'); }}>
               Повторить
+            </button>
+            <button type="button" className="btn btn-ghost btn-small" disabled={busy}
+              onClick={() => {
+                setDismissedError(errorKey);
+                document.getElementById('content')?.focus({ preventScroll: true });
+              }}>
+              Позже
             </button>
             <button type="button" className="btn btn-ghost btn-small" disabled={busy}
               onClick={() => { void runAction('repair'); }}>

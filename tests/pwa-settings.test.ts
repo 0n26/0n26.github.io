@@ -59,6 +59,10 @@ describe('pwa-settings: пакеты и офлайн-доступность', ()
     expect(downloading.find((p) => p.package === 'player')?.state).toBe('downloading');
     const unknown = summarizePackages({ manifest: null, hasActiveGeneration: false });
     expect(unknown.every((p) => p.state === 'unknown' && !p.offline)).toBe(true);
+    const noSw = summarizePackages({
+      manifest, hasActiveGeneration: false, hasServiceWorker: false,
+    });
+    expect(noSw.every((pkg) => pkg.state === 'unknown')).toBe(true);
     const noGeneration = summarizePackages({ manifest, hasActiveGeneration: false });
     expect(noGeneration.every((p) => p.state === 'missing')).toBe(true);
   });

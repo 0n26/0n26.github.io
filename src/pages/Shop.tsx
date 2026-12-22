@@ -155,7 +155,19 @@ export function ShopPage() {
       ) : visible.length === 0 ? (
         <div className="empty-state tall" role="status">
           <strong>{items.length === 0 ? 'Магазин пока пуст.' : 'В этой категории пока пусто.'}</strong>
-          <span>Новые предметы появятся здесь, когда администрация их добавит.</span>
+          <span>
+            {items.length === 0
+              ? 'Новые предметы появятся здесь, когда администрация их добавит. Очки пока можно копить за активность.'
+              : 'Попробуйте другую категорию: предметы в остальных разделах на месте.'}
+          </span>
+          {items.length > 0 ? (
+            <button type="button" className="btn btn-primary"
+              onClick={() => setCategory('all')}>
+              Показать все категории
+            </button>
+          ) : (
+            <a className="btn btn-primary" href="/inventory">Мой инвентарь</a>
+          )}
         </div>
       ) : (
         <ul className="economy-grid">

@@ -80,26 +80,25 @@ async function postToSw(action: string): Promise<SwState | null> {
   });
 }
 
-/** Размер кэшей каталога/постеров: ограниченные кэши, считаем честно. */
-async function measureCacheBytes(): Promise<{ catalog: number; posters: number }> {
+/**
+ * Только число записей кэшей каталога/постеров. Тела ответов не читаем:
+ * размер устройства честно показывает storage.estimate, а чтение всех
+ * blob постеров ради подсказки тормозило профиль.
+ */
+async function countCacheEntries(): Promise<{ catalog: number; posters: number } | null> {
+  if (!('caches' in window)) return null;
   const result = { catalog: 0, posters: 0 };
-  if (!('caches' in window)) return result;
   try {
     for (const name of await caches.keys()) {
       const kind = classifyCache(name);
       if (kind !== 'catalog' && kind !== 'posters') continue;
       const cache = await caches.open(name);
-      for (const request of await cache.keys()) {
-        const response = await cache.match(request);
-        if (!response) continue;
-        const length = Number(response.headers.get('content-length'));
-        result[kind] += Number.isFinite(length) && length > 0
-          ? length
-          : (await response.blob()).size;
-      }
+      result[kind] += (await cache.keys()).length;
     }
-  } catch { /* размеры — подсказка, не условие работы настроек */ }
-  return result;
+    return result;
+  } catch {
+    return null;
+  }
 }
 
 export function AppSettings() {
@@ -108,7 +107,10 @@ export function AppSettings() {
   const [swState, setSwState] = useState<SwState | null>(null);
   const [manifest, setManifest] = useState<ReleaseManifest | null>(null);
   const [storage, setStorage] = useState<StorageSummary | null>(null);
-  const [cacheBytes, setCacheBytes] = useState<{ catalog: number; posters: number } | null>(null);
+  const [cacheCounts, setCacheCounts] = useState<{ catalog: number; posters: number } | null>(null);
+  const [swAvailability, setSwAvailability] = useState<'checking' | 'available' | 'unavailable'>(
+    () => ('serviceWorker' in navigator ? 'checking' : 'unavailable'),
+  );
   const [catalog, setCatalog] = useState<CatalogInfo | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -128,7 +130,7 @@ export function AppSettings() {
     } catch {
       setStorage(summarizeStorage({}));
     }
-    setCacheBytes(await measureCacheBytes());
+    setCacheCounts(await countCacheEntries());
   }, []);
 
   useEffect(() => {
@@ -138,22 +140,24 @@ export function AppSettings() {
       if (data?.type === 'anhub-pwa-state' && data.state && alive) setSwState(data.state);
     };
     navigator.serviceWorker?.addEventListener('message', onSwMessage);
-    void postToSw('get-state').then((state) => { if (alive && state) setSwState(state); });
+    void postToSw('get-state').then((state) => {
+      if (!alive) return;
+      if (state) {
+        setSwState(state);
+        setSwAvailability('available');
+      } else {
+        setSwAvailability('unavailable');
+      }
+    });
     fetch('/release-manifest.json', { cache: 'no-store' })
       .then(async (res) => (res.ok ? validateReleaseManifest(await res.json()) : null))
       .then((next) => { if (alive) setManifest(next); })
       .catch(() => { /* офлайн: пакеты покажем по состоянию SW */ });
-    void catalogSnapshotStore().read().then((snapshot) => {
-      if (!alive) return;
-      setCatalog(snapshot
-        ? {
-          storedAt: snapshot.storedAt,
-          builtAt: snapshot.builtAt,
-          version: snapshot.version,
-          total: snapshot.total,
-        }
-        : { storedAt: null, builtAt: null, version: null, total: null });
-    });
+    void (catalogSnapshotStore().readMeta?.() ?? Promise.resolve(null))
+      .then((meta) => {
+        if (!alive) return;
+        setCatalog(meta ?? { storedAt: null, builtAt: null, version: null, total: null });
+      });
     void refreshStorage();
     return () => {
       alive = false;
@@ -190,6 +194,7 @@ export function AppSettings() {
         return null;
       }
       if (!result) {
+        setSwAvailability('unavailable');
         setError('Service worker недоступен в этом браузере: приложение работает без офлайн-оболочки.');
         return null;
       }
@@ -261,11 +266,13 @@ export function AppSettings() {
     hasActiveGeneration: Boolean(swState?.current),
     optionalReady: swState?.optionalReady,
     optionalStatus: swState?.optionalStatus,
+    hasServiceWorker: swAvailability !== 'unavailable',
   });
   const packagesBytes = packages
     .filter((pkg) => pkg.offline)
     .reduce((sum, pkg) => sum + pkg.sizeBytes, 0);
   const mirror = clientMirror();
+  const swUnavailable = swAvailability === 'unavailable';
 
   return (
     <section className="card card-wide pwa-settings" aria-labelledby="pwa-settings-title"
@@ -278,7 +285,15 @@ export function AppSettings() {
         Версия, обновления, офлайн-пакеты и хранилище на этом устройстве.
         {beta ? ' Вы на beta-канале: обновления приходят раньше основного.' : ''}
       </p>
+      {swUnavailable ? (
+        <p className="alert" role="status" data-testid="pwa-settings-no-sw">
+          Service worker недоступен в этом браузере: офлайн-оболочка и
+          обновления через приложение не работают, состояние пакетов
+          неизвестно. Каталог онлайн и вход от этого не страдают.
+        </p>
+      ) : null}
 
+      <h3 className="pwa-settings-subtitle">Версия и обновление</h3>
       <dl className="pwa-settings-defs">
         <div>
           <dt>Текущая версия</dt>
@@ -305,7 +320,8 @@ export function AppSettings() {
               + (swState.available.optionalDeltaBytes > 0
                 ? ` · плеер и 3D ещё ${formatBytes(swState.available.optionalDeltaBytes)} фоном`
                 : '')
-            : manifest && manifest.buildId !== (swState?.current?.buildId ?? identity.buildId)
+            : swUnavailable ? 'нет данных без service worker'
+              : manifest && manifest.buildId !== (swState?.current?.buildId ?? identity.buildId)
               ? manifest.version
               : 'нет новее текущей'}</dd>
         </div>
@@ -321,15 +337,15 @@ export function AppSettings() {
       </dl>
 
       <div className="pwa-settings-actions">
-        <button type="button" className="btn btn-ghost" disabled={Boolean(busy)}
+        <button type="button" className="btn btn-ghost" disabled={Boolean(busy) || swUnavailable}
           onClick={() => { void check(); }}>
           {busy === 'check' ? 'Проверяем…' : 'Проверить обновления'}
         </button>
-        <button type="button" className="btn btn-primary" disabled={Boolean(busy)}
+        <button type="button" className="btn btn-primary" disabled={Boolean(busy) || swUnavailable}
           onClick={() => { void update(); }}>
           {busy === 'apply' ? 'Обновляем…' : 'Обновить'}
         </button>
-        <button type="button" className="btn btn-ghost" disabled={Boolean(busy)}
+        <button type="button" className="btn btn-ghost" disabled={Boolean(busy) || swUnavailable}
           onClick={() => { void repair(); }}>
           {busy === 'repair' ? 'Чиним…' : 'Починить приложение'}
         </button>
@@ -341,7 +357,7 @@ export function AppSettings() {
       {notice ? <p className="pwa-settings-notice" role="status">{notice}</p> : null}
       {error ? <p className="error" role="alert">{error}</p> : null}
 
-      <h3 className="pwa-settings-subtitle">Офлайн-пакеты</h3>
+      <h3 className="pwa-settings-subtitle">Офлайн</h3>
       <ul className="pwa-settings-packages">
         {packages.map((pkg) => (
           <li key={pkg.package}>
@@ -365,7 +381,7 @@ export function AppSettings() {
         {catalogTimeLabel(catalog, Date.now())}
       </p>
 
-      <h3 className="pwa-settings-subtitle">Хранилище устройства</h3>
+      <h3 className="pwa-settings-subtitle">Хранилище</h3>
       <dl className="pwa-settings-defs">
         <div>
           <dt>Занято AnHub</dt>
@@ -388,12 +404,12 @@ export function AppSettings() {
           <dd>{packagesBytes > 0 ? formatBytes(packagesBytes) : 'нет данных'}</dd>
         </div>
         <div>
-          <dt>Страницы каталога</dt>
-          <dd>{cacheBytes ? formatBytes(cacheBytes.catalog) : 'считаем…'}</dd>
+          <dt>Страниц каталога в кэше</dt>
+          <dd>{cacheCounts ? cacheCounts.catalog.toLocaleString('ru-RU') : 'нет данных'}</dd>
         </div>
         <div>
-          <dt>Постеры</dt>
-          <dd>{cacheBytes ? formatBytes(cacheBytes.posters) : 'считаем…'}</dd>
+          <dt>Постеров в кэше</dt>
+          <dd>{cacheCounts ? cacheCounts.posters.toLocaleString('ru-RU') : 'нет данных'}</dd>
         </div>
       </dl>
       {storage?.usageRatio !== null && storage?.usageRatio !== undefined ? (
@@ -406,14 +422,14 @@ export function AppSettings() {
       ) : null}
       {storage?.persistent === false ? (
         <div className="pwa-settings-actions">
-          <button type="button" className="btn btn-ghost" disabled={Boolean(busy)}
+          <button type="button" className="btn btn-ghost" disabled={Boolean(busy) || swUnavailable}
             onClick={() => { void requestPersistent(); }}>
             Запросить постоянное хранилище
           </button>
         </div>
       ) : null}
 
-      <h3 className="pwa-settings-subtitle">Сброс оболочки</h3>
+      <h3 className="pwa-settings-subtitle">Сброс</h3>
       <p className="muted small">
         Скачивает и проверяет текущую оболочку заново и только после
         этого удаляет остальные версии: при сбое сети рабочая оболочка
@@ -422,18 +438,18 @@ export function AppSettings() {
       </p>
       {confirmReset ? (
         <div className="pwa-settings-actions" role="group" aria-label="Подтверждение сброса оболочки">
-          <button type="button" className="btn btn-primary" disabled={Boolean(busy)}
+          <button type="button" className="btn btn-primary" disabled={Boolean(busy) || swUnavailable}
             onClick={() => { void resetShell(); }}>
             {busy === 'reset-shell' ? 'Сбрасываем…' : 'Да, сбросить оболочку'}
           </button>
-          <button type="button" className="btn btn-ghost" disabled={Boolean(busy)}
+          <button type="button" className="btn btn-ghost" disabled={Boolean(busy) || swUnavailable}
             onClick={() => setConfirmReset(false)}>
             Отмена
           </button>
         </div>
       ) : (
         <div className="pwa-settings-actions">
-          <button type="button" className="btn btn-ghost" disabled={Boolean(busy)}
+          <button type="button" className="btn btn-ghost" disabled={Boolean(busy) || swUnavailable}
             onClick={() => setConfirmReset(true)}>
             Сбросить оболочку
           </button>

@@ -6,7 +6,7 @@
 //
 // Ленивый чанк: из App грузится динамическим импортом, главный чанк в
 // бюджете 150 KiB онбординг не несёт. Чистая логика — src/app/pwa-install.ts.
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import {
   INSTALL_DISMISSED_KEY,
   detectInstallEnvironment,
@@ -74,9 +74,15 @@ export function InstallPrompt({ force = false }: { force?: boolean } = {}) {
   const [deferred, setDeferred] = useState<BeforeInstallPromptEvent | null>(stashedPrompt);
   const [installed, setInstalled] = useState<boolean>(isStandalone);
   const [dismissedAt, setDismissedAt] = useState<number | null>(readDismissed);
-  const [expanded, setExpanded] = useState<boolean>(force);
+  const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const returnFocus = () => {
+    // Баннер исчезает под фокусом: возвращаем клавиатуру к содержимому,
+    // а не в body, откуда Tab начинается сначала страницы.
+    document.getElementById('content')?.focus({ preventScroll: true });
+  };
 
   useEffect(() => {
     const onBeforeInstall = (event: Event) => {
@@ -112,7 +118,7 @@ export function InstallPrompt({ force = false }: { force?: boolean } = {}) {
       <section className="pwa-install" data-testid="install-prompt" data-env="installed"
         aria-label="Приложение AnHub">
         <div className="pwa-install-head">
-          <img className="pwa-install-icon" src="/icon-192.png" alt="" width={56} height={56} />
+          <img className="pwa-install-icon" src="/icon-192.png" alt="" width={40} height={40} />
           <div className="pwa-install-title">
             <strong>AnHub установлен</strong>
             <span>Приложение открыто с домашнего экрана, каталог доступен офлайн.
@@ -134,6 +140,7 @@ export function InstallPrompt({ force = false }: { force?: boolean } = {}) {
     } catch { /* без localStorage просто прячем до перезагрузки */ }
     setDismissedAt(now);
     setExpanded(false);
+    returnFocus();
   };
 
   const install = async () => {
@@ -144,7 +151,7 @@ export function InstallPrompt({ force = false }: { force?: boolean } = {}) {
       const choice = await deferred.userChoice;
       setDeferred(null);
       clearStashedPrompt();
-      if (choice.outcome === 'accepted') setInstalled(true);
+      if (choice.outcome === 'accepted') { setInstalled(true); returnFocus(); }
       else dismiss();
     } catch {
       setInstallError('Браузер не показал окно установки. Попробуйте из меню браузера: «Установить приложение».');
@@ -168,13 +175,14 @@ export function InstallPrompt({ force = false }: { force?: boolean } = {}) {
 
   return (
     <section
-      className="pwa-install"
+      ref={sectionRef}
+      className="pwa-install pwa-install-compact"
       data-testid="install-prompt"
       data-env={environment}
       aria-label="Установка AnHub как приложения"
     >
       <div className="pwa-install-head">
-        <img className="pwa-install-icon" src="/icon-192.png" alt="" width={56} height={56} />
+        <img className="pwa-install-icon" src="/icon-192.png" alt="" width={40} height={40} />
         <div className="pwa-install-title">
           <strong>
             AnHub как приложение
@@ -189,7 +197,7 @@ export function InstallPrompt({ force = false }: { force?: boolean } = {}) {
       </div>
 
       {expanded && steps.length > 0 ? (
-        <ol className="pwa-install-steps">
+        <ol className="pwa-install-steps" id="pwa-install-steps">
           {steps.map((step, index) => (
             <li key={step.title}>
               <span className="pwa-install-step-num" aria-hidden="true">{index + 1}</span>
@@ -220,10 +228,11 @@ export function InstallPrompt({ force = false }: { force?: boolean } = {}) {
             {copied ? 'Ссылка скопирована' : 'Скопировать ссылку'}
           </button>
         ) : null}
-        {!expanded && steps.length > 0 ? (
+        {steps.length > 0 ? (
           <button type="button" className="btn btn-ghost" aria-expanded={expanded}
-            onClick={() => setExpanded(true)}>
-            Как установить
+            aria-controls="pwa-install-steps"
+            onClick={() => setExpanded((value) => !value)}>
+            {expanded ? 'Скрыть шаги' : 'Как установить'}
           </button>
         ) : null}
         {!force ? (
@@ -237,11 +246,6 @@ export function InstallPrompt({ force = false }: { force?: boolean } = {}) {
           </button>
         ) : null}
       </div>
-      {!force ? (
-        <p className="muted small pwa-install-note">
-          «Не сейчас» скроет предложение на 30 дней; в профиле установка доступна всегда.
-        </p>
-      ) : null}
     </section>
   );
 }

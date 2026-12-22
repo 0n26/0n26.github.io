@@ -3576,3 +3576,17 @@ button.character-card:hover { border-color: var(--accent); transform: translateY
   .auth-card .field { min-width: 0; }
   .auth-card .input { min-width: 0; }
 }
+
+/* Волна 4: компактная установка и слои PWA. Force выше update prompt и
+   мобильной навигации; install в потоке страницы и никого не перекрывает. */
+.pwa-install-compact { padding: 12px 14px; margin: 12px 0; }
+.pwa-install-compact .pwa-install-head { gap: 10px; }
+.pwa-install-compact .pwa-install-icon { width: 40px; height: 40px; border-radius: 10px; }
+.pwa-install-compact .pwa-install-title strong { font-size: 15px; }
+.pwa-install-compact .pwa-install-title span { font-size: 13px; }
+.pwa-install-compact .pwa-install-actions { margin-top: 10px; }
+.pwa-update-prompt { z-index: 82; }
+.pwa-force-backdrop { z-index: 95; }
+@media (max-width: 640px) {
+  .pwa-install-compact .pwa-install-actions .btn { flex: 1 1 140px; }
+}
