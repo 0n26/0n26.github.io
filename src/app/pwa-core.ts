@@ -25,10 +25,10 @@ export const PWA_BOOT_MAX_ATTEMPTS = 2;
 /** Параллельность скачивания ассетов staging: быстро, но не шторм. */
 export const PWA_DOWNLOAD_CONCURRENCY = 4;
 
-export const PWA_PACKAGES = ['core', 'routes', 'player', 'scene3d', 'fonts'] as const;
+export const PWA_PACKAGES = ['core', 'routes', 'player', 'scene3d', 'fonts', 'deferred'] as const;
 export type PwaPackage = (typeof PWA_PACKAGES)[number];
 export const PWA_REQUIRED_PACKAGES: readonly PwaPackage[] = ['core', 'routes', 'fonts'];
-export const PWA_OPTIONAL_PACKAGES: readonly PwaPackage[] = ['player', 'scene3d'];
+export const PWA_OPTIONAL_PACKAGES: readonly PwaPackage[] = ['player', 'scene3d', 'deferred'];
 
 export interface ReleaseAsset {
   path: string;
@@ -176,7 +176,7 @@ export interface PwaPointer {
   /** Сборка, чей запуск не подтвердился: не предлагать до новой/ремонта. */
   failedBuildId: string | null;
   boot: { buildId: string; attempts: number; confirmed: boolean } | null;
-  optionalReady: Record<string, Partial<Record<'player' | 'scene3d', boolean>>>;
+  optionalReady: Record<string, Partial<Record<'player' | 'scene3d' | 'deferred', boolean>>>;
   lastCheckedAt: number;
   available: {
     version: string;

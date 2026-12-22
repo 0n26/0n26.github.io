@@ -13,7 +13,6 @@ import { adminHomePath } from './admin-home';
 import { AppMenu } from '../ui/overlays/Menu';
 import { AppDrawer } from '../ui/overlays/Drawer';
 import { CatalogPage } from '../pages/Catalog';
-import { TitlePage } from '../pages/Title';
 // Тяжёлые разделы — ленивыми чанками (бюджет главного чанка), см. lazy-pages.
 import {
   AboutPage, AdminCatalogPage, AdminMatchingPage, AdminOverviewPage,
@@ -21,7 +20,7 @@ import {
   FeedPage, InventoryPage, LoginPage, MarketPage, MemberProfilePage, MembersPage,
   NotFoundPage,
   ProfilePage, RecommendationsPage, RegisterPage, SchedulePage, ShopPage,
-  ShikimoriCallbackPage,
+  ShikimoriCallbackPage, TitlePage,
 } from './lazy-pages';
 import {
   CARD_DROP_EVENT, ECONOMY_EVENT, fetchEconomyMe, formatPoints, rarityLabel,

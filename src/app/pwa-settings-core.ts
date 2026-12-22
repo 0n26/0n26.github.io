@@ -18,6 +18,7 @@ export const PACKAGE_LABELS: Record<PwaPackage, string> = {
   fonts: 'Шрифты',
   player: 'Плеер',
   scene3d: '3D-сцена',
+  deferred: 'Админка и изменения',
 };
 
 export interface PackageSummary {
@@ -40,7 +41,7 @@ export interface PackageSummary {
 export function summarizePackages(input: {
   manifest: ReleaseManifest | null;
   hasActiveGeneration: boolean;
-  optionalReady?: Partial<Record<'player' | 'scene3d', boolean>>;
+  optionalReady?: Partial<Record<'player' | 'scene3d' | 'deferred', boolean>>;
   optionalStatus?: string | null;
 }): PackageSummary[] {
   const { manifest } = input;
@@ -50,7 +51,7 @@ export function summarizePackages(input: {
     let state: PackageSummary['state'] = 'unknown';
     if (manifest && input.hasActiveGeneration) {
       if (required) state = 'ready';
-      else if (input.optionalReady?.[pkg as 'player' | 'scene3d']) state = 'ready';
+      else if (input.optionalReady?.[pkg as 'player' | 'scene3d' | 'deferred']) state = 'ready';
       else if (input.optionalStatus === 'downloading') state = 'downloading';
       else state = 'missing';
     } else if (manifest) {

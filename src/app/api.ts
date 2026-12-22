@@ -178,6 +178,7 @@ export function getSession(): Session | null {
 }
 
 export function saveSession(session: Session): void {
+  resetMeCache();
   const raw = storage()?.getItem(SESSION_KEY)
     ?? legacyStorage()?.getItem(SESSION_KEY) ?? null;
   // Вход другим участником (или первый вход поверх оставшихся личных
@@ -203,6 +204,7 @@ export function saveSession(session: Session): void {
  * сохраняются; их кэши при выходе чистит personal-data.
  */
 export function clearSession(): void {
+  resetMeCache();
   clearPersonalStorageKeys(storage());
   clearPersonalStorageKeys(legacyStorage());
   emitSessionChange();
@@ -331,20 +333,46 @@ export async function logout(): Promise<void> {
   }
 }
 
+// Оболочка, админка и профиль спрашивают me() при каждом монтировании:
+// без дедупа вход в админку давал два запроса, а обход разделов — по
+// запросу на раздел. Один inflight и короткий кэш на токен; смена
+// сессии кэш сбрасывает, ошибка не кэшируется.
+const ME_CACHE_MS = 20_000;
+let meCache: { token: string; at: number; user: User } | null = null;
+let meInflight: { token: string; promise: Promise<User | null> } | null = null;
+
+export function resetMeCache(): void {
+  meCache = null;
+  meInflight = null;
+}
+
 /** Текущий пользователь; null — сессии нет или она истекла (401). */
 export async function me(): Promise<User | null> {
-  if (!getSession()) return null;
-  try {
-    const data = await apiRequest<{ user: User }>('/api/me', { auth: true });
-    updateSessionUser(data.user);
-    return data.user;
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 401) {
-      clearSession();
-      return null;
-    }
-    throw error;
+  const session = getSession();
+  if (!session) return null;
+  const token = session.sessionToken;
+  if (meCache && meCache.token === token && Date.now() - meCache.at < ME_CACHE_MS) {
+    return meCache.user;
   }
+  if (meInflight && meInflight.token === token) return meInflight.promise;
+  const promise = (async (): Promise<User | null> => {
+    try {
+      const data = await apiRequest<{ user: User }>('/api/me', { auth: true });
+      updateSessionUser(data.user);
+      meCache = { token, at: Date.now(), user: data.user };
+      return data.user;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        clearSession();
+        return null;
+      }
+      throw error;
+    } finally {
+      if (meInflight?.token === token) meInflight = null;
+    }
+  })();
+  meInflight = { token, promise };
+  return promise;
 }
 
 // --- Shikimori ---

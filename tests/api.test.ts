@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ApiError, SESSION_KEY, clearSession, friendlyError,
   gatewayUrl, getSession, handleDiscordCallback, handleShikimoriCallback,
-  logout, me, saveSession, startDiscord, startShikimori, unlinkShikimori, validateReturnTo,
+  logout, me, resetMeCache, saveSession, startDiscord, startShikimori, unlinkShikimori, validateReturnTo,
 } from '../src/app/api';
 import {
   createInvite, deleteInvite, listInvites, listInvitesPage,
@@ -36,6 +36,7 @@ beforeEach(() => {
   vi.stubGlobal('sessionStorage', memoryStorage());
   vi.stubGlobal('fetch', fetchMock);
   fetchMock.mockReset();
+  resetMeCache();
 });
 
 afterEach(() => {
@@ -134,6 +135,11 @@ describe('gateway client', () => {
     await expect(me()).resolves.toMatchObject({ username: 'renamed' });
     expect(fetchMock.mock.calls[0][1].headers.authorization).toBe('Bearer tok-1');
     expect(getSession()?.user.username).toBe('renamed');
+    // Оболочка и админка спрашивают me() одновременно и по разделам:
+    // повторные вызовы в окне кэша сеть не трогают.
+    await expect(Promise.all([me(), me(), me()])).resolves.toHaveLength(3);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    resetMeCache();
 
     fetchMock.mockResolvedValueOnce(jsonResponse(
       { error: { code: 'unauthorized', message: 'expired' } }, 401,

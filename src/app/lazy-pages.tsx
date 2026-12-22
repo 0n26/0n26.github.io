@@ -129,3 +129,9 @@ export const SchedulePage = lazyPage('расписание', () =>
   import('../pages/Schedule').then((m) => m.SchedulePage));
 export const NotFoundPage = lazyPage('страницу', () =>
   import('../pages/Empty').then((m) => m.NotFoundPage));
+
+// Тайтл ленивый с волны 4: главный чанк был в 504 байтах от бюджета,
+// а каталог (первый экран) код тайтла не использует. Чанк в routes
+// precache, переход из каталога его уже имеет локально.
+export const TitlePage = lazyPage('тайтл', () =>
+  import('../pages/Title').then((m) => m.TitlePage));

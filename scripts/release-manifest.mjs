@@ -13,7 +13,15 @@ export const PACKAGES = {
   player: { required: false },
   scene3d: { required: false },
   fonts: { required: true },
+  // Админка и changelog: догружаются фоном после обязательной готовности,
+  // а не блокируют обновление у участников, которые туда не ходят.
+  deferred: { required: false },
 };
+
+const DEFERRED_BASES = new Set([
+  'Admin', 'AdminMatching', 'AdminReports', 'AdminShell', 'AdminVersions',
+  'Changelog', 'admin', 'admin-badges', 'analytics', 'catalog-admin',
+]);
 
 // Публичные файлы оболочки: в core, чтобы хэш следил и за ними.
 // 404.html/_redirects — зеркальный клей (копия index/правило), не ассеты;
@@ -78,6 +86,8 @@ export function classifyBundle(bundle) {
       result.set(fileName, 'player');
     } else if (sceneAll.has(fileName) && !playerAll.has(fileName) && !routesAll.has(fileName)) {
       result.set(fileName, 'scene3d');
+    } else if (DEFERRED_BASES.has(baseName(fileName))) {
+      result.set(fileName, 'deferred');
     } else result.set(fileName, 'routes');
   }
   return result;
@@ -91,6 +101,7 @@ export function packageForAsset(fileName, chunkPackages) {
   if (base === 'index') return 'core';
   if (base === 'Player') return 'player';
   if (base === 'Scene3D' || base === 'LazyScene') return 'scene3d';
+  if (DEFERRED_BASES.has(base)) return 'deferred';
   return 'routes';
 }
 
