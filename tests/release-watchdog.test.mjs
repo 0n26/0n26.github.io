@@ -78,6 +78,12 @@ describe('watchdog релизов', () => {
       .toBe('warning');
     expect(assessWatchdog({ ...ok, now, ledger: empty, mode: 'legacy' }).level)
       .toBe('warning');
+    // Ожидавшаяся, но недоступная квота не молчит под уровнем ok.
+    const noQuota = assessWatchdog({
+      ...ok, now, ledger: empty, quota: null, quotaExpected: true,
+    });
+    expect(noQuota.level).toBe('warning');
+    expect(noQuota.reasons.join(' ')).toContain('Квота сборок Pages не проверена');
   });
 
   it('отстающая beta и стареющее накопление предупреждают', () => {
