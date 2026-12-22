@@ -4,7 +4,7 @@
 // поверх вариантов работают тем же fuzzy-проходом.
 import { describe, expect, it } from 'vitest';
 import type { CanonicalTitle } from '../src/app/catalog';
-import { filterCatalogItems } from '../src/app/catalog-cache';
+import { filterCatalogItems } from '../src/app/catalog-search';
 import { foldSearchText, tokenSearchVariants } from '../src/app/search-translit';
 
 function title(partial: Partial<CanonicalTitle>): CanonicalTitle {

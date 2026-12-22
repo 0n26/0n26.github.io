@@ -66,19 +66,81 @@ function entryOf(
   };
 }
 
+function addTokenPositions(
+  tokenPositions: Map<string, number[]>,
+  entry: CatalogIndexEntry,
+  position: number,
+): void {
+  for (const token of entry.tokens) {
+    const positions = tokenPositions.get(token);
+    if (positions) positions.push(position);
+    else tokenPositions.set(token, [position]);
+  }
+}
+
 export function buildCatalogIndex(items: CanonicalTitle[]): CatalogIndex {
   const variantCache = new Map<string, string[]>();
   const nameCache = new Map<string, string[]>();
-  const entries = items.map((title) => entryOf(title, variantCache, nameCache));
+  const entries: CatalogIndexEntry[] = [];
   const tokenPositions = new Map<string, number[]>();
-  entries.forEach((entry, position) => {
-    for (const token of entry.tokens) {
-      const positions = tokenPositions.get(token);
-      if (positions) positions.push(position);
-      else tokenPositions.set(token, [position]);
-    }
+  items.forEach((title, position) => {
+    const entry = entryOf(title, variantCache, nameCache);
+    entries.push(entry);
+    addTokenPositions(tokenPositions, entry, position);
   });
   return { entries, tokenPositions };
+}
+
+export interface ChunkedCatalogIndexOptions {
+  /** Бюджет одного синхронного среза построения, мс. */
+  budgetMs?: number;
+  /** Отдать управление браузеру между срезами (тесты подставляют свою). */
+  yieldControl?: () => Promise<void>;
+  /** true — построение устарело (снимок сменился), результат не нужен. */
+  isCancelled?: () => boolean;
+  now?: () => number;
+}
+
+function defaultYieldControl(): Promise<void> {
+  const scheduler = (globalThis as {
+    scheduler?: { yield?: () => Promise<void> };
+  }).scheduler;
+  if (typeof scheduler?.yield === 'function') return scheduler.yield();
+  return new Promise((resolve) => { setTimeout(resolve, 0); });
+}
+
+/**
+ * Тот же индекс, но порциями вне критического рендера: срез не дольше
+ * budgetMs, между срезами управление отдаётся браузеру, поэтому первый
+ * экран и ввод не блокируются построением на всём снимке. Отмена по
+ * isCancelled возвращает null и не публикует полуготовый индекс.
+ */
+export async function buildCatalogIndexChunked(
+  items: CanonicalTitle[],
+  options: ChunkedCatalogIndexOptions = {},
+): Promise<CatalogIndex | null> {
+  const budgetMs = options.budgetMs ?? 8;
+  const yieldControl = options.yieldControl ?? defaultYieldControl;
+  const now = options.now ?? (() => performance.now());
+  const variantCache = new Map<string, string[]>();
+  const nameCache = new Map<string, string[]>();
+  const entries: CatalogIndexEntry[] = [];
+  const tokenPositions = new Map<string, number[]>();
+  let sliceStartedAt = now();
+  for (let position = 0; position < items.length; position++) {
+    const entry = entryOf(items[position], variantCache, nameCache);
+    entries.push(entry);
+    addTokenPositions(tokenPositions, entry, position);
+    // Часы проверяем не на каждой карточке: performance.now() на 24 тысячах
+    // сам становится заметной работой, а срез в 128 карточек короче бюджета.
+    if ((position & 127) === 127 && now() - sliceStartedAt >= budgetMs) {
+      if (options.isCancelled?.()) return null;
+      await yieldControl();
+      if (options.isCancelled?.()) return null;
+      sliceStartedAt = now();
+    }
+  }
+  return options.isCancelled?.() ? null : { entries, tokenPositions };
 }
 
 // Индекс живёт ровно столько, сколько массив снимка: новая версия или
@@ -92,6 +154,21 @@ export function catalogIndexFor(items: CanonicalTitle[]): CatalogIndex {
     indexCache.set(items, index);
   }
   return index;
+}
+
+/** Готовый индекс снимка или undefined: ничего не строит. */
+export function readyCatalogIndex(
+  items: CanonicalTitle[],
+): CatalogIndex | undefined {
+  return indexCache.get(items);
+}
+
+/** Опубликовать индекс, построенный порциями, для этого массива снимка. */
+export function rememberCatalogIndex(
+  items: CanonicalTitle[],
+  index: CatalogIndex,
+): void {
+  indexCache.set(items, index);
 }
 
 /** Расстояние Левенштейна с ранним выходом за пределом опечаток. */

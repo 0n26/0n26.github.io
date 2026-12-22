@@ -4,10 +4,11 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../src/app/api';
 import type { CanonicalTitle } from '../src/app/catalog';
 import {
-  applyCatalogDelta, catalogCacheStatusLabel, filterCatalogItems, normalizeCatalogVersion,
+  applyCatalogDelta, catalogCacheStatusLabel, normalizeCatalogVersion,
   normalizeStoredSnapshot, snapshotFromResponse, syncCatalogSnapshot,
   type CatalogSnapshotData, type CatalogSnapshotStore,
 } from '../src/app/catalog-cache';
+import { filterCatalogItems } from '../src/app/catalog-search';
 
 function title(partial: Partial<CanonicalTitle>): CanonicalTitle {
   return {

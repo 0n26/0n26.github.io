@@ -19,8 +19,6 @@ import {
   type CanonicalTitle, type CatalogDeltaResponse, type CatalogSnapshotResponse,
   type CatalogVersionResponse,
 } from './catalog';
-import { catalogIndexFor, fuzzyPositions, searchTokens } from './catalog-index';
-import { foldSearchText } from './search-translit';
 import { CATALOG_DB_NAME, CATALOG_DB_VERSION } from './schemas';
 
 /** Локальная копия снимка каталога целиком. */
@@ -379,48 +377,29 @@ export interface LocalCatalogFilters {
 }
 
 /**
- * Поиск и фильтры по локальной копии: q — подстрока без учёта регистра
- * в ru/en/original и их транслит/ромадзи-вариантах из поискового индекса
- * («ataka titanov» находит «Атаку титанов», «шингеки» — Shingeki,
- * «soso» и «sōsō» — Sousou), год — равенство, тип/статус/жанр —
- * равенство без учёта регистра. Порядок — порядок снимка, как в ответах
- * backend. Названия нормализует поисковый индекс один раз на снимок
- * (catalog-index.ts), запрос сворачивается той же foldSearchText.
- * Если точный поиск пуст, второй проход ищет с опечатками по словам
- * названия и их вариантам («фрирн» находит Фрирен): точные результаты
- * опечатки не разбавляют, а пустой экран при одной опечатке не тупик.
+ * Фильтры без поискового запроса: год равенством, тип/статус/жанр без
+ * учёта регистра, порядок снимка. Индекс для этого не нужен, поэтому
+ * первый экран каталога и смена фильтров не строят его синхронно на всём
+ * снимке; q здесь игнорируется — поиск живёт в ленивом catalog-search.ts
+ * и вызывающий обязан не показывать результат без запроса как результат
+ * поиска, пока индекс не готов.
  */
-export function filterCatalogItems(
+export function filterCatalogItemsByFacets(
   items: CanonicalTitle[],
   filters: LocalCatalogFilters,
 ): CanonicalTitle[] {
-  const q = foldSearchText(filters.q?.trim() ?? '');
   const year = filters.year ? Number(filters.year) : null;
   const type = filters.type?.toLowerCase() ?? null;
   const genre = filters.genre?.toLowerCase() ?? null;
   const status = filters.status?.toLowerCase() ?? null;
-  const index = catalogIndexFor(items);
-  const passes = (position: number) => {
-    const entry = index.entries[position];
-    if (year !== null && entry.title.year !== year) return false;
-    if (type && entry.type !== type) return false;
-    if (genre && !entry.genres.has(genre)) return false;
-    if (status && entry.status !== status) return false;
+  if (year === null && !type && !genre && !status) return items;
+  return items.filter((title) => {
+    if (year !== null && title.year !== year) return false;
+    if (type && title.type?.toLowerCase() !== type) return false;
+    if (status && title.status?.toLowerCase() !== status) return false;
+    if (genre && !title.genres.some((g) => g.toLowerCase() === genre)) return false;
     return true;
-  };
-  const exact: CanonicalTitle[] = [];
-  index.entries.forEach((entry, position) => {
-    if (passes(position) && (!q || entry.haystack.includes(q))) {
-      exact.push(entry.title);
-    }
   });
-  if (!q || exact.length > 0) return exact;
-  const queryTokens = searchTokens(q);
-  if (queryTokens.length === 0) return exact;
-  const positions = fuzzyPositions(index, queryTokens);
-  return index.entries
-    .filter((_, position) => positions.has(position) && passes(position))
-    .map((entry) => entry.title);
 }
 
 // --- синхронизация: проверка версии и фоновое обновление ---

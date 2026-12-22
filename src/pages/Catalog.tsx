@@ -18,7 +18,7 @@ import {
 } from '../app/catalog';
 import {
   CATALOG_VERSION_CHECK_MS, catalogCacheStatusLabel, catalogSnapshotStore,
-  filterCatalogItems, syncCatalogSnapshot,
+  filterCatalogItemsByFacets, syncCatalogSnapshot,
   type CatalogCacheStatus, type CatalogSnapshotData, type LocalCatalogFilters,
 } from '../app/catalog-cache';
 import {
@@ -194,6 +194,8 @@ function CatalogCacheIndicator({ status, fallback }: {
 
 type Phase = 'init' | 'snapshot' | 'fallback';
 
+type CatalogSearchModule = typeof import('../app/catalog-search');
+
 export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
   // Возврат по Back/Forward: запись каталога несёт shown/scroll/фокус в
   // history.state (catalog-return.ts). Прямая навигация создаёт запись
@@ -206,6 +208,16 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
   const [phase, setPhase] = useState<Phase>('init');
   const [snapshot, setSnapshot] = useState<CatalogSnapshotData | null>(null);
   const [facets, setFacets] = useState<CatalogFacets | null>(null);
+  // Поисковый индекс строится ленивым чанком порциями и только по запросу:
+  // searchReadyFor — массив снимка, для которого индекс уже готов.
+  const [searchReadyFor, setSearchReadyFor] = useState<CanonicalTitle[] | null>(null);
+  const [searchError, setSearchError] = useState(false);
+  const [searchAttempt, setSearchAttempt] = useState(0);
+  const searchModuleRef = useRef<CatalogSearchModule | null>(null);
+  // Последний готовый результат поиска: при смене версии снимка он остаётся
+  // на экране с пометкой, пока индекс новой версии строится, — прокрутка
+  // и подгрузка не сбрасываются скелетоном.
+  const lastSearchResultRef = useRef<CanonicalTitle[] | null>(null);
   const [cacheStatus, setCacheStatus] = useState<CatalogCacheStatus>(
     { state: 'loading', version: null, builtAt: null },
   );
@@ -451,15 +463,53 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filters, hasSession]);
 
-  const filtered = useMemo(
-    () => (snapshot
-      ? sortCatalogItems(
-        filterCatalogItems(snapshot.items, toLocalFilters(filters)),
-        filters.sort,
-      )
-      : []),
-    [snapshot, filters],
+  // Индекс нужен только поиску: без запроса первый экран его не строит.
+  // Запрос из ссылки или набор в поле (до дебаунса) запускает ленивый чанк
+  // и построение порциями вне рендера; смена снимка отменяет устаревшее
+  // построение, новая версия без запроса индекс не пересобирает.
+  const searchWanted = Boolean(searchInput.trim() || filters.q.trim());
+  useEffect(() => {
+    if (!snapshot || !searchWanted || searchReadyFor === snapshot.items) return;
+    const items = snapshot.items;
+    let cancelled = false;
+    setSearchError(false);
+    void import('../app/catalog-search')
+      .then(async (m) => {
+        const ready = await m.prepareCatalogSearch(items, {
+          isCancelled: () => cancelled,
+        });
+        if (cancelled || !ready) return;
+        searchModuleRef.current = m;
+        setSearchReadyFor(items);
+      })
+      .catch(() => { if (!cancelled) setSearchError(true); });
+    return () => { cancelled = true; };
+  }, [snapshot, searchWanted, searchReadyFor, searchAttempt]);
+  const searchPending = Boolean(
+    snapshot && filters.q.trim() && searchReadyFor !== snapshot.items,
   );
+  const filtered = useMemo(() => {
+    if (!snapshot) return [];
+    const local = toLocalFilters(filters);
+    // С запросом результат даёт только готовый индекс; до готовности
+    // экран показывает подготовку поиска, а не пустой/частичный список.
+    const matched = local.q
+      ? (searchReadyFor === snapshot.items && searchModuleRef.current
+        ? searchModuleRef.current.filterCatalogItems(snapshot.items, local)
+        : [])
+      : filterCatalogItemsByFacets(snapshot.items, local);
+    return sortCatalogItems(matched, filters.sort);
+  }, [snapshot, filters, searchReadyFor]);
+  useEffect(() => {
+    if (!searchPending && filters.q.trim()) {
+      lastSearchResultRef.current = filtered;
+    }
+  }, [filtered, searchPending, filters.q]);
+  const displayedFiltered = searchPending && lastSearchResultRef.current
+    ? lastSearchResultRef.current
+    : filtered;
+  const searchPreparingWithoutResult = searchPending
+    && !lastSearchResultRef.current;
   // Запасной путь без снимка: сортировка честно применяется только к уже
   // загруженным карточкам (подпись под тулбаром), подгрузка добавляет
   // следующую страницу в общий порядок загруженного.
@@ -481,27 +531,33 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
       .catch(() => { /* запасной список остаётся на экране */ });
     return () => { cancelled = true; };
   }, [snapshot]);
-  const genreItems = facets
+  const genreItems = useMemo(() => (facets
     ? [allItem('Любой жанр', facets.total), ...facets.genres]
-    : fallbackGenreItems;
-  const yearItems = facets
+    : fallbackGenreItems), [facets]);
+  const yearItems = useMemo(() => (facets
     ? [allItem('Любой год', facets.total), ...facets.years]
-    : fallbackYears;
+    : fallbackYears), [facets]);
   // Жанр из ссылки может отличаться регистром от формы в снимке: для
   // селекта выравниваем значение по фасету, фильтрация и так без регистра.
   const genreSelectValue = genreItems.find(
     (i) => i.value.toLowerCase() === filters.genre.toLowerCase(),
   )?.value ?? filters.genre;
-  const genreSelectItems = withSelected(genreItems, genreSelectValue);
-  const yearSelectItems = withSelected(yearItems, filters.year);
-  const items: CanonicalTitle[] | null = phase === 'snapshot'
-    ? filtered.slice(0, shown)
+  const genreSelectItems = useMemo(
+    () => withSelected(genreItems, genreSelectValue),
+    [genreItems, genreSelectValue],
+  );
+  const yearSelectItems = useMemo(
+    () => withSelected(yearItems, filters.year),
+    [yearItems, filters.year],
+  );
+  const items: CanonicalTitle[] | null = useMemo(() => (phase === 'snapshot'
+    ? displayedFiltered.slice(0, shown)
     : phase === 'fallback'
       ? sortedFallbackItems
       : snapshot
-        ? filtered.slice(0, shown)
-        : null;
-  const total = phase === 'fallback' ? fallbackTotal : filtered.length;
+        ? displayedFiltered.slice(0, shown)
+        : null), [phase, displayedFiltered, shown, sortedFallbackItems, snapshot]);
+  const total = phase === 'fallback' ? fallbackTotal : displayedFiltered.length;
   const degraded = phase === 'fallback' ? fallbackDegraded : (snapshot?.degraded ?? []);
   fallbackCountRef.current = fallbackItems?.length ?? 0;
 
@@ -516,7 +572,9 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
   const itemsLength = items?.length ?? null;
   useEffect(() => {
     const restore = restoreRef.current;
-    if (!restore || itemsLength === null) return;
+    // Пока поиск готовится, карточек ещё нет: место не восстанавливаем
+    // по пустому списку, ждём готовый результат.
+    if (!restore || itemsLength === null || searchPreparingWithoutResult) return;
     if (itemsLength < Math.min(restore.shown, total)) return;
     let attempts = 0;
     let timer = 0;
@@ -546,7 +604,7 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
       window.cancelAnimationFrame(raf);
       window.clearTimeout(timer);
     };
-  }, [itemsLength, total]);
+  }, [itemsLength, total, searchPreparingWithoutResult]);
 
   if (!hasSession || isUnauthorized(error)) {
     return (
@@ -654,6 +712,25 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
 
       {error && !items ? (
         <ErrorState error={error} onRetry={retry} />
+      ) : phase === 'snapshot' && searchPending && searchError ? (
+        <div className="empty-state tall" role="alert" data-testid="catalog-search-error">
+          <strong>Не удалось подготовить поиск.</strong>
+          <span>Каталог на месте, поиск по названиям пока недоступен.</span>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setSearchAttempt((prev) => prev + 1)}
+          >
+            Повторить
+          </button>
+        </div>
+      ) : phase === 'snapshot' && searchPreparingWithoutResult ? (
+        <>
+          <p className="muted" role="status" data-testid="catalog-search-pending">
+            Готовим поиск по каталогу…
+          </p>
+          <SkeletonGrid />
+        </>
       ) : items === null ? (
         <>
           <p className="muted" role="status">Загружаем каталог…</p>
@@ -678,6 +755,11 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
           <p className="muted small" role="status">
             {filters.q.trim() ? 'Найдено' : 'Тайтлов в каталоге'}: {formatCatalogCount(total)}
           </p>
+          {phase === 'snapshot' && searchPending ? (
+            <p className="muted small" role="status" data-testid="catalog-search-pending">
+              Обновляем поиск по новой версии каталога…
+            </p>
+          ) : null}
           <div className="poster-grid" data-testid="catalog-grid">
             {items.map((title, index) => (
               <TitleCard key={title.shikimoriId} title={title} priority={index < 12} />
