@@ -55,6 +55,10 @@ export default defineConfig({
   define: {
     __ANHUB_VERSION__: JSON.stringify(appVersion),
     __ANHUB_BETA_INFO__: JSON.stringify(betaData ? betaInfo : null),
+    // Главному чанку нужна только подпись кандидата: полные данные
+    // остаются define ленивой страницы changelog (beta-items.ts).
+    __ANHUB_BETA_LABEL__: JSON.stringify(betaInfo?.label ?? null),
+    __ANHUB_BETA_BUILD__: JSON.stringify(betaInfo?.buildId?.slice(0, 7) ?? null),
     __ANHUB_BETA_ITEMS__: JSON.stringify(betaItems),
   },
   plugins: [

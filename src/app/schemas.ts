@@ -21,6 +21,7 @@ export const SCHEMA_VERSIONS = {
   updateEvents: 1, // sessionStorage anhub.pwa.updateEventReported
   tabLock: 1, // localStorage anhub.pwa.lock (fallback multi-tab)
   updatePrompt: 1, // anhub.pwa.dismissed/forceDismissed/lastCheckAt
+  communityDrafts: 1, // sessionStorage anhub.communityDraft.* (черновики обсуждения)
 } as const;
 
 export type SchemaKey = keyof typeof SCHEMA_VERSIONS;
@@ -46,6 +47,14 @@ export const STORAGE_KEYS = {
 export const POSITION_PREFIX = 'anhub.watch.';
 export const LEGACY_POSITION_PREFIX = 'anhub.position.';
 
+/**
+ * Префикс черновиков обсуждения в sessionStorage: одна запись на форму
+ * (тайтл, тип, родитель ответа), ключ собирает community-drafts.ts.
+ * Черновик личный: выход и 401 чистят его вместе с остальными личными
+ * данными, следующий участник общего устройства чужой текст не увидит.
+ */
+export const COMMUNITY_DRAFT_PREFIX = 'anhub.communityDraft.';
+
 /** IndexedDB каталога: имя и версия схемы из реестра выше. */
 export const CATALOG_DB_NAME = 'anhub-catalog';
 export const CATALOG_DB_VERSION = SCHEMA_VERSIONS.catalog;
@@ -56,7 +65,8 @@ export const CATALOG_DB_VERSION = SCHEMA_VERSIONS.catalog;
  */
 /**
  * Личные ключи устройства: сессия, настройки, тема, позиции, returnTo,
- * бейджи админки, тайминги пропуска и отложенные prompt обновления.
+ * бейджи админки, тайминги пропуска, отложенные prompt обновления и
+ * черновики обсуждения (префикс COMMUNITY_DRAFT_PREFIX).
  * Служебное состояние PWA (lock, lastCheck, наблюдение policy, отказ от
  * установки) личным не является и выход переживает осознанно.
  */
@@ -74,7 +84,8 @@ export const PERSONAL_STORAGE_KEYS: ReadonlySet<string> = new Set([
 export function isPersonalStorageKey(key: string): boolean {
   return PERSONAL_STORAGE_KEYS.has(key)
     || key.startsWith(POSITION_PREFIX)
-    || key.startsWith(LEGACY_POSITION_PREFIX);
+    || key.startsWith(LEGACY_POSITION_PREFIX)
+    || key.startsWith(COMMUNITY_DRAFT_PREFIX);
 }
 
 /** Очистить личные ключи одного хранилища; чужие ключи не трогаются. */

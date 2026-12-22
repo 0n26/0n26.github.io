@@ -1,8 +1,7 @@
 import {
   APP_VERSION_LABEL, CHANGELOG, formatChangelogDate,
 } from '../app/changelog';
-import { BETA_INFO } from '../app/version';
-import { BETA_ITEMS } from '../app/beta-items';
+import { BETA_INFO, BETA_ITEMS } from '../app/beta-items';
 
 export function ChangelogPage() {
   return (

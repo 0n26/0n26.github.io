@@ -33,7 +33,7 @@ afterEach(() => {
 describe('центральный реестр схем', () => {
   it('покрывает все локальные хранилища приложения', () => {
     expect(Object.keys(SCHEMA_VERSIONS).sort()).toEqual([
-      'adminBadges', 'aniskip', 'catalog', 'install', 'pointer',
+      'adminBadges', 'aniskip', 'catalog', 'communityDrafts', 'install', 'pointer',
       'policyObservation', 'positions', 'returnTo', 'session', 'settings',
       'tabLock', 'theme', 'updateEvents', 'updatePrompt',
     ]);
