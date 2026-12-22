@@ -422,7 +422,7 @@ export function AppSettings() {
       ) : null}
       {storage?.persistent === false ? (
         <div className="pwa-settings-actions">
-          <button type="button" className="btn btn-ghost" disabled={Boolean(busy) || swUnavailable}
+          <button type="button" className="btn btn-ghost" disabled={Boolean(busy)}
             onClick={() => { void requestPersistent(); }}>
             Запросить постоянное хранилище
           </button>
