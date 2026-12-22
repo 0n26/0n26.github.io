@@ -25,7 +25,7 @@ import {
   CATALOG_SORT_ITEMS, parseCatalogSort, sortCatalogItems, type CatalogSort,
 } from '../app/catalog-sort';
 import {
-  CATALOG_PAGE_SIZE, catalogCountLabel, catalogLoadMoreAriaLabel,
+  CATALOG_PAGE_SIZE, catalogCountLabel, catalogFirstRowCount, catalogLoadMoreAriaLabel,
   catalogLoadMoreLabel, catalogShownLabel, formatCatalogCount,
 } from '../app/catalog-pagination';
 import {
@@ -232,6 +232,18 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
   const [appendError, setAppendError] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [continueItems] = useState<WatchPosition[]>(() => listContinue());
+  // Мобильный тулбар: фасеты живут в нижнем шите, на десктопе тот же блок
+  // разворачивается в строку тулбара (display: contents), DOM не дублируется.
+  const [mobileToolbar, setMobileToolbar] = useState(
+    () => window.matchMedia('(max-width: 640px)').matches,
+  );
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersButtonRef = useRef<HTMLButtonElement>(null);
+  const filterPanelRef = useRef<HTMLDivElement>(null);
+  // Приоритет постеров только первого ряда сетки, остальные lazy.
+  const [firstRowCount, setFirstRowCount] = useState(
+    () => catalogFirstRowCount(window.innerWidth),
+  );
   const requestSeq = useRef(0);
   const snapshotRef = useRef<CatalogSnapshotData | null>(null);
   const phaseRef = useRef<Phase>('init');
@@ -252,6 +264,71 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
       : null,
   );
   const hasSession = Boolean(getSession());
+
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 640px)');
+    const onChange = () => {
+      setMobileToolbar(query.matches);
+      if (!query.matches) setFiltersOpen(false);
+    };
+    const onResize = () => setFirstRowCount(catalogFirstRowCount(window.innerWidth));
+    query.addEventListener('change', onChange);
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => {
+      query.removeEventListener('change', onChange);
+      window.removeEventListener('resize', onResize);
+    };
+  }, []);
+
+  const closeFilters = (returnFocus = true) => {
+    setFiltersOpen(false);
+    if (returnFocus) {
+      window.requestAnimationFrame(() => filtersButtonRef.current?.focus());
+    }
+  };
+
+  // Открытый шит: прокрутка страницы заморожена, фокус уходит на первый
+  // фильтр; закрытие любым путём возвращает фокус на кнопку «Фильтры».
+  useEffect(() => {
+    if (!filtersOpen || !mobileToolbar) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const raf = window.requestAnimationFrame(() => {
+      filterPanelRef.current
+        ?.querySelector<HTMLElement>('[data-testid="type-select"]')
+        ?.focus();
+    });
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.cancelAnimationFrame(raf);
+    };
+  }, [filtersOpen, mobileToolbar]);
+
+  const onFilterPanelKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') {
+      // Открытый список селекта закрывается своим Escape, шит не трогаем.
+      if (document.querySelector('[role="listbox"][data-state="open"]')) return;
+      event.preventDefault();
+      closeFilters();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const panel = filterPanelRef.current;
+    if (!panel) return;
+    const focusable = [...panel.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    )].filter((el) => el.getClientRects().length > 0);
+    if (focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
 
   const saveReturnState = () => {
     if (restoreRef.current || window.location.pathname !== '/') return;
@@ -622,6 +699,11 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
     || [filters.type, filters.status, filters.genre, filters.year]
       .some((v) => v !== ALL);
   const hasActiveFilters = hasSearchFilters || filters.sort !== 'default';
+  const activeFacetCount = [filters.type, filters.status, filters.genre, filters.year]
+    .filter((v) => v !== ALL).length;
+  const resetFacets = () => setFilters((prev) => ({
+    ...prev, type: ALL, status: ALL, genre: ALL, year: ALL,
+  }));
   const resetFilters = () => {
     setSearchInput('');
     setFilters({ q: '', type: ALL, status: ALL, genre: ALL, year: ALL, sort: 'default' });
@@ -694,15 +776,15 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
   };
 
   return (
-    <main className="container page" onClickCapture={onCatalogClickCapture}>
+    <main className="container page catalog-page" onClickCapture={onCatalogClickCapture}>
       <h1 className="page-title">Каталог</h1>
-      <p className="muted">Весь каталог аниме в одном месте.</p>
+      <p className="muted catalog-lead">Весь каталог аниме в одном месте.</p>
       <CatalogCacheIndicator status={cacheStatus} fallback={phase === 'fallback'} />
 
       {!hasSearchFilters ? <ContinueRow items={continueItems} /> : null}
 
       <div className="toolbar catalog-toolbar">
-        <div className="field grow">
+        <div className="field grow catalog-search-field">
           <label className="field-label" htmlFor="catalog-search">Поиск</label>
           <input
             id="catalog-search"
@@ -714,15 +796,89 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
             onInput={(e) => setSearchInput((e.target as HTMLInputElement).value)}
           />
         </div>
-        <AppSelect label="Тип" items={typeItems} value={filters.type}
-          onValueChange={setFilter('type')} testId="type-select" />
-        <AppSelect label="Статус" items={statusItems} value={filters.status}
-          onValueChange={setFilter('status')} testId="status-select" />
-        <AppSelect label="Жанр" items={genreSelectItems} value={genreSelectValue}
-          onValueChange={setFilter('genre')} testId="genre-select" />
-        <AppSelect label="Год" items={yearSelectItems} value={filters.year}
-          onValueChange={setFilter('year')} testId="year-select" />
+        {mobileToolbar ? (
+          <button
+            ref={filtersButtonRef}
+            type="button"
+            className={`btn btn-ghost catalog-filters-button${activeFacetCount > 0 ? ' is-active' : ''}`}
+            data-testid="catalog-filters-button"
+            aria-haspopup="dialog"
+            aria-expanded={filtersOpen}
+            aria-controls="catalog-filter-panel"
+            aria-label={activeFacetCount > 0
+              ? `Фильтры, активных: ${activeFacetCount}`
+              : 'Фильтры'}
+            onClick={() => setFiltersOpen(true)}
+          >
+            Фильтры
+            {activeFacetCount > 0 ? (
+              <span className="catalog-filters-count" aria-hidden="true">
+                {activeFacetCount}
+              </span>
+            ) : null}
+          </button>
+        ) : null}
+        {mobileToolbar && filtersOpen ? (
+          <div
+            className="catalog-filter-backdrop"
+            aria-hidden="true"
+            onClick={() => closeFilters()}
+          />
+        ) : null}
+        <div
+          ref={filterPanelRef}
+          id="catalog-filter-panel"
+          className={`catalog-filter-panel${filtersOpen ? ' is-open' : ''}`}
+          data-testid="catalog-filter-panel"
+          role={mobileToolbar ? 'dialog' : undefined}
+          aria-modal={mobileToolbar && filtersOpen ? true : undefined}
+          aria-label={mobileToolbar ? 'Фильтры каталога' : undefined}
+          aria-hidden={mobileToolbar && !filtersOpen ? true : undefined}
+          inert={mobileToolbar && !filtersOpen ? true : undefined}
+          onKeyDown={mobileToolbar ? onFilterPanelKeyDown : undefined}
+        >
+          <div className="catalog-sheet-head">
+            <span className="catalog-sheet-title">Фильтры</span>
+            <button
+              type="button"
+              className="btn btn-ghost catalog-sheet-close"
+              aria-label="Закрыть фильтры"
+              data-testid="catalog-filters-close"
+              onClick={() => closeFilters()}
+            >
+              ✕
+            </button>
+          </div>
+          <AppSelect label="Тип" className="catalog-type-field" items={typeItems} value={filters.type}
+            onValueChange={setFilter('type')} testId="type-select" />
+          <AppSelect label="Статус" className="catalog-status-field" items={statusItems} value={filters.status}
+            onValueChange={setFilter('status')} testId="status-select" />
+          <AppSelect label="Жанр" className="catalog-genre-field" items={genreSelectItems} value={genreSelectValue}
+            onValueChange={setFilter('genre')} testId="genre-select" />
+          <AppSelect label="Год" className="catalog-year-field" items={yearSelectItems} value={filters.year}
+            onValueChange={setFilter('year')} testId="year-select" />
+          <div className="catalog-sheet-foot">
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={activeFacetCount === 0}
+              data-testid="catalog-filters-reset"
+              onClick={resetFacets}
+            >
+              Сбросить фильтры
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              data-testid="catalog-filters-apply"
+              onClick={() => closeFilters()}
+            >
+              Показать
+            </button>
+          </div>
+        </div>
         <AppSelect label="Сортировка" items={CATALOG_SORT_ITEMS} value={filters.sort}
+          className="catalog-sort-field"
           onValueChange={(value) => setFilters((prev) => ({
             ...prev, sort: parseCatalogSort(value),
           }))}
@@ -811,7 +967,7 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
         </div>
       ) : (
         <>
-          <p className="muted small" role="status" data-testid="catalog-count">
+          <p className="muted small catalog-count" role="status" data-testid="catalog-count">
             {catalogCountLabel(total, catalogTotal, hasSearchFilters)}
           </p>
           {phase === 'snapshot' && searchPending ? (
@@ -821,7 +977,7 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
           ) : null}
           <div className="poster-grid" data-testid="catalog-grid">
             {items.map((title, index) => (
-              <TitleCard key={title.shikimoriId} title={title} priority={index < 12} />
+              <TitleCard key={title.shikimoriId} title={title} priority={index < firstRowCount} />
             ))}
           </div>
           {appendError ? (

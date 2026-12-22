@@ -108,6 +108,13 @@ try {
 
   const gridText = async () => (await page.getByTestId('catalog-grid').textContent().catch(() => '')) ?? '';
   const openSelect = async (testId) => {
+    // На мобильной ширине фасеты живут в шите за кнопкой «Фильтры».
+    const filtersButton = page.getByTestId('catalog-filters-button');
+    if (await filtersButton.isVisible().catch(() => false)) {
+      const panelOpen = await page.getByTestId('catalog-filter-panel')
+        .evaluate((el) => el.classList.contains('is-open')).catch(() => false);
+      if (!panelOpen) await filtersButton.click();
+    }
     await page.getByTestId(testId).scrollIntoViewIfNeeded();
     await page.getByTestId(testId).click();
     await page.locator('[role="listbox"][data-scope="select"][data-state="open"]')
@@ -118,7 +125,8 @@ try {
   // 1. Ссылка с годом раньше 1980 до снимка: запасной список без счётчиков,
   // выбранный 1974 в панели есть и не сброшен.
   await page.goto(`${BASE}/?year=1974`, { waitUntil: 'domcontentloaded' });
-  await page.getByTestId('year-select').waitFor({ timeout: 10000 });
+  // Фасеты на мобильной ширине скрыты в шите до открытия: ждём DOM, не видимость.
+  await page.getByTestId('year-select').waitFor({ state: 'attached', timeout: 10000 });
   const fallbackYear = await page.getByTestId('year-select').textContent();
   check('fallback keeps ?year=1974', (fallbackYear ?? '').includes('1974'), fallbackYear ?? '');
   await openSelect('genre-select');

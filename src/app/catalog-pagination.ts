@@ -73,3 +73,19 @@ export function catalogCountLabel(
   }
   return `Подходит по фильтрам: ${formatCatalogCount(total)}`;
 }
+
+/**
+ * Сколько карточек в первом ряду сетки при данной ширине окна: только их
+ * постеры грузятся с приоритетом (eager + fetchpriority), остальные lazy.
+ * Формула повторяет .poster-grid в styles.css: контейнер 1200 с полями
+ * по 16, минимальная колонка и зазор по брейкпоинтам 640/820.
+ */
+export function catalogFirstRowCount(viewportWidth: number): number {
+  const content = Math.min(viewportWidth, 1200) - 32;
+  const [minColumn, gap] = viewportWidth <= 640
+    ? [128, 12]
+    : viewportWidth <= 820
+      ? [128, 16]
+      : [152, 16];
+  return Math.max(1, Math.floor((content + gap) / (minColumn + gap)));
+}

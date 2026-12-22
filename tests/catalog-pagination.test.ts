@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  catalogCountLabel, catalogLoadMoreAriaLabel, catalogLoadMoreLabel,
+  catalogCountLabel, catalogFirstRowCount, catalogLoadMoreAriaLabel, catalogLoadMoreLabel,
   catalogNextPageSize, catalogShownLabel, formatCatalogCount,
 } from '../src/app/catalog-pagination';
 
@@ -50,5 +50,15 @@ describe('catalog-pagination', () => {
     expect(catalogLoadMoreLabel(60, 61, 60)).toBe('Загрузить ещё 1');
     expect(catalogShownLabel(5, 5)).toBe('Показано 5 из 5');
     expect(catalogLoadMoreLabel(5, 5, 60)).toBeNull();
+  });
+});
+
+describe('catalogFirstRowCount', () => {
+  it('первый ряд по ширинам: телефон, планшет, десктоп', () => {
+    expect(catalogFirstRowCount(320)).toBe(2);
+    expect(catalogFirstRowCount(390)).toBe(2);
+    expect(catalogFirstRowCount(768)).toBe(5);
+    expect(catalogFirstRowCount(1024)).toBe(6);
+    expect(catalogFirstRowCount(1440)).toBe(7);
   });
 });

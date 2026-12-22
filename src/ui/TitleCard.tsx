@@ -1,4 +1,5 @@
 import { memo } from 'preact/compat';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import {
   statusLabel, titleAltName, titleName, typeLabel, visibleDubLabels,
   visibleRating, type CanonicalTitle,
@@ -8,16 +9,22 @@ import { animePath } from '../app/router';
 export function Poster({ url, name, className = 'poster-img', priority = false }: {
   url: string | null; name: string; className?: string; priority?: boolean;
 }) {
-  if (url) {
+  // Битый постер (404, мёртвый хост) не оставляет пустую рамку с иконкой
+  // браузера: та же заглушка с первой буквой, что и при отсутствии URL.
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  if (url && failedUrl !== url) {
     return (
       <img
         className={className}
         src={url}
         alt={`Постер: ${name}`}
+        width={400}
+        height={600}
         loading={priority ? 'eager' : 'lazy'}
         fetchPriority={priority ? 'high' : 'auto'}
         decoding="async"
         referrerPolicy="no-referrer"
+        onError={() => setFailedUrl(url)}
       />
     );
   }
@@ -28,7 +35,7 @@ export function Poster({ url, name, className = 'poster-img', priority = false }
   );
 }
 
-/** Карточка канонического тайтла: постер, названия, год/тип/рейтинг, озвучки. Источники не показываются. Memo: подгрузка и смена фильтров не перерендеривают уже показанные карточки того же снимка. */
+/** Карточка канонического тайтла: постер, названия, год/тип/рейтинг, озвучки. Источники не показываются. Memo: подгрузка и смена фильтров не перерендеривают уже показанные карточки того же снимка. Высота карточек в ряду равна: название, альтернативное имя, мета и бейджи резервируют свои строки в CSS. */
 export const TitleCard = memo(function TitleCard({ title, priority = false }: { title: CanonicalTitle; priority?: boolean }) {
   const name = titleName(title.titles);
   const alt = titleAltName(title.titles);
@@ -41,6 +48,20 @@ export const TitleCard = memo(function TitleCard({ title, priority = false }: { 
   // фильтрация общая с расписанием (visibleDubLabels).
   const dubs = visibleDubLabels(title.releases);
   const rating = visibleRating(title.rating);
+  // Название обрезано двумя строками; полное показывается подсказкой при
+  // наведении и фокусе с клавиатуры, но только когда оно реально не
+  // влезло, иначе подсказка дублировала бы видимый текст.
+  const nameRef = useRef<HTMLSpanElement>(null);
+  const [nameTruncated, setNameTruncated] = useState(false);
+  useEffect(() => {
+    const measure = () => {
+      const el = nameRef.current;
+      if (el) setNameTruncated(el.scrollHeight > el.clientHeight + 1);
+    };
+    measure();
+    window.addEventListener('resize', measure, { passive: true });
+    return () => window.removeEventListener('resize', measure);
+  }, [name]);
   return (
     <a className="title-card" href={animePath(title.shikimoriId)}>
       <span className="poster">
@@ -51,16 +72,19 @@ export const TitleCard = memo(function TitleCard({ title, priority = false }: { 
           </span>
         ) : null}
       </span>
-      <span className="title-card-name">{name}</span>
-      {alt ? <span className="title-card-alt">{alt}</span> : null}
-      {meta ? <span className="title-card-meta">{meta}</span> : null}
-      {dubs.length > 0 ? (
-        <span className="badge-row">
-          {dubs.slice(0, 2).map((dub) => (
-            <span key={dub} className="badge badge-dub">{dub}</span>
-          ))}
-        </span>
-      ) : null}
+      <span
+        className={`title-card-name-wrap${nameTruncated ? ' is-truncated' : ''}`}
+        data-full-title={nameTruncated ? name : undefined}
+      >
+        <span ref={nameRef} className="title-card-name">{name}</span>
+      </span>
+      <span className="title-card-alt" title={alt ?? undefined}>{alt}</span>
+      <span className="title-card-meta" title={meta || undefined}>{meta}</span>
+      <span className="badge-row">
+        {dubs.slice(0, 2).map((dub) => (
+          <span key={dub} className="badge badge-dub">{dub}</span>
+        ))}
+      </span>
     </a>
   );
 });
