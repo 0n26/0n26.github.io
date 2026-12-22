@@ -142,19 +142,22 @@ async function fetchQuota() {
   const account = process.env.CLOUDFLARE_ACCOUNT_ID;
   if (!token || !account || process.env.WATCHDOG_QUOTA !== '1') return null;
   const since = new Date(Date.now() - 30 * DAY_MS).toISOString();
+  // REST-список деплойментов токену preview недоступен (проверено
+  // живым прогоном), а wrangler тем же токеном деплоит: считаем им.
+  const { execFile } = await import('node:child_process');
+  const { promisify } = await import('node:util');
+  const run = promisify(execFile);
   let count = 0;
   for (const env of ['preview', 'production']) {
-    for (let page = 1; page <= 5; page += 1) {
-      const response = await fetch(
-        `https://api.cloudflare.com/client/v4/accounts/${account}` +
-        `/pages/projects/0n26/deployments?env=${env}&per_page=100&page=${page}`,
-        { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) },
-      );
-      if (!response.ok) return null;
-      const body = await response.json();
-      const fresh = (body.result ?? []).filter((item) => item.created_on >= since);
-      count += fresh.length;
-      if ((body.result ?? []).length < 100) break;
+    try {
+      const { stdout } = await run('npx', [
+        '--yes', 'wrangler@4.176.0', 'pages', 'deployment', 'list',
+        '--project-name=0n26', `--environment=${env}`, '--json',
+      ], { timeout: 120000, env: process.env, maxBuffer: 16 * 1024 * 1024 });
+      const deployments = JSON.parse(stdout);
+      count += deployments.filter((item) => (item.created_on ?? '') >= since).length;
+    } catch {
+      return null;
     }
   }
   return count;
