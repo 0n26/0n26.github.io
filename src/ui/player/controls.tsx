@@ -69,6 +69,10 @@ export interface PlayerControlsProps {
   streams: Stream[];
   stream: Stream | null;
   enhanced: boolean;
+  /** Автопропуск опенинга/эндинга (та же настройка, что в профиле). */
+  autoSkip: boolean;
+  /** Автопереход к следующей серии (та же настройка, что в профиле). */
+  autoNextEpisode: boolean;
   /** PiP сейчас открыт (Document PiP с Anime4K или обычный фолбэк). */
   pipActive: boolean;
   /**
@@ -80,6 +84,8 @@ export interface PlayerControlsProps {
   onEpisode: (episode: number) => void;
   onQuality: (url: string) => void;
   onEnhanced: (enhanced: boolean) => void;
+  onAutoSkip: (autoSkip: boolean) => void;
+  onAutoNextEpisode: (autoNextEpisode: boolean) => void;
   onPrevEpisode: (() => void) | null;
   onNextEpisode: (() => void) | null;
 }
@@ -189,8 +195,9 @@ function VoiceMenu({ voices, voiceId, voiceName, onVoice }: Pick<
   return (
     <Menu.Root side="top" align="start" onOpenChange={revealOnOpen('.player-voice-menu')}>
       <Menu.Trigger
-        className="media-button player-menu-button"
+        className="media-button player-menu-button player-voice-button"
         data-testid="voice-menu-trigger"
+        title={voiceName ? `Озвучка: ${voiceName}` : 'Озвучка'}
         aria-label={`Озвучка: ${voiceName ?? 'не выбрана'}, выбрать`}
       >
         <SpeechIcon className="media-button-icon" aria-hidden="true" />
@@ -227,7 +234,7 @@ function EpisodesMenu({ episode, episodes, onEpisode }: Pick<
   return (
     <Menu.Root side="top" align="start" onOpenChange={revealOnOpen('.player-episode-menu')}>
       <Menu.Trigger
-        className="media-button player-menu-button"
+        className="media-button player-menu-button player-episodes-button"
         data-testid="episodes-menu-trigger"
         aria-label={`Серия ${episode}${episodes ? ` из ${episodes.length}` : ''}, выбрать`}
         disabled={!episodes || episodes.length === 0}
@@ -262,13 +269,43 @@ function EpisodesMenu({ episode, episodes, onEpisode }: Pick<
   );
 }
 
+function SettingsToggle({ testId, checked, onCheckedChange, children }: {
+  testId: string;
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  children: ComponentChildren;
+}) {
+  return (
+    <Menu.CheckboxItem
+      className="media-menu-checkbox-item player-settings-toggle"
+      data-testid={testId}
+      checked={checked}
+      onCheckedChange={onCheckedChange}
+    >
+      <span>{children}</span>
+      <Menu.ItemIndicator forceMount className="media-menu-checkbox-item-indicator">
+        <CheckIcon className="media-menu-checkbox-item-icon" />
+      </Menu.ItemIndicator>
+    </Menu.CheckboxItem>
+  );
+}
+
 /**
  * Настройки: качество потоков AnHub (отдельные URL, не рендишены HLS),
- * рендишены/аудиодорожки/субтитры/скорость самого Video.js и Anime4K.
+ * рендишены/аудиодорожки/субтитры/скорость самого Video.js, Anime4K и
+ * просмотровые переключатели профиля (автопропуск, автопереход): менять
+ * их можно прямо в плеере, значение то же, что в профиле. На узком
+ * экране сюда же переезжают действия верхнего ряда (серии, PiP, трансляция,
+ * звук): верхний ряд там не помещается рядом с заголовком, а пункты меню
+ * видны только в мобильной раскладке (player-menu-mobile-only).
  * Подменю Video.js сами скрываются, когда опций у медиа нет.
  */
 function SettingsMenu(props: PlayerControlsProps) {
-  const { streams, stream, enhanced, onQuality, onEnhanced } = props;
+  const {
+    streams, stream, enhanced, autoSkip, autoNextEpisode,
+    onQuality, onEnhanced, onAutoSkip, onAutoNextEpisode,
+    onPrevEpisode, onNextEpisode, onPip, pipActive,
+  } = props;
   return (
     <Menu.Root side="top" align="end">
       <ButtonTooltip label="Настройки">
@@ -347,17 +384,101 @@ function SettingsMenu(props: PlayerControlsProps) {
             value={CaptionsRadioGroup.Value as never}
           />
           <Menu.Separator className="media-menu-separator" />
-          <Menu.CheckboxItem
-            className="media-menu-checkbox-item"
-            data-testid="anime4k-toggle"
-            checked={enhanced}
-            onCheckedChange={onEnhanced}
+          <SettingsToggle testId="anime4k-toggle" checked={enhanced} onCheckedChange={onEnhanced}>
+            Anime4K
+          </SettingsToggle>
+          <SettingsToggle testId="autoskip-toggle" checked={autoSkip} onCheckedChange={onAutoSkip}>
+            Автопропуск опенинга и эндинга
+          </SettingsToggle>
+          <SettingsToggle
+            testId="autonext-toggle"
+            checked={autoNextEpisode}
+            onCheckedChange={onAutoNextEpisode}
           >
-            <span>Anime4K</span>
+            Автопереход к следующей серии
+          </SettingsToggle>
+          <Menu.Separator className="media-menu-separator player-menu-mobile-only" />
+          <Menu.Item
+            className="media-menu-item player-menu-mobile-only"
+            data-testid="episode-prev-menu"
+            disabled={!onPrevEpisode}
+            onSelect={() => onPrevEpisode?.()}
+          >
+            <SeekIcon
+              className="media-menu-item-icon player-episode-nav-prev"
+              aria-hidden="true"
+            />
+            Предыдущая серия
+          </Menu.Item>
+          <Menu.Item
+            className="media-menu-item player-menu-mobile-only"
+            data-testid="episode-next-menu"
+            disabled={!onNextEpisode}
+            onSelect={() => onNextEpisode?.()}
+          >
+            <SeekIcon className="media-menu-item-icon" aria-hidden="true" />
+            Следующая серия
+          </Menu.Item>
+          <MuteButton
+            role="menuitemcheckbox"
+            className="media-menu-item player-menu-mobile-only"
+            data-testid="mute-menu-toggle"
+          >
+            <VolumeOffIcon className="media-menu-item-icon" aria-hidden="true" />
+            Без звука
             <Menu.ItemIndicator forceMount className="media-menu-checkbox-item-indicator">
               <CheckIcon className="media-menu-checkbox-item-icon" />
             </Menu.ItemIndicator>
-          </Menu.CheckboxItem>
+          </MuteButton>
+          {onPip ? (
+            <Menu.Item
+              role="menuitemcheckbox"
+              aria-checked={pipActive}
+              className="media-menu-item player-menu-mobile-only"
+              data-testid="player-pip-menu"
+              onSelect={onPip}
+            >
+              <PipEnterIcon className="media-menu-item-icon" aria-hidden="true" />
+              Картинка в картинке
+              {pipActive ? (
+                <Menu.ItemIndicator forceMount className="media-menu-checkbox-item-indicator">
+                  <CheckIcon className="media-menu-checkbox-item-icon" />
+                </Menu.ItemIndicator>
+              ) : null}
+            </Menu.Item>
+          ) : (
+            <PiPButton
+              role="menuitemcheckbox"
+              className="media-menu-item player-menu-mobile-only"
+              data-testid="player-pip-menu"
+            >
+              <PipEnterIcon className="media-menu-item-icon" aria-hidden="true" />
+              Картинка в картинке
+              <Menu.ItemIndicator forceMount className="media-menu-checkbox-item-indicator">
+                <CheckIcon className="media-menu-checkbox-item-icon" />
+              </Menu.ItemIndicator>
+            </PiPButton>
+          )}
+          <CastButton
+            role="menuitemcheckbox"
+            className="media-menu-item player-menu-mobile-only"
+          >
+            <CastEnterIcon className="media-menu-item-icon" aria-hidden="true" />
+            Трансляция
+            <Menu.ItemIndicator forceMount className="media-menu-checkbox-item-indicator">
+              <CheckIcon className="media-menu-checkbox-item-icon" />
+            </Menu.ItemIndicator>
+          </CastButton>
+          <AirPlayButton
+            role="menuitemcheckbox"
+            className="media-menu-item player-menu-mobile-only"
+          >
+            <AirPlayEnterIcon className="media-menu-item-icon" aria-hidden="true" />
+            AirPlay
+            <Menu.ItemIndicator forceMount className="media-menu-checkbox-item-indicator">
+              <CheckIcon className="media-menu-checkbox-item-icon" />
+            </Menu.ItemIndicator>
+          </AirPlayButton>
         </Menu.Content>
       </Menu.Popup>
     </Menu.Root>
@@ -503,10 +624,10 @@ export function PlayerControls(props: PlayerControlsProps) {
         <Tooltip.Provider>
           <Controls.Group className="video-controls-primary video-controls-compact-primary">
             <ButtonTooltip>
-              <PlayPauseButton />
+              <PlayPauseButton className="player-play-button" />
             </ButtonTooltip>
             <VolumeControl />
-            <Controls.Group className="video-time-slider-group">
+            <Controls.Group className="video-time-slider-group player-time-group">
               <Time.Value
                 className="media-time-value video-controls-current-time-value"
                 type="current"
@@ -527,6 +648,19 @@ export function PlayerControls(props: PlayerControlsProps) {
               </CaptionsButton>
             </ButtonTooltip>
             <SettingsMenu {...props} />
+            {/* Узкий экран: верхний ряд скрыт, полный экран живёт в нижнем
+                ряду рядом с настройками. На широком экране кнопка скрыта,
+                там работает кнопка верхнего ряда: в DOM обе, в Tab и на
+                экране только одна по breakpoint контейнера плеера. */}
+            <ButtonTooltip>
+              <FullscreenButton
+                className="media-button media-fullscreen-button player-fullscreen-mobile"
+                data-testid="player-fullscreen-mobile"
+              >
+                <FullscreenEnterIcon className="media-button-icon media-fullscreen-button-enter-icon" aria-hidden="true" />
+                <FullscreenExitIcon className="media-button-icon media-fullscreen-button-exit-icon" aria-hidden="true" />
+              </FullscreenButton>
+            </ButtonTooltip>
           </Controls.Group>
           <Controls.Group className="video-controls-secondary video-controls-top-controls">
             <EpisodeNavButtons {...props} />
