@@ -268,6 +268,16 @@ export interface AdminCloudflare {
   }[];
   unavailableBlocks: string[];
   gaps: string[];
+  /** Burn-down дневных квот аккаунта; null — backend ещё не отдаёт. */
+  burnDown: {
+    day: string | null;
+    dayFraction: number | null;
+    quotas: {
+      key: string; used: Count; limit: Count; percent: number | null;
+      projected: Count; projectedPercent: number | null;
+      alertLevel: 'ok' | 'watch' | 'warning' | 'critical';
+    }[];
+  } | null;
 }
 
 export interface AdminOverview {
@@ -913,6 +923,27 @@ export function normalizeCloudflare(raw: unknown): AdminCloudflare | null {
       })),
     unavailableBlocks: asStringArray(r.unavailableBlocks),
     gaps: asStringArray(r.gaps),
+    burnDown: (() => {
+      const burn = r.burnDown && typeof r.burnDown === 'object'
+        ? asRecord(r.burnDown) : null;
+      if (!burn) return null;
+      return {
+        day: asString(burn.day),
+        dayFraction: asNullableNumber(burn.dayFraction),
+        quotas: asArray<Raw>(burn.quotas)
+          .filter((q) => typeof q.key === 'string')
+          .map((q) => ({
+            key: q.key as string,
+            used: asNullableNumber(q.used),
+            limit: asNullableNumber(q.limit),
+            percent: asNullableNumber(q.percent),
+            projected: asNullableNumber(q.projected),
+            projectedPercent: asNullableNumber(q.projectedPercent),
+            alertLevel: q.alertLevel === 'critical' || q.alertLevel === 'warning'
+              || q.alertLevel === 'watch' ? q.alertLevel : 'ok' as const,
+          })),
+      };
+    })(),
   };
 }
 
@@ -1344,6 +1375,24 @@ export function normalizeVoiceRegistrySummary(raw: unknown): VoiceRegistrySummar
     listedTitleVoices: asNullableNumber(r.listedTitleVoices),
     playableTitleVoices: asNullableNumber(r.playableTitleVoices),
     episodes: asNullableNumber(r.episodes),
+    budget: (() => {
+      const budget = r.budget && typeof r.budget === 'object'
+        ? asRecord(r.budget) : null;
+      if (!budget) return null;
+      return {
+        day: asString(budget.day),
+        mode: budget.mode === 'paused' || budget.mode === 'slowed'
+          ? budget.mode : 'normal' as const,
+        rowsReadUsed: asNullableNumber(budget.rowsReadUsed),
+        rowsReadLimit: asNullableNumber(budget.rowsReadLimit),
+        rowsWrittenUsed: asNullableNumber(budget.rowsWrittenUsed),
+        rowsWrittenLimit: asNullableNumber(budget.rowsWrittenLimit),
+        titlesToday: asNullableNumber(budget.titlesToday),
+        pausedUntil: asString(budget.pausedUntil),
+        projectedExhaustionAt: asString(budget.projectedExhaustionAt),
+        avgRowsWrittenPerTitle: asNullableNumber(budget.avgRowsWrittenPerTitle),
+      };
+    })(),
   };
 }
 
