@@ -31,7 +31,8 @@ const registrySummary = {
     day: '2026-12-23', mode: 'paused', rowsReadUsed: 120000,
     rowsReadLimit: 400000, rowsWrittenUsed: 40000, rowsWrittenLimit: 40000,
     titlesToday: 1140, pausedUntil: '2026-12-24T00:00:00Z',
-    projectedExhaustionAt: '2026-12-23T20:00:00Z', avgRowsWrittenPerTitle: 35,
+    projectedExhaustionAt: '2026-12-23T20:00:00Z', avgRowsWrittenPerTitle: 3,
+    avgRowsReadPerTitle: 2, unchangedTitlesToday: 900, batchCeiling: 10,
   },
 };
 const cloudflare = {
@@ -122,6 +123,9 @@ try {
       check(`${label}/${theme} пауза реестра видна`, await paused.count() === 1);
       const text = await page.locator('body').innerText();
       check(`${label}/${theme} бюджет D1 виден`, text.includes('40') && text.includes('Предохранитель реестра'));
+      check(`${label}/${theme} цена тайтла и неизменные видны`,
+        text.includes('неизменных 900') && text.includes('строк записи и ~2 чтения')
+        && text.includes('батч до 10'));
       if (SHOTS) await page.screenshot({ path: join(SHOTS, `admin-budget-${label}-${theme}.png`), fullPage: false });
       await page.goto(`${BASE}/admin`, { waitUntil: 'domcontentloaded' });
       await page.waitForTimeout(900);

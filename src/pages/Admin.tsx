@@ -1238,7 +1238,16 @@ function VoicesBlock({ catalog }: { catalog: CatalogAnalytics }) {
                 ? 'Пауза до следующих суток UTC'
                 : summary.budget.mode === 'slowed' ? 'Замедлен бюджетом' : 'Обычный темп'}
               tone={summary.budget.mode === 'paused' ? 'warn' : undefined}
-              hint={`тайтлов сегодня ${formatCount(summary.budget.titlesToday)} · цена тайтла ~${formatCount(summary.budget.avgRowsWrittenPerTitle)} строк записи`} />
+              hint={[
+                `тайтлов сегодня ${formatCount(summary.budget.titlesToday)}`,
+                summary.budget.unchangedTitlesToday != null
+                  ? `неизменных ${formatCount(summary.budget.unchangedTitlesToday)}` : null,
+                `цена тайтла ~${formatCount(summary.budget.avgRowsWrittenPerTitle)} строк записи`
+                  + (summary.budget.avgRowsReadPerTitle != null
+                    ? ` и ~${formatCount(summary.budget.avgRowsReadPerTitle)} чтения` : ''),
+                summary.budget.batchCeiling != null
+                  ? `батч до ${formatCount(summary.budget.batchCeiling)}` : null,
+              ].filter(Boolean).join(' · ')} />
             <Stat label="Бюджет D1 реестра сегодня"
               value={`${formatCount(summary.budget.rowsWrittenUsed)} / ${formatCount(summary.budget.rowsWrittenLimit)}`}
               hint={`строк записи; чтения ${formatCount(summary.budget.rowsReadUsed)} / ${formatCount(summary.budget.rowsReadLimit)}`} />
