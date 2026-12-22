@@ -1644,6 +1644,8 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
   font-family: Unbounded, sans-serif; font-weight: 600;
   font-size: clamp(28px, 3.5vw, 36px); line-height: 1.15;
   margin: 0 0 8px; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 .steam-hero-meta {
   display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
@@ -2038,13 +2040,12 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
 .steam-favorite-option:disabled { opacity: .55; cursor: not-allowed; }
 
 @media (max-width: 900px) {
-  .steam-hero { grid-template-columns: 1fr; gap: 24px; padding: 24px; }
+  .steam-hero { grid-template-columns: 1fr; gap: 16px; padding: 20px; }
   .steam-level-panel {
     border-left: 0; border-top: 1px solid var(--hero-border-strong);
-    padding-left: 0; padding-top: 24px; max-width: 440px;
+    padding-left: 0; padding-top: 16px; max-width: none;
   }
   .steam-profile-layout { grid-template-columns: 1fr; }
-  .steam-rail { order: -1; }
   .steam-favorite-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .steam-badge-collection { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .steam-screenshot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -2053,10 +2054,13 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
   .steam-skeleton-card-wide { grid-column: auto; }
 }
 @media (max-width: 640px) {
-  .steam-hero { padding: 20px; border-radius: 16px; }
-  .steam-hero-main { flex-direction: column; align-items: flex-start; gap: 16px; }
-  .steam-avatar { width: 88px; height: 88px; }
-  .steam-avatar-fallback { font-size: 32px; }
+  .steam-hero { padding: 16px; border-radius: 16px; }
+  .steam-hero-main { flex-direction: row; align-items: center; gap: 14px; flex-wrap: nowrap; }
+  .steam-hero-text { flex: 1 1 auto; min-width: 0; }
+  .steam-hero-name { font-size: 24px; }
+  .steam-avatar { width: 72px; height: 72px; }
+  .steam-avatar-fallback { font-size: 28px; }
+  .steam-featured-achievement { margin-top: 12px; padding-top: 12px; }
   .steam-hero-actions { width: 100%; }
   .steam-hero-actions .btn { flex: 1 1 auto; }
   .steam-achievement-list { grid-template-columns: 1fr; }
@@ -2064,7 +2068,10 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
   .steam-favorite-selected-row { flex-wrap: wrap; }
   .steam-favorite-selected-actions { margin-left: 0; width: 100%; }
   .steam-favorite-selected-actions .btn { flex: 1 1 auto; }
-  .steam-tabs { flex-wrap: nowrap; overflow: hidden; }
+  .steam-tabs {
+    flex-wrap: nowrap; overflow: hidden; position: sticky;
+    top: calc(72px + env(safe-area-inset-top, 0px)); z-index: 40;
+  }
   .steam-tab { flex: 1 1 0; min-width: 0; padding: 8px 4px; font-size: 14px; }
   .steam-editor-actions .btn { flex: 1 1 100%; }
   .steam-showcase { padding: 16px; }
