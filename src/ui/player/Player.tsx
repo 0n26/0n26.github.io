@@ -93,9 +93,9 @@ export function Player({
   shikimoriId, title, posterUrl, voices: rawVoices, screenshots,
 }: Props) {
   const voices = useMemo(() => dedupeVoices(rawVoices), [rawVoices]);
-  // Участнику видны только обычные студии: внутреннее название озвучки
-  // заменяется нейтральной подписью в меню, заголовке и доступном имени
-  // плеера (displayVoiceNames), id и логика выбора не меняются.
+  // В плеере всегда название озвучки: студия канонично, команда как есть,
+  // контейнер/провайдер — «Озвучка без названия» в меню, заголовке и
+  // доступном имени (displayVoiceNames), id и логика выбора не меняются.
   const displayVoices = useMemo(() => {
     const names = displayVoiceNames(voices);
     return voices.map((voice, i) => (

@@ -131,34 +131,43 @@ describe('visible dub labels', () => {
 describe('display voice names for the player', () => {
   const names = (...list: string[]) => displayVoiceNames(list.map((name) => ({ name })));
 
-  it('shows ordinary studios and hides internal names behind a neutral label', () => {
-    expect(names('Студийная', 'AniLiberty')).toEqual(['Студийная', 'Озвучка']);
-    expect(names('Kodik')).toEqual(['Озвучка']);
-    expect(names('LostFilm.TV', 'AniDUB')).toEqual(['LostFilm.TV', 'AniDUB']);
-  });
-
-  it('numbers several hidden voices so menu items stay distinguishable', () => {
+  it('always shows the voice name: studios canonically, teams as-is', () => {
     expect(names('AniLiberty', 'AnimeVost', 'Студийная'))
-      .toEqual(['Озвучка 1', 'Озвучка 2', 'Студийная']);
-    expect(names('YummyAnime.TV', 'Sibnet', 'CDNVideoHub'))
-      .toEqual(['Озвучка 1', 'Озвучка 2', 'Озвучка 3']);
+      .toEqual(['AniLibria', 'AnimeVost', 'Студийная']);
+    expect(names('AniLibria.TV', 'ANI-LIBRIA', 'Анилибрия', 'AniLiberty Team'))
+      .toEqual(['AniLibria', 'AniLibria', 'AniLibria', 'AniLibria']);
+    expect(names('animevost.org', 'АнимеВост', 'AnimeVost Online'))
+      .toEqual(['AnimeVost', 'AnimeVost', 'AnimeVost']);
+    expect(names('LostFilm.TV', 'AniDUB', 'SHIZA Project'))
+      .toEqual(['LostFilm.TV', 'AniDUB', 'SHIZA Project']);
+    // Субтитры той же студии — отдельная подпись с тем же названием.
+    expect(names('AniLiberty (субтитры)', 'AnimeVost (субтитры)'))
+      .toEqual(['AniLibria (субтитры)', 'AnimeVost (субтитры)']);
   });
 
-  it('does not collide with a real studio named like the fallback', () => {
-    expect(names('Озвучка', 'AniLiberty')).toEqual(['Озвучка', 'Озвучка 2']);
-    expect(names('Озвучка 2', 'AniLiberty', 'AnimeVost'))
-      .toEqual(['Озвучка 2', 'Озвучка 1', 'Озвучка 3']);
+  it('containers and providers are never shown, fallback has no number', () => {
+    expect(names('AnimeLIB', 'YummyAnime', 'Kodik', 'CDNVideoHub', 'Sibnet', 'AnimeGO'))
+      .toEqual(Array(6).fill('Озвучка без названия'));
+    expect(names('YummyAnime.TV', 'yani.tv', 'Kodik Player', ''))
+      .toEqual(Array(4).fill('Озвучка без названия'));
+    expect(names('AniLiberty', 'AnimeLIB'))
+      .toEqual(['AniLibria', 'Озвучка без названия']);
   });
 
-  it('neutral fallback names are recognised for labels without tautology', () => {
+  it('cards and schedule still hide studio source names', () => {
+    // Ослабление только для плеера: visibleDubLabel прежний.
+    expect(visibleDubLabel('AniLibria')).toBeNull();
+    expect(visibleDubLabel('AnimeVost')).toBeNull();
+    expect(visibleDubLabels([{ dubLabel: 'AniLiberty' }, { dubLabel: 'AniDUB' }]))
+      .toEqual(['AniDUB']);
+  });
+
+  it('unnamed fallback is recognised for labels without tautology', () => {
+    expect(isNeutralVoiceName('Озвучка без названия')).toBe(true);
     expect(isNeutralVoiceName('Озвучка')).toBe(true);
-    expect(isNeutralVoiceName('Озвучка 2')).toBe(true);
+    expect(isNeutralVoiceName('AniLibria')).toBe(false);
     expect(isNeutralVoiceName('Студийная')).toBe(false);
     expect(isNeutralVoiceName('Озвучка Band')).toBe(false);
-  });
-
-  it('empty voice name falls back to the neutral label', () => {
-    expect(names('')).toEqual(['Озвучка']);
   });
 });
 
