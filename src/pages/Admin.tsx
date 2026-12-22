@@ -410,6 +410,74 @@ function cloudflareReason(reason: string | null): string {
   }
 }
 
+const QUOTA_LABELS: Record<string, string> = {
+  workersRequests: 'Workers запросы',
+  kvReads: 'KV чтения',
+  kvWrites: 'KV записи',
+  kvDeletes: 'KV удаления',
+  kvLists: 'KV списки',
+  d1RowsRead: 'D1 строки чтения',
+  d1RowsWritten: 'D1 строки записи',
+};
+
+function BurnDown({ data }: { data: AdminCloudflare }) {
+  const burn = data.burnDown;
+  if (!burn || burn.quotas.length === 0) return null;
+  const worst = burn.quotas.some((q) => q.alertLevel === 'critical')
+    ? 'critical'
+    : burn.quotas.some((q) => q.alertLevel === 'warning') ? 'warning' : null;
+  return (
+    <>
+      <h3 className="admin-subhead">
+        Дневные квоты аккаунта (сутки UTC{burn.day ? `, ${burn.day}` : ''})
+      </h3>
+      {worst ? (
+        <p className="alert" role="status" data-testid="admin-quota-alert">
+          {worst === 'critical'
+            ? 'Квота по текущему темпу исчерпается сегодня: проверьте строки с прогнозом выше 85%.'
+            : 'Темп расхода квоты выше комфортного: прогноз на конец суток выше 70% по части квот.'}
+        </p>
+      ) : null}
+      <div className="analytics-table-wrap" tabIndex={0} role="region"
+        aria-label="Таблица: дневные квоты Cloudflare. Прокручивается по горизонтали">
+        <table className="analytics-table" data-testid="admin-quota-burndown">
+          <caption className="sr-only">Burn-down дневных квот Cloudflare</caption>
+          <thead>
+            <tr>
+              <th scope="col">Квота</th>
+              <th scope="col" className="num">Использовано</th>
+              <th scope="col" className="num">Лимит</th>
+              <th scope="col" className="num">Процент</th>
+              <th scope="col" className="num">Прогноз к концу суток</th>
+            </tr>
+          </thead>
+          <tbody>
+            {burn.quotas.map((quota) => (
+              <tr key={quota.key}>
+                <td>{QUOTA_LABELS[quota.key] ?? quota.key}</td>
+                <td className="num">{formatCount(quota.used)}</td>
+                <td className="num">{formatCount(quota.limit)}</td>
+                <td className="num">
+                  {quota.percent != null ? formatPercent(quota.percent) : '—'}
+                </td>
+                <td className="num">
+                  {quota.projected != null
+                    ? `${formatCount(quota.projected)} (${quota.projectedPercent != null ? formatPercent(quota.projectedPercent) : '—'})`
+                    : 'рано для прогноза'}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="hint">
+        Прогноз линейный от начала суток UTC; пороги внимания — 50, 70 и 85%
+        фактического или прогнозного расхода.
+      </p>
+    </>
+  );
+}
+
 function CloudflareSummary({ data }: { data: AdminCloudflare | null }) {
   if (!data) return <NoData what="блок Cloudflare в ответе отсутствует" />;
   if (!data.available || !data.summary) {
@@ -443,6 +511,7 @@ function CloudflareSummary({ data }: { data: AdminCloudflare | null }) {
           value={formatDateTime(data.generatedAt)}
           hint={data.stale ? 'показаны последние успешные данные, Cloudflare сейчас не отвечает' : 'кэш телеметрии до 5 минут'} />
       </div>
+      <BurnDown data={data} />
       {data.unavailableBlocks.length > 0 ? (
         <p className="hint">Не ответили части Cloudflare: {data.unavailableBlocks.join(', ')}.</p>
       ) : null}
@@ -1162,7 +1231,34 @@ function VoicesBlock({ catalog }: { catalog: CatalogAnalytics }) {
         <Stat label="Неоднозначных" value={formatCount(summary?.ambiguous ?? null)}
           tone={summary && (summary.ambiguous ?? 0) > 0 ? 'warn' : undefined}
           hint="ручная очередь, без авто-слияния" />
+        {summary?.budget ? (
+          <>
+            <Stat label="Предохранитель реестра"
+              value={summary.budget.mode === 'paused'
+                ? 'Пауза до следующих суток UTC'
+                : summary.budget.mode === 'slowed' ? 'Замедлен бюджетом' : 'Обычный темп'}
+              tone={summary.budget.mode === 'paused' ? 'warn' : undefined}
+              hint={`тайтлов сегодня ${formatCount(summary.budget.titlesToday)} · цена тайтла ~${formatCount(summary.budget.avgRowsWrittenPerTitle)} строк записи`} />
+            <Stat label="Бюджет D1 реестра сегодня"
+              value={`${formatCount(summary.budget.rowsWrittenUsed)} / ${formatCount(summary.budget.rowsWrittenLimit)}`}
+              hint={`строк записи; чтения ${formatCount(summary.budget.rowsReadUsed)} / ${formatCount(summary.budget.rowsReadLimit)}`} />
+          </>
+        ) : null}
       </div>
+      {summary?.budget?.mode === 'paused' ? (
+        <p className="alert" role="status" data-testid="admin-voices-budget-paused">
+          Дневной бюджет реестра исчерпан: материализация на паузе
+          {summary.budget.pausedUntil
+            ? ` до ${formatDateTime(summary.budget.pausedUntil)} (UTC)` : ''}.
+          Каталог и плеер работают как раньше, озвучки отдаются без записи наблюдения.
+        </p>
+      ) : summary?.budget?.projectedExhaustionAt ? (
+        <p className="muted small" role="status" data-testid="admin-voices-budget-projection">
+          По текущему темпу бюджет реестра исчерпается около{' '}
+          {formatDateTime(summary.budget.projectedExhaustionAt)} (UTC), дальше фаза
+          встанет на паузу до следующих суток.
+        </p>
+      ) : null}
       {summary?.degraded ? (
         <p className="alert" role="status" data-testid="admin-voices-degraded">
           Часть проверок деградировала: недоступный источник мог не перечислить

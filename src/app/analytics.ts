@@ -95,6 +95,17 @@ export interface VoiceRegistrySummary {
   coveragePercent: number | null; degradedTitles: Count; degraded: boolean;
   lastCheckedAt: string | null; cycle: Count; lastBatchMs: Count;
   listedTitleVoices: Count; playableTitleVoices: Count; episodes: Count;
+  /** Предохранитель реестра; null — backend ещё не отдаёт бюджет. */
+  budget: {
+    day: string | null;
+    mode: 'normal' | 'slowed' | 'paused';
+    rowsReadUsed: Count; rowsReadLimit: Count;
+    rowsWrittenUsed: Count; rowsWrittenLimit: Count;
+    titlesToday: Count;
+    pausedUntil: string | null;
+    projectedExhaustionAt: string | null;
+    avgRowsWrittenPerTitle: Count;
+  } | null;
 }
 
 export interface AnalyticsProviderRow {
