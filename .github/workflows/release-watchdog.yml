@@ -1,0 +1,49 @@
+name: Release watchdog
+
+# Watchdog релизов (ADR 0025, этап 6): зависший или удержанный релиз
+# виден с причиной и возрастом, а не молчит. Расписание проверяет
+# накопление, триггер, зеркала, beta и квоту сборок Pages; завершение
+# PR CI — то же без квоты, сразу после merge. Эскалация — красный
+# workflow с точным следующим действием. Код берётся только из main:
+# секреты environment не должны исполнять код PR.
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_run:
+    workflows: [Pull request CI]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-watchdog
+  cancel-in-progress: false
+
+jobs:
+  watchdog:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: cloudflare-preview
+      url: https://beta.0n26.pages.dev
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: .nvmrc
+      - name: Release watchdog (ledger, mirrors, beta, quota)
+        env:
+          ANHUB_RELEASE_MODE: ${{ vars.ANHUB_RELEASE_MODE }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WATCHDOG_QUOTA: ${{ github.event_name == 'workflow_run' && '0' || '1' }}
+        run: node scripts/release-watchdog.mjs
