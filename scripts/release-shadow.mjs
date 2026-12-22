@@ -4,7 +4,7 @@
 // только чтение git-истории и вывод в лог/summary workflow.
 
 import { execFileSync } from 'node:child_process';
-import { decideAccumulation } from './release-accumulation.mjs';
+import { decideAccumulation, recalculateCandidate } from './release-accumulation.mjs';
 import { parseImpactTrailer, resolveImpact } from './release-impact.mjs';
 
 const syncTitle = 'docs(changelog): синхронизировать историю релизов';
@@ -33,14 +33,26 @@ export function changeFromCommit({ sha, subject, body = '', date }) {
 }
 
 /** Ledger: решение плюс аудит каждого изменения, включая none-набор. */
-export function buildLedger({ baseTag, headSha, changes, now, stageReady = false }) {
+export function buildLedger({ baseTag, headSha, changes, now, stageReady = false, reservedVersions = [] }) {
   const decision = decideAccumulation({
     baseVersion: baseTag.replace(/^v/, ''),
     changes,
     now,
     stageReady,
   });
-  return { shadow: true, baseTag, headSha, evaluatedAt: now, ...decision };
+  // Shadow-кандидат тоже не обещает номер hotfix/отката (ревью 0N2-294).
+  const recalculated = recalculateCandidate({
+    baseVersion: decision.baseVersion,
+    maxImpact: decision.maxImpact,
+    reservedVersions,
+  });
+  return {
+    shadow: true, baseTag, headSha, evaluatedAt: now, ...decision,
+    candidate: recalculated.candidate,
+    previousCandidate: recalculated.previousCandidate,
+    reservedVersions: recalculated.reserved,
+    candidateExplanation: recalculated.explanation,
+  };
 }
 
 const triggerText = {
@@ -185,6 +197,8 @@ if (import.meta.main) {
     changes,
     now,
     stageReady: args.includes('--stage-ready'),
+    reservedVersions: git('tag', '--list', 'v[0-9]*.[0-9]*.[0-9]*')
+      .split('\n').filter(Boolean).map((name) => name.slice(1)),
   });
   console.log(option('--format', 'md') === 'json' ? JSON.stringify(ledger, null, 2) : renderLedger(ledger));
 }

@@ -379,8 +379,12 @@ export function completeOperation(queue, productionVersion) {
       blocked = { operation: next, reason: error.message };
     }
   }
+  // Заблокированная операция остаётся активной в held: новая операция
+  // не должна прыгать через неё в пустое активное место очереди.
   return {
-    queue: { active: blocked ? null : next, waiting: blocked ? queue.waiting : waiting },
+    queue: blocked
+      ? { active: { ...next, state: 'held', holdReason: blocked.reason }, waiting }
+      : { active: next, waiting },
     productionVersion: nextProduction,
     blocked,
   };
