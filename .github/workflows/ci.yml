@@ -2,8 +2,9 @@ name: Pull request CI
 
 # Фронтенд-конвейер AnHub: ветка от свежего main -> verify -> preview
 # деплой PR на beta -> авто-merge squash только при зелёных
-# проверках, актуальной ветке и не draft. После merge pages.yml деплоит
-# оба зеркала и гоняет smoke production.
+# проверках, актуальной ветке и не draft. После merge изменение живёт
+# на beta и в накоплении релиза (ADR 0025): production обновляет только
+# релизный поезд по триггеру, а не merge обычного PR.
 # Красный тест или отставание ветки от main останавливают merge.
 # Метка no-auto-merge на PR отключает авто-merge (merge вручную).
 # Защита авто-merge — автор PR: только аккаунт владельца 0n26, ветка из
@@ -134,7 +135,7 @@ jobs:
           submodules: false
           sparse-checkout: scripts/release-impact.mjs
           sparse-checkout-cone-mode: false
-      - name: Check release impact (shadow, ADR 0025)
+      - name: Check release impact (ADR 0025)
         id: impact
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}

@@ -31,7 +31,7 @@ describe('release ledger и shadow-лог', () => {
       shadow: true, candidate: '2.26.6', userCount: 1, noneCount: 1, wouldRelease: false,
     });
     const text = renderLedger(ledger);
-    expect(text).toContain('не выпустил бы');
+    expect(text).toContain('Релиз удерживается');
     expect(text).toContain('| #1 | none |');
     expect(text).toContain('возраст удержания: 1 дн.');
   });
