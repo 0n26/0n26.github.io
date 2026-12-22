@@ -22,7 +22,7 @@
 // O(N) ссылок + O(limit) на витрину. Отбор из пула — жадный, со штрафом
 // за повтор жанров и типа (разнообразие), пул маленький (десятки).
 import { apiRequest } from './api';
-import { titleName, type CanonicalTitle } from './catalog';
+import { titleName, visibleRating, type CanonicalTitle } from './catalog';
 import {
   displayNameOf, normalizeListEntries, type ListEntry, type ListStatus,
 } from './social';
@@ -428,8 +428,8 @@ interface ScoredCandidate {
 /** Детерминированный порядок: счёт, рейтинг, год, id. */
 function isBetter(a: ScoredCandidate, b: ScoredCandidate): boolean {
   if (a.score !== b.score) return a.score > b.score;
-  const ratingA = a.title.rating ?? -1;
-  const ratingB = b.title.rating ?? -1;
+  const ratingA = visibleRating(a.title.rating) ?? -1;
+  const ratingB = visibleRating(b.title.rating) ?? -1;
   if (ratingA !== ratingB) return ratingA > ratingB;
   const yearA = a.title.year ?? -1;
   const yearB = b.title.year ?? -1;
@@ -536,8 +536,9 @@ function selectDiverse(
 // --- скоринг витрин ---
 
 function ratingComponent(title: CanonicalTitle): number {
-  if (title.rating === null || !Number.isFinite(title.rating)) return -0.3;
-  return Math.max(-1.2, Math.min(1.2, (title.rating - 7) / 2));
+  const rating = visibleRating(title.rating);
+  if (rating === null) return -0.3;
+  return Math.max(-1.2, Math.min(1.2, (rating - 7) / 2));
 }
 
 function availabilityComponent(title: CanonicalTitle): number {
@@ -551,8 +552,9 @@ function availabilityComponent(title: CanonicalTitle): number {
 }
 
 function ratingReason(title: CanonicalTitle): string {
-  return title.rating !== null && Number.isFinite(title.rating)
-    ? `Высокий рейтинг: ${title.rating.toFixed(2)}`
+  const rating = visibleRating(title.rating);
+  return rating !== null
+    ? `Высокий рейтинг: ${rating.toFixed(2)}`
     : 'Доступно для просмотра в каталоге';
 }
 
@@ -619,13 +621,14 @@ export function buildRecommendations(
         ? Math.max(0, 3 - (currentYear - title.year)) * 0.35
         : 0;
       const isNew = title.year !== null && title.year >= currentYear - 1;
+      const shownRating = visibleRating(title.rating);
       personalPool.offer({
         title,
         score: rating * 1.6 + recency + availability,
         reason: isNew
-          ? `Новинка ${title.year} года${title.rating !== null ? ` · рейтинг ${title.rating.toFixed(2)}` : ''}`
-          : title.rating !== null
-            ? `Популярное · рейтинг ${title.rating.toFixed(2)}`
+          ? `Новинка ${title.year} года${shownRating !== null ? ` · рейтинг ${shownRating.toFixed(2)}` : ''}`
+          : shownRating !== null
+            ? `Популярное · рейтинг ${shownRating.toFixed(2)}`
             : 'Популярное в каталоге',
         friendNames: [],
         friendCount: 0,

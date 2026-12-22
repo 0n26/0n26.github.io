@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  catalogLoadMoreAriaLabel, catalogLoadMoreLabel, catalogNextPageSize,
-  catalogShownLabel, formatCatalogCount,
+  catalogCountLabel, catalogLoadMoreAriaLabel, catalogLoadMoreLabel,
+  catalogNextPageSize, catalogShownLabel, formatCatalogCount,
 } from '../src/app/catalog-pagination';
 
 describe('catalog-pagination', () => {
@@ -30,6 +30,19 @@ describe('catalog-pagination', () => {
     expect(catalogLoadMoreAriaLabel(60, 24528, 60)).toBe('Загрузить ещё 60 тайтлов');
     expect(catalogLoadMoreAriaLabel(59, 60, 60)).toBe('Загрузить ещё 1 тайтл');
     expect(catalogLoadMoreAriaLabel(57, 60, 60)).toBe('Загрузить ещё 3 тайтла');
+  });
+
+  it('счётчик различает каталог и выдачу по фильтрам', () => {
+    expect(catalogCountLabel(24528, 24528, false))
+      .toBe('Тайтлов в каталоге: 24\u00a0528');
+    expect(catalogCountLabel(61, 24528, true))
+      .toBe('Подходит по фильтрам: 61 из 24\u00a0528 в каталоге');
+    // Постраничный путь без снимка: общий размер неизвестен, не выдумываем.
+    expect(catalogCountLabel(61, null, true)).toBe('Подходит по фильтрам: 61');
+    expect(catalogCountLabel(24528, null, false))
+      .toBe('Тайтлов в каталоге: 24\u00a0528');
+    // Фильтр пропустил всё: без бессмысленного «из того же числа».
+    expect(catalogCountLabel(100, 100, true)).toBe('Подходит по фильтрам: 100');
   });
 
   it('фильтр с малым набором: числа относятся к набору, а не каталогу', () => {

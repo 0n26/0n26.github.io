@@ -54,3 +54,22 @@ export function catalogLoadMoreAriaLabel(
 export function catalogShownLabel(shown: number, total: number): string {
   return `Показано ${formatCatalogCount(shown)} из ${formatCatalogCount(total)}`;
 }
+
+/**
+ * Счётчик над выдачей: без фильтров — размер каталога, с поиском или
+ * фильтрами — сколько подходит, а не «тайтлов в каталоге» с чужим
+ * числом. Общий размер добавляется, только когда он известен (локальный
+ * снимок) и отличается; в постраничном пути без снимка он неизвестен и
+ * не выдумывается.
+ */
+export function catalogCountLabel(
+  total: number,
+  catalogTotal: number | null,
+  hasFilters: boolean,
+): string {
+  if (!hasFilters) return `Тайтлов в каталоге: ${formatCatalogCount(total)}`;
+  if (catalogTotal !== null && catalogTotal !== total) {
+    return `Подходит по фильтрам: ${formatCatalogCount(total)} из ${formatCatalogCount(catalogTotal)} в каталоге`;
+  }
+  return `Подходит по фильтрам: ${formatCatalogCount(total)}`;
+}
