@@ -1,8 +1,11 @@
+// Вход, регистрация по приглашению и OAuth callback-и. Мобильный порядок:
+// сначала карточка с действием, 3D-сцена ниже; returnTo переживает переходы
+// login <-> register и invite_required из callback.
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { LazyScene } from '../ui/LazyScene';
 import {
-  friendlyError, getSession, handleDiscordCallback, handleShikimoriCallback,
-  startDiscord, validateReturnTo,
+  ApiError, friendlyError, getSession, handleDiscordCallback,
+  handleShikimoriCallback, normalizeInviteCode, startDiscord, validateReturnTo,
 } from '../app/api';
 import { navigate } from '../app/router';
 
@@ -10,21 +13,44 @@ function queryReturnTo(): string {
   return validateReturnTo(new URLSearchParams(window.location.search).get('returnTo'));
 }
 
+function authHref(path: '/login' | '/register', returnTo: string): string {
+  return returnTo === '/' ? path : `${path}?returnTo=${encodeURIComponent(returnTo)}`;
+}
+
 function ErrorAlert({ message }: { message: string }) {
   if (!message) return null;
   return <p className="alert" role="alert" data-testid="auth-error">{message}</p>;
+}
+
+function AlreadySignedIn({ username, returnTo }: { username: string; returnTo: string }) {
+  return (
+    <>
+      <p className="muted" role="status">
+        Вы уже вошли как <strong>{username}</strong>. Повторный вход и регистрация не нужны.
+      </p>
+      {returnTo !== '/' ? (
+        <a className="btn btn-primary btn-wide" href={returnTo}>Продолжить</a>
+      ) : null}
+      <a className={returnTo !== '/' ? 'btn btn-ghost btn-wide' : 'btn btn-primary btn-wide'}
+        href="/profile">
+        Открыть профиль
+      </a>
+      <a className="btn btn-ghost btn-wide" href="/">В каталог</a>
+    </>
+  );
 }
 
 export function LoginPage() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const session = getSession();
+  const returnTo = queryReturnTo();
 
   const login = async () => {
     setBusy(true);
     setError('');
     try {
-      window.location.assign(await startDiscord(queryReturnTo()));
+      window.location.assign(await startDiscord(returnTo));
     } catch (e) {
       setError(friendlyError(e, 'discord'));
       setBusy(false);
@@ -41,18 +67,22 @@ export function LoginPage() {
           только по одноразовому приглашению от участника.
         </p>
         {session ? (
-          <>
-            <p className="muted">Вы уже вошли как <strong>{session.user.username}</strong>.</p>
-            <a className="btn btn-primary btn-wide" href="/profile">Открыть профиль</a>
-          </>
+          <AlreadySignedIn username={session.user.username} returnTo={returnTo} />
         ) : (
-          <button type="button" className="btn btn-primary btn-wide" data-testid="discord-login"
-            disabled={busy} onClick={login}>
-            {busy ? 'Переходим в Discord…' : 'Войти через Discord'}
-          </button>
+          <>
+            <button type="button" className="btn btn-primary btn-wide" data-testid="discord-login"
+              disabled={busy} onClick={login}>
+              {busy ? 'Переходим в Discord…' : 'Войти через Discord'}
+            </button>
+            <ErrorAlert message={error} />
+            <p className="muted small auth-switch">
+              Нет аккаунта?{' '}
+              <a className="auth-switch-link" href={authHref('/register', returnTo)}>
+                Регистрация по приглашению
+              </a>
+            </p>
+          </>
         )}
-        <ErrorAlert message={error} />
-        <p className="muted small">Нет аккаунта? <a href="/register">Регистрация по приглашению</a></p>
       </div>
     </main>
   );
@@ -63,10 +93,14 @@ export function RegisterPage() {
   const [fieldError, setFieldError] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const session = getSession();
+  const returnTo = queryReturnTo();
 
   const submit = async (e: Event) => {
     e.preventDefault();
-    if (!code.trim()) {
+    const normalized = normalizeInviteCode(code);
+    setCode(normalized);
+    if (!normalized) {
       setFieldError('Введите код приглашения.');
       document.getElementById('invite-code')?.focus();
       return;
@@ -75,7 +109,7 @@ export function RegisterPage() {
     setError('');
     setBusy(true);
     try {
-      window.location.assign(await startDiscord(queryReturnTo(), code));
+      window.location.assign(await startDiscord(returnTo, normalized));
     } catch (err) {
       setError(friendlyError(err, 'discord'));
       setBusy(false);
@@ -87,34 +121,55 @@ export function RegisterPage() {
       <LazyScene />
       <div className="auth-card">
         <h1 className="display-title">Регистрация</h1>
-        <p className="muted">
-          AnHub закрыт: зарегистрироваться можно только по одноразовому
-          приглашению. Введите код и продолжите через Discord — аккаунт
-          создастся после подтверждения в Discord.
-        </p>
-        <form onSubmit={submit} noValidate>
-          <div className="field">
-            <label className="field-label" htmlFor="invite-code">Код приглашения</label>
-            <input id="invite-code" className="input" type="text" autoComplete="off"
-              placeholder="Например, ANHUB-XXXX-XXXX" value={code}
-              aria-invalid={fieldError ? 'true' : undefined}
-              aria-describedby={fieldError ? 'invite-error' : undefined}
-              onInput={(e) => setCode((e.target as HTMLInputElement).value)} />
-            {fieldError ? <span id="invite-error" className="error" role="alert">{fieldError}</span> : null}
-          </div>
-          <button type="submit" className="btn btn-primary btn-wide" data-testid="discord-register" disabled={busy}>
-            {busy ? 'Переходим в Discord…' : 'Продолжить через Discord'}
-          </button>
-        </form>
-        <ErrorAlert message={error} />
-        <p className="muted small">Уже есть аккаунт? <a href="/login">Войти</a></p>
+        {session ? (
+          <AlreadySignedIn username={session.user.username} returnTo={returnTo} />
+        ) : (
+          <>
+            <p className="muted">
+              AnHub закрыт: зарегистрироваться можно только по одноразовому
+              приглашению. Введите код и продолжите через Discord — аккаунт
+              создастся после подтверждения в Discord.
+            </p>
+            <form onSubmit={submit} noValidate>
+              <div className="field">
+                <label className="field-label" htmlFor="invite-code">Код приглашения</label>
+                <input id="invite-code" className="input" type="text"
+                  autoComplete="one-time-code" autoCapitalize="none" spellcheck={false}
+                  placeholder="Вставьте код из приглашения" value={code}
+                  aria-invalid={fieldError ? 'true' : undefined}
+                  aria-describedby={fieldError ? 'invite-hint invite-error' : 'invite-hint'}
+                  onInput={(e) => {
+                    setCode((e.target as HTMLInputElement).value);
+                    if (fieldError) setFieldError('');
+                  }} />
+                <span id="invite-hint" className="hint">
+                  Код выдаёт участник AnHub. Пробелы и переносы при вставке уберём сами.
+                </span>
+                {fieldError
+                  ? <span id="invite-error" className="error" role="alert">{fieldError}</span>
+                  : null}
+              </div>
+              <button type="submit" className="btn btn-primary btn-wide"
+                data-testid="discord-register" disabled={busy}>
+                {busy ? 'Переходим в Discord…' : 'Продолжить через Discord'}
+              </button>
+            </form>
+            <ErrorAlert message={error} />
+            <p className="muted small auth-switch">
+              Уже есть аккаунт?{' '}
+              <a className="auth-switch-link" href={authHref('/login', returnTo)}>Войти</a>
+            </p>
+          </>
+        )}
       </div>
     </main>
   );
 }
 
-function CallbackShell({ title, error, retryHref, retryLabel }: {
-  title: string; error: string; retryHref: string; retryLabel: string;
+interface CallbackAction { href: string; label: string; primary?: boolean }
+
+function CallbackShell({ title, error, actions }: {
+  title: string; error: string; actions: CallbackAction[];
 }) {
   return (
     <main className="container page">
@@ -123,7 +178,13 @@ function CallbackShell({ title, error, retryHref, retryLabel }: {
         <div className="empty-state tall" role="alert">
           <strong>Не получилось.</strong>
           <span>{error}</span>
-          <a className="btn btn-primary" href={retryHref}>{retryLabel}</a>
+          {actions.map((action) => (
+            <a key={action.href + action.label}
+              className={action.primary ? 'btn btn-primary' : 'btn btn-ghost'}
+              href={action.href}>
+              {action.label}
+            </a>
+          ))}
         </div>
       ) : (
         <div className="empty-state tall" role="status" aria-live="polite">
@@ -135,22 +196,50 @@ function CallbackShell({ title, error, retryHref, retryLabel }: {
   );
 }
 
+/** code/state/error не должны оставаться в URL и истории после чтения. */
+function takeCallbackParams(): URLSearchParams {
+  const params = new URLSearchParams(window.location.search);
+  window.history.replaceState(null, '', window.location.pathname);
+  return params;
+}
+
 export function DiscordCallbackPage() {
   const [error, setError] = useState('');
+  const [actions, setActions] = useState<CallbackAction[]>([
+    { href: '/login', label: 'Ко входу', primary: true },
+  ]);
   const started = useRef(false);
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    const params = new URLSearchParams(window.location.search);
+    const params = takeCallbackParams();
     const code = params.get('code');
     const state = params.get('state');
-    if (params.get('error')) { setError('Discord не подтвердил вход. Попробуйте ещё раз.'); return; }
-    if (!code || !state) { setError('В ссылке входа нет кода подтверждения. Начните вход заново.'); return; }
+    if (params.get('error')) {
+      setError('Discord не подтвердил вход. Попробуйте ещё раз.');
+      return;
+    }
+    if (!code || !state) {
+      setError('В ссылке входа нет кода подтверждения. Начните вход заново.');
+      return;
+    }
     handleDiscordCallback(code, state)
       .then(({ returnTo }) => navigate(returnTo, { replace: true }))
-      .catch((e) => setError(friendlyError(e, 'discord')));
+      .catch((e) => {
+        if (e instanceof ApiError && e.code === 'invite_required') {
+          const returnTo = e.returnTo ?? '/';
+          setError('Аккаунта AnHub ещё нет. Зарегистрируйтесь по одноразовому '
+            + 'приглашению — после входа вернём вас на исходный экран.');
+          setActions([
+            { href: authHref('/register', returnTo), label: 'Регистрация по приглашению', primary: true },
+            { href: authHref('/login', returnTo), label: 'Ко входу' },
+          ]);
+          return;
+        }
+        setError(friendlyError(e, 'discord'));
+      });
   }, []);
-  return <CallbackShell title="Вход через Discord" error={error} retryHref="/login" retryLabel="Ко входу" />;
+  return <CallbackShell title="Вход через Discord" error={error} actions={actions} />;
 }
 
 export function ShikimoriCallbackPage() {
@@ -159,10 +248,13 @@ export function ShikimoriCallbackPage() {
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    const params = new URLSearchParams(window.location.search);
+    const params = takeCallbackParams();
     const code = params.get('code');
     const state = params.get('state');
-    if (params.get('error')) { setError('Shikimori не подтвердил привязку. Попробуйте ещё раз.'); return; }
+    if (params.get('error')) {
+      setError('Shikimori не подтвердил привязку. Попробуйте ещё раз из профиля.');
+      return;
+    }
     if (!code || !state) {
       setError('В ссылке привязки нет кода подтверждения. Начните привязку заново из профиля.');
       return;
@@ -171,5 +263,8 @@ export function ShikimoriCallbackPage() {
       .then(({ returnTo }) => navigate(returnTo, { replace: true }))
       .catch((e) => setError(friendlyError(e, 'shikimori')));
   }, []);
-  return <CallbackShell title="Привязка Shikimori" error={error} retryHref="/profile" retryLabel="В профиль" />;
+  return (
+    <CallbackShell title="Привязка Shikimori" error={error}
+      actions={[{ href: '/profile', label: 'В профиль', primary: true }]} />
+  );
 }

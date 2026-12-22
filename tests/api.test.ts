@@ -90,7 +90,7 @@ describe('gateway client', () => {
 
   it('startDiscord posts validated returnTo and invite code', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ authorizeUrl: 'https://discord.example/oauth' }));
-    await expect(startDiscord('/profile', ' ANHUB-1 ')).resolves.toBe('https://discord.example/oauth');
+    await expect(startDiscord('/profile', ' AN HUB\n-1 ')).resolves.toBe('https://discord.example/oauth');
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('https://anhub-gateway.0n26.workers.dev/api/auth/discord/start');
     expect(init.method).toBe('POST');
@@ -101,6 +101,15 @@ describe('gateway client', () => {
     fetchMock.mockResolvedValue(jsonResponse({ authorizeUrl: 'https://discord.example/oauth' }));
     await startDiscord('//evil.example', '  ');
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ returnTo: '/' });
+  });
+
+  it('friendlyError не показывает сырое сообщение backend', () => {
+    const error = new ApiError('internal', 'D1 exploded at secret-table', 500);
+    expect(friendlyError(error)).toBe('Что-то пошло не так. Попробуйте ещё раз.');
+    expect(friendlyError(new ApiError('invite_invalid', 'raw', 400)))
+      .toContain('Приглашение недействительно');
+    expect(friendlyError(new ApiError('timeout', 'raw', 0)))
+      .toContain('не ответил вовремя');
   });
 
   it('oauth_not_configured is shown honestly', async () => {

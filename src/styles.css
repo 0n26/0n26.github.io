@@ -3556,3 +3556,23 @@ button.character-card:hover { border-color: var(--accent); transform: translateY
   .admin-matching-toolbar, .admin-reports-toolbar,
   .admin-invites-toolbar, .admin-people-toolbar { grid-template-columns: 1fr; }
 }
+
+/* Волна 4: вход на телефоне — действие первым, сцена ниже и компактнее;
+   карточка не шире экрана даже на 320, ссылки-переходы — цели от 44px. */
+.auth-card { min-width: 0; }
+.auth-switch { margin-top: 14px; }
+.auth-switch-link {
+  display: inline-flex; align-items: center; min-height: 44px;
+  padding: 4px 2px; font-weight: 650;
+}
+@media (max-width: 820px) {
+  .auth-page {
+    grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start;
+  }
+  .auth-page .auth-card { order: -1; }
+  .auth-page .scene3d { height: 180px; }
+  .auth-card { padding: 20px; }
+  .auth-card .display-title { font-size: 32px; margin-bottom: 10px; }
+  .auth-card .field { min-width: 0; }
+  .auth-card .input { min-width: 0; }
+}
