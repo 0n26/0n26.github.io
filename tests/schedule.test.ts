@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   displayVoiceNames, visibleDubLabel, visibleDubLabels, type ScheduleItem,
 } from '../src/app/catalog';
+import { isNeutralVoiceName } from '../src/ui/player/voice-label';
 import {
   groupByLocalDay, nextEpisodeLabel,
 } from '../src/app/schedule';
@@ -147,6 +148,13 @@ describe('display voice names for the player', () => {
     expect(names('Озвучка', 'AniLiberty')).toEqual(['Озвучка', 'Озвучка 2']);
     expect(names('Озвучка 2', 'AniLiberty', 'AnimeVost'))
       .toEqual(['Озвучка 2', 'Озвучка 1', 'Озвучка 3']);
+  });
+
+  it('neutral fallback names are recognised for labels without tautology', () => {
+    expect(isNeutralVoiceName('Озвучка')).toBe(true);
+    expect(isNeutralVoiceName('Озвучка 2')).toBe(true);
+    expect(isNeutralVoiceName('Студийная')).toBe(false);
+    expect(isNeutralVoiceName('Озвучка Band')).toBe(false);
   });
 
   it('empty voice name falls back to the neutral label', () => {

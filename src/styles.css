@@ -457,6 +457,10 @@ a, .btn, .nav-link, .overlay-item, .drawer-nav a, .input, .select-trigger,
 .title-player-section .section-title { margin-bottom: 12px; }
 .title-player-section .player-block { max-width: none; }
 .title-player-section .empty-state { margin: 0; }
+/* Разделы-якоря принимают фокус по кнопкам шапки и быстрым переходам:
+   рамка на весь раздел не нужна, место показывает прокрутка и заголовок. */
+.title-player-section:focus, .list-control:focus,
+.title-anchor:focus { outline: none; }
 .title-description {
   color: var(--text-muted); white-space: pre-line;
   line-height: 1.62; margin: 0 0 12px; overflow-wrap: break-word;
@@ -813,6 +817,9 @@ a, .btn, .nav-link, .overlay-item, .drawer-nav a, .input, .select-trigger,
   min-width: 44px; min-height: 44px; padding: 10px 14px;
 }
 .player-notice-badge:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.player-notice-badge > span[role="status"] {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .player-notice-close { opacity: .75; font-size: 15px; line-height: 1; }
 .player-error {
   position: absolute; z-index: 24;
@@ -844,9 +851,10 @@ a, .btn, .nav-link, .overlay-item, .drawer-nav a, .input, .select-trigger,
   .player-episode-grid { grid-template-columns: repeat(5, min(56px, calc((100vw - 64px) / 5))); }
 }
 /* Пункты настроек, которые на широком экране живут кнопками верхнего
-   ряда, и мобильная кнопка полного экрана нижнего ряда: видны только
-   в узкой раскладке контейнера плеера ниже. */
-.player-menu-mobile-only { display: none !important; }
+   ряда, рендерятся только в узкой раскладке (useNarrowPlayer в
+   controls.tsx): display:none здесь нельзя — меню Video.js ведёт
+   стрелки и по скрытым пунктам. Мобильная кнопка полного экрана
+   нижнего ряда прячется CSS: в Tab display:none не попадает. */
 .player-skin .player-fullscreen-mobile { display: none; }
 .player-settings-toggle { white-space: normal; }
 .player-menu-item-icon {
@@ -932,6 +940,21 @@ a, .btn, .nav-link, .overlay-item, .drawer-nav a, .input, .select-trigger,
   }
   .player-error-hint { display: none; }
   .player-hold-rate-badge { top: 40px; }
+  /* Слои на узком кадре делят одну полосу под заголовком: уведомление
+     уступает место кнопке пропуска и плашке загрузки (текст обрежется
+     многоточием, полное имя — в aria-label), плашка загрузки при
+     кнопке пропуска не показывается — спиннер и статус плеера остаются,
+     а три плашки в ряд на 320 не помещаются. */
+  .player-skin:has(.player-skip-button) .player-notice-badge,
+  .player-skin:has(.player-loading-badge) .player-notice-badge {
+    max-width: calc(100% - 148px);
+  }
+  .player-skin:has(.player-hold-rate-badge) .player-notice-badge {
+    max-width: calc(50% - 46px);
+  }
+  .player-skin:has(.player-skip-button) .player-loading-badge {
+    display: none;
+  }
 }
 /* Скин ниже 32rem держит primary абсолютной пилюлей, от 32 до 56rem
    content уже нижний бар: там обёртка прозрачная, а primary обычный

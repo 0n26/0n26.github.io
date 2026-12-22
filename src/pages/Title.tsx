@@ -2,7 +2,7 @@
 // встроенный плеер. Всё просмотровое (озвучка, серии, качество, скорость,
 // Anime4K) — внутри плеера; выбора релиза/источника на странице нет,
 // источник и провайдер в UI не показываются. Плеер — ленивый чанк.
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ComponentType } from 'preact';
 import { ApiError, getSession } from '../app/api';
 import {
@@ -11,7 +11,7 @@ import {
 } from '../app/catalog';
 import { ErrorState, LoginRequired, isUnauthorized } from '../ui/States';
 import { Poster } from '../ui/TitleCard';
-import { TitleDescriptionCard, TitleQuickLinks } from '../ui/TitleIntro';
+import { TitleDescriptionCard } from '../ui/TitleIntro';
 import { ListControl } from '../ui/ListControl';
 import {
   currentConnection, shouldPreloadPlayerChunk,
@@ -35,6 +35,7 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
   const [playerError, setPlayerError] = useState(false);
   const [playerAttempt, setPlayerAttempt] = useState(0);
   const [Community, setCommunity] = useState<ComponentType<CommunityProps> | null>(null);
+  const [QuickLinks, setQuickLinks] = useState<ComponentType<CommunityProps> | null>(null);
   const [communityError, setCommunityError] = useState(false);
   const [Characters, setCharacters] = useState<ComponentType<CharactersProps> | null>(null);
   const [charactersError, setCharactersError] = useState(false);
@@ -80,13 +81,19 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
     setPlayerAttempt((value) => value + 1);
   };
 
-  // Отзывы и комментарии — отдельный ленивый чанк: главный бандл не растёт,
-  // плеер и каталог от соцслоя не зависят.
+  // Отзывы, комментарии и быстрые переходы со счётчиками — отдельный
+  // ленивый чанк: главный бандл не растёт, плеер и каталог от соцслоя не
+  // зависят. До загрузки чанка быстрые переходы — скелетон плиток той же
+  // геометрии, при ошибке чанка — ссылки без счётчиков.
   useEffect(() => {
     if (!title || Community) return;
     let cancelled = false;
     import('../ui/TitleCommunity')
-      .then((mod) => { if (!cancelled) setCommunity(() => mod.TitleCommunity); })
+      .then((mod) => {
+        if (cancelled) return;
+        setCommunity(() => mod.TitleCommunity);
+        setQuickLinks(() => mod.TitleQuickLinks);
+      })
       .catch(() => { if (!cancelled) setCommunityError(true); });
     return () => { cancelled = true; };
   }, [title, Community]);
@@ -102,30 +109,39 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
     return () => { cancelled = true; };
   }, [title, Characters]);
 
-  // Прямая ссылка /anime/<id>#reviews|#comments: разделы сообщества —
-  // ленивый чанк, браузерный переход по якорю при загрузке мог не найти
-  // цель. После монтирования чанка доводим прокрутку до раздела сами и
-  // повторяем несколько раз: блоки выше (персонажи, плеер) догружаются и
-  // сдвигают раздел. Любое вмешательство пользователя отменяет повторы.
+  // Прямые ссылки на разделы тайтла (#reviews/#comments — ленивый чанк
+  // сообщества, #player/#my-list — кнопки шапки): разделы появляются
+  // после ответа gateway, браузерный якорь при загрузке цель не находит.
+  // Доводим прокрутку сами и повторяем несколько раз: блоки выше
+  // догружаются и сдвигают раздел. Вмешательство пользователя отменяет
+  // повторы. Клик по кнопке шапки сюда не попадает — тайтл к тому
+  // моменту загружен и эффект не перезапускается.
+  const followedHash = useRef<string | null>(null);
   useEffect(() => {
-    if (!Community) return;
-    const hash = window.location.hash;
-    if (hash !== '#reviews' && hash !== '#comments') return;
+    const hash = location.hash;
+    const key = hash + shikimoriId;
+    // Один якорь доводим один раз: эффект перезапускается и по тайтлу, и
+    // по чанку сообщества, второй проход дёргал бы уже ушедшего читателя.
+    const ready = ['#reviews', '#comments'].includes(hash)
+      ? Community
+      : ['#player', '#my-list'].includes(hash) && title;
+    if (!ready || followedHash.current === key) return;
+    followedHash.current = key;
     const scroll = () => {
-      if (window.location.hash === hash) {
+      if (location.hash === hash) {
         document.getElementById(hash.slice(1))?.scrollIntoView();
       }
     };
     scroll();
-    const timers = [300, 800, 1500].map((ms) => window.setTimeout(scroll, ms));
-    const cancel = () => timers.forEach((timer) => window.clearTimeout(timer));
+    const timers = [300, 800, 1500].map((ms) => setTimeout(scroll, ms));
+    const cancel = () => timers.forEach(clearTimeout);
     const events = ['wheel', 'touchmove', 'keydown', 'pointerdown'] as const;
-    events.forEach((event) => window.addEventListener(event, cancel, { passive: true }));
+    events.forEach((event) => addEventListener(event, cancel, { passive: true }));
     return () => {
       cancel();
-      events.forEach((event) => window.removeEventListener(event, cancel));
+      events.forEach((event) => removeEventListener(event, cancel));
     };
-  }, [Community, shikimoriId]);
+  }, [title, Community, shikimoriId]);
 
   if (!hasSession || isUnauthorized(error)) {
     return (
@@ -282,6 +298,7 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
 
       <section
         id="player"
+        tabIndex={-1}
         aria-labelledby="player-title"
         className="title-section title-player-section"
       >
@@ -329,7 +346,35 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
             paragraphs={description}
           />
         ) : null}
-        <TitleQuickLinks key={`quick-${shikimoriId}`} shikimoriId={shikimoriId} />
+        {QuickLinks ? (
+          <QuickLinks key={`quick-${shikimoriId}`} shikimoriId={shikimoriId} />
+        ) : communityError ? (
+          <div className="title-quick-wrap">
+            <nav className="title-quick" aria-label="Быстрые переходы по странице">
+              <a className="title-quick-link" href="#reviews">
+                <span className="title-quick-text">
+                  <span className="title-quick-label">Отзывы</span>
+                  <span className="title-quick-hint">оценки участников</span>
+                </span>
+                <span className="title-quick-count" aria-hidden="true">—</span>
+              </a>
+              <a className="title-quick-link" href="#comments">
+                <span className="title-quick-text">
+                  <span className="title-quick-label">Комментарии</span>
+                  <span className="title-quick-hint">обсуждение тайтла</span>
+                </span>
+                <span className="title-quick-count" aria-hidden="true">—</span>
+              </a>
+            </nav>
+          </div>
+        ) : (
+          <div className="title-quick-wrap" aria-hidden="true">
+            <div className="title-quick">
+              <div className="title-quick-link title-skeleton-quick" />
+              <div className="title-quick-link title-skeleton-quick" />
+            </div>
+          </div>
+        )}
       </div>
 
       <ListControl shikimoriId={shikimoriId} episodesTotal={title.episodes} />

@@ -95,7 +95,16 @@ export function handleLinkClick(event: MouseEvent): void {
   const anchor = (event.target as HTMLElement).closest?.('a');
   if (!anchor) return;
   const href = anchor.getAttribute('href');
+  // Якорь внутри страницы (#player, #my-list, #reviews, #comments,
+  // #content): прокручивает браузер, а фокус переносим на сам раздел
+  // (tabIndex={-1}), иначе следующий Tab уводит клавиатуру обратно к
+  // ссылке, а не к содержимому раздела.
+  if (href?.[0] === '#') {
+    document.getElementById(href.slice(1))?.focus({ preventScroll: true });
+    return;
+  }
   if (!href || !href.startsWith('/') || anchor.target === '_blank') return;
   event.preventDefault();
   navigate(href);
 }
+

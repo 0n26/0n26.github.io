@@ -60,6 +60,7 @@ import {
   type EnhancedPipHandle,
 } from './pip';
 import { PlayerControls } from './controls';
+import { isNeutralVoiceName } from './voice-label';
 import {
   HOLD_RATE, HOLD_RATE_DELAY_MS, holdMovedTooFar, orientationAction,
   rateAfterHold, shouldStartHold,
@@ -919,7 +920,7 @@ export function Player({
         onPointerUp={onPlayerPointerEnd}
         onPointerCancel={onPlayerPointerEnd}
         onPointerLeave={onPlayerPointerEnd}
-        aria-label={`Видеоплеер, серия ${episode}${displayVoice ? `, озвучка ${displayVoice.name}` : ''}`}
+        aria-label={`Видеоплеер, серия ${episode}${displayVoice ? `, ${isNeutralVoiceName(displayVoice.name) ? displayVoice.name : `озвучка ${displayVoice.name}`}` : ''}`}
       >
         <VideoPlayer poster={posterUrl ?? undefined} title={playerTitle}>
           <I18nProvider locale="ru">

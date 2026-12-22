@@ -160,6 +160,7 @@ function measure(page) {
       settings: rect(q('[data-testid="settings-menu-trigger"]')),
       play: rect(q('.video-controls-primary .media-play-button')),
       skip: rect(q('[data-testid="player-skip"]')),
+      notice: rect(q('[data-testid="player-notice"]')),
       error: rect(q('.player-error')),
       retry: rect(q('[data-testid="player-retry"]')),
       hint: rect(q('.player-hint')),
@@ -221,6 +222,14 @@ try {
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await mockRoutes(page);
+    // Продолжение с 6-й секунды: уведомление «Продолжаем» и кнопка
+    // пропуска опенинга видны одновременно — слои не должны спорить.
+    await page.addInitScript(() => localStorage.setItem('anhub.watch.52991',
+      JSON.stringify({
+        shikimoriId: 52991, voiceId: 'v1', episode: 1, seconds: 6,
+        duration: 1200, title: 'Фрирен', posterUrl: null, updatedAt: 1,
+        episodeSeconds: { 1: 6 },
+      })));
     await openTitle(page);
     // AniSkip-кнопка появляется по секунде внутри опенинга.
     await page.getByTestId('player-skip').waitFor({ timeout: 5000 }).catch(() => undefined);
@@ -247,6 +256,11 @@ try {
     check(`${name}: AniSkip не перекрывает контролы`,
       visible(m.skip) && !overlaps(m.skip, m.primary) && !overlaps(m.skip, m.secondary),
       `skip=${JSON.stringify(m.skip && [Math.round(m.skip.x), Math.round(m.skip.y), Math.round(m.skip.width), Math.round(m.skip.height)])}`);
+    check(`${name}: уведомление продолжения не перекрывает пропуск и заголовок`,
+      visible(m.notice) && !overlaps(m.notice, m.skip)
+      && !overlaps(m.notice, m.titleText),
+      `notice=${JSON.stringify(m.notice && [Math.round(m.notice.x), Math.round(m.notice.y), Math.round(m.notice.width)])}`
+      + ` skip=${JSON.stringify(m.skip && [Math.round(m.skip.x), Math.round(m.skip.y), Math.round(m.skip.width)])}`);
     check(`${name}: подсказка жестов видна, клавиатурная скрыта`,
       visible(m.hintMobile) && /удержание/i.test(m.hintMobile.text)
       && !visible(m.hintDesktop),
@@ -320,6 +334,66 @@ try {
       `slider=${Math.round(m.slider?.width ?? 0)}`);
     await shot(page, `desktop-${theme}`);
     check(`desktop ${theme}: без pageerror`, errors.length === 0, errors.join('; '));
+    await context.close();
+  }
+
+  // --- Desktop: стрелки меню настроек без мёртвых нажатий, якоря шапки ---
+  {
+    const context = await browser.newContext({
+      viewport: { width: 1280, height: 900 }, serviceWorkers: 'block',
+    });
+    const page = await context.newPage();
+    await mockRoutes(page);
+    await openTitle(page);
+    // Мобильные пункты настроек на широком экране не рендерятся: стрелки
+    // идут только по видимым пунктам и не застревают на последнем.
+    await page.getByTestId('settings-menu-trigger').click();
+    await page.getByTestId('autoskip-toggle').waitFor({ timeout: 5000 });
+    const mobileItems = await page.evaluate(() => document
+      .querySelectorAll('.player-menu-mobile-only').length);
+    const focusSeq = [];
+    for (let i = 0; i < 8; i++) {
+      await page.keyboard.press('ArrowDown');
+      await page.waitForTimeout(120);
+      focusSeq.push(await page.evaluate(
+        () => document.activeElement?.textContent.trim().slice(0, 30),
+      ));
+    }
+    check('desktop настройки: стрелки без мёртвых нажатий по скрытым пунктам',
+      mobileItems === 0
+      && focusSeq.every((text, i) => i === 0 || text !== focusSeq[i - 1]),
+      `mobileItems=${mobileItems} seq=${focusSeq.join(' > ')}`);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(300);
+    // Кнопка шапки переносит фокус в раздел плеера, а не оставляет в шапке.
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.locator('.title-list-cta').click();
+    await page.waitForTimeout(300);
+    const anchorFocus = await page.evaluate(() => document.activeElement?.id);
+    check('якорь «Мой список»: фокус в разделе списка',
+      anchorFocus === 'my-list', String(anchorFocus));
+    await context.close();
+  }
+
+  // --- Прямая ссылка #player: раздел появляется после загрузки тайтла ---
+  {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true,
+      serviceWorkers: 'block',
+    });
+    const page = await context.newPage();
+    await mockRoutes(page);
+    await page.goto(`${BASE}/anime/52991#player`, { waitUntil: 'networkidle' });
+    await page.getByTestId('voice-menu-trigger').waitFor({ timeout: 10000 });
+    await page.waitForTimeout(600);
+    const direct = await page.evaluate(() => ({
+      scrollY: Math.round(window.scrollY),
+      targetY: Math.round(document.getElementById('player')
+        ?.getBoundingClientRect().y ?? -1),
+    }));
+    check('прямая ссылка #player прокручивает к плееру',
+      direct.scrollY > 0 && direct.targetY >= 0 && direct.targetY < 200,
+      JSON.stringify(direct));
     await context.close();
   }
 

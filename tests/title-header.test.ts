@@ -41,6 +41,21 @@ describe('шапка тайтла ведёт к просмотру', () => {
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
+  it('кнопки шапки переносят фокус в раздел, прямая ссылка доводит прокрутку', () => {
+    // Якорь без фокуса оставлял клавиатуру в шапке: следующий Tab шёл
+    // не в раздел, а обратно по шапке. Разделы принимают фокус сами.
+    const router = readFileSync(
+      new URL('../src/app/router.ts', import.meta.url), 'utf8',
+    );
+    expect(router).toContain("href?.[0] === '#'");
+    expect(titlePage).toContain('id="player"\n        tabIndex={-1}');
+    expect(titlePage).toContain("['#player', '#my-list'].includes(hash)");
+    const listControl = readFileSync(
+      new URL('../src/ui/ListControl.tsx', import.meta.url), 'utf8',
+    );
+    expect(listControl).toContain('id="my-list" tabIndex={-1}');
+  });
+
   it('мобильная шапка держит постер рядом с названием, а не колонкой', () => {
     expect(styles).toContain(
       'grid-template-columns: minmax(112px, 38%) minmax(0, 1fr)',
