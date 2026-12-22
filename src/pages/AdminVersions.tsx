@@ -358,6 +358,41 @@ function VersionsContent() {
         </div>
       </div>
 
+      <h2 className="admin-subhead">Backend окна совместимости</h2>
+      <div className="versions-mirrors" data-testid="versions-backend">
+        <article className="versions-mirror">
+          <strong>Обслуживающий backend</strong>
+          <span>production · предыдущий релиз · beta</span>
+          <dl className="admin-defs">
+            <div>
+              <dt>SHA деплоя</dt>
+              <dd title={data.backend.sha ?? undefined}>
+                {data.backend.sha ? data.backend.sha.slice(0, 12) : 'нет данных'}
+              </dd>
+            </div>
+            <div>
+              <dt>apiContract</dt>
+              <dd>
+                {data.backend.apiContract ?? 'нет данных'}
+                {data.backend.supportedApiContracts.length
+                  ? ` · окно поддерживает ${data.backend.supportedApiContracts.join(', ')}`
+                  : ''}
+              </dd>
+            </div>
+            <div>
+              <dt>Окно клиентов</dt>
+              <dd>
+                {[
+                  data.backend.window.production,
+                  data.backend.window.previous,
+                  data.backend.window.beta,
+                ].map((version) => version ?? 'нет данных').join(' · ')}
+              </dd>
+            </div>
+          </dl>
+        </article>
+      </div>
+
       <h2 className="admin-subhead">Зеркала</h2>
       <div className="versions-mirrors">
         {data.mirrors.map((mirror) => (

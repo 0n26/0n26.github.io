@@ -339,6 +339,32 @@ describe('админка версий', () => {
     expect(data.mirrors[0].mirror).toBe('github');
     expect(data.audit[0].actorRole).toBe('developer');
     expect(data.retentionDays).toBe(90);
+    // Старый backend без блока backend: честные null, не выдуманные значения.
+    expect(data.backend).toEqual({
+      sha: null,
+      apiContract: null,
+      supportedApiContracts: [],
+      window: { production: null, previous: null, beta: null },
+    });
+  });
+
+  it('нормализует backend SHA, apiContract и окно, битый SHA отбрасывает', () => {
+    const data = normalizeAdminClientVersions({
+      backend: {
+        sha: '7589c5a1b2c3d4e5f60718293a4b5c6d7e8f90a1',
+        apiContract: 1,
+        supportedApiContracts: [1, 'x', -1],
+        window: { production: '2.28.3', previous: '2.28.2', beta: 'bad' },
+      },
+    });
+    expect(data.backend.sha).toContain('7589c5a');
+    expect(data.backend.apiContract).toBe(1);
+    expect(data.backend.supportedApiContracts).toEqual([1]);
+    expect(data.backend.window).toEqual({
+      production: '2.28.3', previous: '2.28.2', beta: null,
+    });
+    expect(normalizeAdminClientVersions({ backend: { sha: 'не-sha' } })
+      .backend.sha).toBeNull();
   });
 
   it('валидирует force, минимум выше latest и бан актуальной сборки', () => {
