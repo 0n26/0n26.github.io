@@ -2126,9 +2126,24 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
 .economy-nav-link.active:hover { color: var(--on-accent); background: var(--accent-hover); }
 .economy-section-title { font-size: 22px; margin: 36px 0 16px; letter-spacing: -.01em; }
 .economy-notice {
-  background: var(--surface-muted); border: 1px solid var(--success);
-  color: var(--text); border-radius: 12px; padding: 12px 16px; margin: 16px 0 0;
-  font-size: 15px;
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(84px + env(safe-area-inset-bottom, 0px)); z-index: 80;
+  width: min(560px, calc(100vw - 32px)); box-sizing: border-box;
+  background: var(--surface); border: 1px solid var(--success);
+  color: var(--text); border-radius: 12px; padding: 12px 16px; margin: 0;
+  font-size: 15px; box-shadow: 0 16px 48px rgba(0, 0, 0, .25);
+  animation: economy-notice-in var(--motion-base) var(--motion-ease);
+}
+@keyframes economy-notice-in {
+  from { opacity: 0; transform: translate(-50%, 8px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+.economy-skeleton-card .skeleton-line { margin-top: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .economy-skeleton-card .item-preview,
+  .economy-skeleton-card .skeleton-line {
+    animation: pulse-opacity 1.2s ease-in-out infinite;
+  }
 }
 .economy-filter { display: flex; gap: 8px; flex-wrap: wrap; margin: 20px 0; }
 .economy-filter-btn {
@@ -2148,8 +2163,15 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
   overflow: hidden; display: flex; flex-direction: column;
 }
 .economy-card-body { padding: 16px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
-.economy-card-name { font-size: 17px; margin: 0; overflow-wrap: anywhere; }
-.economy-card-desc { margin: 0; }
+.economy-card-name {
+  font-size: 17px; margin: 0; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.economy-card-desc {
+  margin: 0; display: -webkit-box; -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical; overflow: hidden;
+}
 .economy-card-foot {
   margin-top: auto; padding-top: 8px; display: flex; align-items: center;
   justify-content: space-between; gap: 12px; flex-wrap: wrap;
@@ -2426,15 +2448,49 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
 }
 
 @media (max-width: 640px) {
-  .economy-head { grid-template-columns: 1fr; }
-  .economy-balance { align-items: flex-start; }
-  .economy-grid { grid-template-columns: 1fr; }
+  .economy-head {
+    grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px;
+    grid-template-areas: "title balance" "lead lead" "nav nav";
+  }
+  .economy-head-text { display: contents; }
+  .economy-head .page-title { font-size: 28px; margin: 0; grid-area: title; align-self: center; }
+  .economy-balance { grid-area: balance; }
+  .economy-nav { grid-area: nav; }
+  .economy-lead {
+    grid-area: lead; font-size: 14px;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .economy-balance { align-items: flex-end; padding: 8px 12px; border-radius: 12px; }
+  .economy-balance .muted { display: none; }
+  .economy-balance .points-amount { font-size: 18px; }
+  .economy-nav { flex-wrap: nowrap; padding-bottom: 8px; margin-top: 4px; }
+  .economy-nav-link { flex: 1 1 0; justify-content: center; padding: 8px 6px; }
+  .economy-filter {
+    flex-wrap: nowrap; overflow-x: auto; margin: 12px 0;
+    padding-bottom: 4px; scrollbar-width: none;
+  }
+  .economy-filter::-webkit-scrollbar { display: none; }
+  .economy-filter-btn { flex: none; }
+  .economy-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .economy-card-body { padding: 12px; gap: 6px; }
+  .economy-card-name { font-size: 15px; }
+  .economy-card-desc { font-size: 14px; }
+  .economy-grid .item-preview { aspect-ratio: 4 / 3; }
+  .economy-grid .item-preview-ring { width: 56px; height: 56px; }
+  .economy-card-foot { gap: 8px; }
+  .economy-card-actions .btn { flex: 1 1 auto; }
+  .economy-section-title { font-size: 20px; margin: 24px 0 12px; }
+  .economy-lot { padding: 10px 12px; gap: 12px; }
+  .economy-lot .item-preview { width: 72px; }
+  .economy-lot-main { min-width: 140px; }
   .economy-card-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .economy-set { padding: 16px; }
   .economy-set-head .btn { margin-left: 0; width: 100%; }
   .economy-profile-links { margin-left: 0; width: 100%; }
   .economy-profile-links .btn { flex: 1 1 auto; }
   .card-drop-toast { left: 16px; right: 16px; transform: none; }
+  .economy-notice { left: 16px; right: 16px; transform: none; width: auto; }
 }
 @media (max-width: 640px) {
   .header-inner { gap: 8px; }

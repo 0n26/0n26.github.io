@@ -7,7 +7,7 @@ import {
   buyButtonLabel, buyShopItem, economyErrorMessage, fetchShop,
   formatPointsWithWord, kindLabel, missingPoints, type ShopItem,
 } from '../app/economy';
-import { EconomyHeader, ItemPreview, KindLine, PointsAmount } from '../ui/Economy';
+import { EconomyHeader, EconomySkeleton, ItemPreview, KindLine, PointsAmount } from '../ui/Economy';
 import { ErrorState, LoginRequired, isUnauthorized } from '../ui/States';
 import { AppDialog } from '../ui/overlays/Dialog';
 
@@ -151,9 +151,7 @@ export function ShopPage() {
       {error && !items ? (
         <ErrorState error={error} onRetry={() => void load()} />
       ) : !items ? (
-        <div className="empty-state tall" role="status" aria-busy="true">
-          <strong>Загружаем магазин…</strong>
-        </div>
+        <EconomySkeleton label="Загружаем магазин…" />
       ) : visible.length === 0 ? (
         <div className="empty-state tall" role="status">
           <strong>{items.length === 0 ? 'Магазин пока пуст.' : 'В этой категории пока пусто.'}</strong>
@@ -170,7 +168,7 @@ export function ShopPage() {
             <li key={item.id} className="economy-card">
               <ItemPreview kind={item.kind} name={item.name} rarity={item.rarity} data={item.data} large />
               <div className="economy-card-body">
-                <h2 className="economy-card-name">{item.name}</h2>
+                <h2 className="economy-card-name" title={item.name}>{item.name}</h2>
                 <KindLine kind={item.kind} rarity={item.rarity} />
                 {item.description
                   ? <p className="muted small economy-card-desc">{item.description}</p>
