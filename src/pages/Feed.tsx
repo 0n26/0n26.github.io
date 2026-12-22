@@ -108,11 +108,11 @@ function FeedCard({ event, titles, now, own, busy, error, onLike }: {
               className={liked ? 'btn btn-ghost btn-small feed-like is-liked' : 'btn btn-ghost btn-small feed-like'}
               aria-pressed={liked}
               aria-busy={busy || undefined}
+              aria-disabled={busy || undefined}
               aria-describedby={error ? errorId : undefined}
               aria-label={liked
                 ? `Убрать лайк с события участника ${event.actor.displayName}`
                 : `Поставить лайк событию участника ${event.actor.displayName}`}
-              disabled={busy}
               data-testid="feed-like"
               onClick={() => onLike(event)}
             >
@@ -299,7 +299,9 @@ export function FeedPage() {
         setMoreError(actionError(e, 'Не удалось загрузить ещё'));
       }
     } finally {
-      setLoadingMore(false);
+      // Устаревшая подгрузка не гасит индикатор новой: смена фильтра и
+      // повторный «Показать ещё» могли стартовать, пока эта летела.
+      if (seq === requestSeq.current) setLoadingMore(false);
     }
   };
 
@@ -355,7 +357,8 @@ export function FeedPage() {
   const moreButton = nextCursor && itemsFilter === filter && !loading ? (
     <div className="feed-more">
       <button
-        type="button" className="btn btn-ghost" disabled={loadingMore}
+        type="button" className="btn btn-ghost"
+        aria-disabled={loadingMore || undefined}
         aria-busy={loadingMore || undefined}
         data-testid="feed-more" onClick={() => void loadMore()}
       >

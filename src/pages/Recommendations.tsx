@@ -41,6 +41,42 @@ const SHELF_SUBTITLES: Record<RecommendationShelf['id'], string> = {
 /** Скрытые показываются страницами по 24: сетка не растёт бесконечно. */
 const HIDDEN_PAGE_SIZE = 24;
 
+/**
+ * Оптимистичное действие убирает карточку из-под фокуса: клавиатурное
+ * место не должно падать в body. После рендера фокус уходит на то же
+ * действие следующей карточки (или предыдущей, если удалили последнюю),
+ * а когда карточек не осталось — на переключатель вида. Кнопка, которая
+ * осталась на месте (смена вида без фильтра), фокус не трогает.
+ */
+function focusAfterCardAction(
+  button: HTMLElement | null,
+  actionTestId: string,
+  fallbackTestId: string,
+) {
+  if (!button || document.activeElement !== button) return;
+  const index = [...document.querySelectorAll(`[data-testid="${actionTestId}"]`)]
+    .indexOf(button);
+  window.requestAnimationFrame(() => {
+    if (button.isConnected) return;
+    const actions = [...document.querySelectorAll<HTMLElement>(
+      `[data-testid="${actionTestId}"]`,
+    )];
+    const target = actions[Math.min(Math.max(index, 0), actions.length - 1)]
+      ?? document.querySelector<HTMLElement>(`[data-testid="${fallbackTestId}"]`);
+    target?.focus();
+  });
+}
+
+/** Фокус из закрывающегося тоста — на переключатель текущего вида. */
+function focusSegmentAfterNotice(button: HTMLElement | null, view: RecommendationsView) {
+  if (!button || document.activeElement !== button) return;
+  window.requestAnimationFrame(() => {
+    document.querySelector<HTMLElement>(
+      `[data-testid="recommendations-view-${view}"]`,
+    )?.focus();
+  });
+}
+
 interface Notice {
   id: number;
   shikimoriId: number;
@@ -81,7 +117,7 @@ function RecommendationCard({ item, busy, priority, onFeedback }: {
   busy: boolean;
   /** Постер первого видимого ряда: eager + fetchpriority, остальные lazy. */
   priority: boolean;
-  onFeedback: (item: RecommendationItem, kind: FeedbackKind) => void;
+  onFeedback: (item: RecommendationItem, kind: FeedbackKind, button: HTMLElement) => void;
 }) {
   const name = recommendationTitleName(item.title);
   return (
@@ -97,22 +133,24 @@ function RecommendationCard({ item, busy, priority, onFeedback }: {
         <button
           type="button"
           className="recommendation-action"
-          disabled={busy}
+          aria-disabled={busy || undefined}
+          aria-busy={busy || undefined}
           aria-label={`Скрыть «${name}» из рекомендаций`}
           title="Скрыть из рекомендаций"
           data-testid="recommendation-hide"
-          onClick={() => onFeedback(item, 'hidden')}
+          onClick={(event) => onFeedback(item, 'hidden', event.currentTarget)}
         >
           <EyeOffIcon />
         </button>
         <button
           type="button"
           className="recommendation-action"
-          disabled={busy}
+          aria-disabled={busy || undefined}
+          aria-busy={busy || undefined}
           aria-label={`«${name}» не интересно, показывать меньше похожего`}
           title="Не интересно: показывать меньше похожего"
           data-testid="recommendation-not-interested"
-          onClick={() => onFeedback(item, 'not_interested')}
+          onClick={(event) => onFeedback(item, 'not_interested', event.currentTarget)}
         >
           <ThumbsDownIcon />
         </button>
@@ -128,8 +166,8 @@ function HiddenCard({ item, busy, priority, onReturn, onSwitchKind }: {
   item: HiddenFeedbackItem;
   busy: boolean;
   priority: boolean;
-  onReturn: (item: HiddenFeedbackItem) => void;
-  onSwitchKind: (item: HiddenFeedbackItem) => void;
+  onReturn: (item: HiddenFeedbackItem, button: HTMLElement) => void;
+  onSwitchKind: (item: HiddenFeedbackItem, button: HTMLElement) => void;
 }) {
   const { feedback, title, listStatus } = item;
   const name = title ? recommendationTitleName(title) : null;
@@ -174,12 +212,13 @@ function HiddenCard({ item, busy, priority, onReturn, onSwitchKind }: {
         <button
           type="button"
           className="btn btn-ghost btn-small"
-          disabled={busy}
+          aria-disabled={busy || undefined}
+          aria-busy={busy || undefined}
           aria-label={name
             ? `Вернуть «${name}» в рекомендации`
             : 'Вернуть недоступный тайтл в рекомендации'}
           data-testid="hidden-feedback-return"
-          onClick={() => onReturn(item)}
+          onClick={(event) => onReturn(item, event.currentTarget)}
         >
           Вернуть
         </button>
@@ -187,7 +226,8 @@ function HiddenCard({ item, busy, priority, onReturn, onSwitchKind }: {
           <button
             type="button"
             className="btn btn-ghost btn-small"
-            disabled={busy}
+            aria-disabled={busy || undefined}
+            aria-busy={busy || undefined}
             aria-label={otherKind === 'hidden'
               ? `Скрыть «${name}» без штрафа жанрам`
               : `«${name}» не интересно, показывать меньше похожего`}
@@ -195,7 +235,7 @@ function HiddenCard({ item, busy, priority, onReturn, onSwitchKind }: {
               ? 'Только скрыть, жанры не штрафовать'
               : 'Не интересно: показывать меньше похожего'}
             data-testid="hidden-feedback-switch"
-            onClick={() => onSwitchKind(item)}
+            onClick={(event) => onSwitchKind(item, event.currentTarget)}
           >
             {otherKind === 'hidden' ? 'Скрыть' : 'Не интересно'}
           </button>
@@ -254,6 +294,8 @@ export function RecommendationsPage() {
   const noticeRemaining = useRef(0);
   const noticePaused = useRef(false);
   const noticeSeq = useRef(0);
+  const busyRef = useRef<ReadonlySet<number>>(new Set());
+  busyRef.current = busyIds;
   const signalsRef = useRef<RecommendationSignals | null>(null);
   signalsRef.current = signals;
   const viewRef = useRef(view);
@@ -424,7 +466,7 @@ export function RecommendationsPage() {
     showHiddenButton: boolean,
     silent = false,
   ) => {
-    if (busyIds.has(shikimoriId)) return;
+    if (busyRef.current.has(shikimoriId)) return;
     const previous = previousEntry(shikimoriId);
     const now = new Date().toISOString();
     setActionError('');
@@ -479,7 +521,7 @@ export function RecommendationsPage() {
     message: string,
     silent = false,
   ) => {
-    if (busyIds.has(shikimoriId)) return;
+    if (busyRef.current.has(shikimoriId)) return;
     const previous = previousEntry(shikimoriId);
     if (!previous) return;
     setActionError('');
@@ -507,7 +549,14 @@ export function RecommendationsPage() {
       .finally(() => setBusy(shikimoriId, false));
   };
 
-  const onFeedback = (item: RecommendationItem, kind: FeedbackKind) => {
+  const onFeedback = (
+    item: RecommendationItem, kind: FeedbackKind, button: HTMLElement,
+  ) => {
+    focusAfterCardAction(
+      button,
+      kind === 'hidden' ? 'recommendation-hide' : 'recommendation-not-interested',
+      'recommendations-view-shelves',
+    );
     const name = recommendationTitleName(item.title);
     applyPut(
       item.title.shikimoriId,
@@ -520,7 +569,8 @@ export function RecommendationsPage() {
     );
   };
 
-  const onReturn = (item: HiddenFeedbackItem) => {
+  const onReturn = (item: HiddenFeedbackItem, button: HTMLElement) => {
+    focusAfterCardAction(button, 'hidden-feedback-return', 'recommendations-view-hidden');
     const name = item.title
       ? recommendationTitleName(item.title)
       : 'Тайтл недоступен в каталоге';
@@ -533,7 +583,8 @@ export function RecommendationsPage() {
     );
   };
 
-  const onSwitchKind = (item: HiddenFeedbackItem) => {
+  const onSwitchKind = (item: HiddenFeedbackItem, button: HTMLElement) => {
+    focusAfterCardAction(button, 'hidden-feedback-switch', 'recommendations-view-hidden');
     const name = item.title
       ? recommendationTitleName(item.title)
       : 'Тайтл недоступен в каталоге';
@@ -551,8 +602,9 @@ export function RecommendationsPage() {
     );
   };
 
-  const onUndo = () => {
-    if (!notice || notice.state !== 'done' || busyIds.has(notice.shikimoriId)) return;
+  const onUndo = (button: HTMLElement) => {
+    if (!notice || notice.state !== 'done' || busyRef.current.has(notice.shikimoriId)) return;
+    focusSegmentAfterNotice(button, viewRef.current);
     const { shikimoriId, titleName, undoKind } = notice;
     showNotice(null);
     // Отмена действует молча: новый тост с обратным «Отменить» только путает,
@@ -741,7 +793,14 @@ export function RecommendationsPage() {
                 {shownHidden.length < filteredHidden.length ? (
                   <button type="button" className="btn btn-ghost"
                     data-testid="hidden-feedback-more"
-                    onClick={() => setHiddenVisible((n) => n + HIDDEN_PAGE_SIZE)}>
+                    onClick={(event) => {
+                      focusAfterCardAction(
+                        event.currentTarget,
+                        'hidden-feedback-more',
+                        'recommendations-view-hidden',
+                      );
+                      setHiddenVisible((n) => n + HIDDEN_PAGE_SIZE);
+                    }}>
                     Показать ещё {Math.min(
                       HIDDEN_PAGE_SIZE,
                       filteredHidden.length - shownHidden.length,
@@ -847,7 +906,7 @@ export function RecommendationsPage() {
             className="btn btn-primary btn-small"
             disabled={notice.state !== 'done'}
             data-testid="recommendations-undo"
-            onClick={onUndo}
+            onClick={(event) => onUndo(event.currentTarget)}
           >
             {notice.state === 'done' ? 'Отменить' : 'Сохраняем…'}
           </button>
@@ -856,7 +915,8 @@ export function RecommendationsPage() {
               type="button"
               className="btn btn-ghost btn-small"
               data-testid="recommendations-notice-hidden"
-              onClick={() => {
+              onClick={(event) => {
+                focusSegmentAfterNotice(event.currentTarget, 'hidden');
                 showNotice(null);
                 changeView('hidden');
               }}
@@ -869,7 +929,10 @@ export function RecommendationsPage() {
             className="btn btn-ghost btn-small recommendations-notice-close"
             aria-label="Закрыть уведомление"
             data-testid="recommendations-notice-close"
-            onClick={() => showNotice(null)}
+            onClick={(event) => {
+              focusSegmentAfterNotice(event.currentTarget, viewRef.current);
+              showNotice(null);
+            }}
           >
             ✕
           </button>
