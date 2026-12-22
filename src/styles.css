@@ -77,7 +77,10 @@ a, .btn, .nav-link, .overlay-item, .drawer-nav a, .input, .select-trigger,
     transform var(--motion-fast) var(--motion-ease);
 }
 .container { max-width: 1200px; margin: 0 auto; padding-left: 16px; padding-right: 16px; }
-.page { padding-top: 32px; padding-bottom: 64px; min-height: 60vh; }
+/* Страница не короче экрана под шапкой: футер изначально ниже сгиба и
+   не прыгает в поле зрения, когда ленивый раздел и его данные догрузятся
+   (CLS расписания на мобильной ширине был 0.18 из-за футера). */
+.page { padding-top: 32px; padding-bottom: 64px; min-height: calc(100dvh - 65px); }
 .muted { color: var(--text-muted); }
 .small { font-size: 14px; }
 .hint { color: var(--text-muted); font-size: 13px; }
