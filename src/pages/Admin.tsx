@@ -275,6 +275,110 @@ function byRoleHint(byRole: Record<Role, Count>): string {
 
 // --- снимок и матчинг (общие для обзора и каталога) ---
 
+const PHASE_MODE_LABELS: Record<string, string> = {
+  enumeration: 'перечисление',
+  head: 'голова',
+  'head-skipped': 'голова без изменений',
+};
+
+const SHARD_DATASET_LABELS: Record<string, string> = {
+  index: 'Снимок',
+  meta: 'Метаданные',
+  releases: 'Релизы',
+  voicekeys: 'Карта озвучек',
+};
+
+/**
+ * Цена последней фазы пересборки и наборы шардов: видно, что фаза
+ * реально писала и есть ли предыдущее поколение для отката. Старый
+ * backend блок не отдаёт, тогда честное «нет данных» вместо нулей.
+ */
+function PhaseAndShards({ catalog }: { catalog: CatalogAnalytics }) {
+  const phase = catalog.snapshot.phase ?? null;
+  const shards = catalog.snapshot.shards ?? [];
+  if (!phase && shards.length === 0) {
+    return (
+      <p className="muted small" role="status" data-testid="admin-phase-shards-empty">
+        Цена фазы и шарды: нет данных, backend блок ещё не отдаёт.
+      </p>
+    );
+  }
+  return (
+    <div data-testid="admin-phase-shards">
+      <h3 className="admin-subhead">Фаза пересборки и шарды</h3>
+      {phase ? (
+        <dl className="admin-defs">
+          <div>
+            <dt>Последняя фаза</dt>
+            <dd>
+              {PHASE_MODE_LABELS[phase.mode] ?? phase.mode}
+              {' · '}{formatDateTime(phase.at)}
+              {' · '}проверено {formatCount(phase.checked)},
+              без изменений {formatCount(phase.unchanged)},
+              изменилось {formatCount(phase.changed)}
+            </dd>
+          </div>
+          <div>
+            <dt>Работа фазы</dt>
+            <dd>
+              новых связок {formatCount(phase.newLinks)},
+              перепроверено очереди {formatCount(phase.queueRechecked)},
+              метаданных {formatCount(phase.metaFetched)},
+              описаний в D1 {formatCount(phase.descriptions)}
+            </dd>
+          </div>
+          <div>
+            <dt>Цена фазы</dt>
+            <dd>
+              KV writes {formatCount(phase.kvWrites)}
+              {' · '}подзапросов {formatCount(phase.subrequests)} из 50
+            </dd>
+          </div>
+        </dl>
+      ) : null}
+      {shards.length > 0 ? (
+        <div className="analytics-table-wrap" tabIndex={0} role="region"
+          aria-label="Таблица: наборы шардов каталога. Прокручивается по горизонтали">
+          <table className="analytics-table" data-testid="admin-shards-table">
+            <caption className="sr-only">
+              Наборы шардов каталога, legacy-зеркала и предыдущее поколение
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Набор</th>
+                <th scope="col" className="num">Шардов</th>
+                <th scope="col" className="num">Записей</th>
+                <th scope="col" className="num">Размер шардов</th>
+                <th scope="col" className="num">Legacy-зеркало</th>
+                <th scope="col">Предыдущее поколение</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shards.map((row) => (
+                <tr key={row.dataset}>
+                  <td>{SHARD_DATASET_LABELS[row.dataset] ?? row.dataset}</td>
+                  <td className="num">{formatCount(row.shards)}</td>
+                  <td className="num">{formatCount(row.entries)}</td>
+                  <td className="num">{formatBytes(row.bytes)}</td>
+                  <td className="num">
+                    {row.legacyBytes === null ? 'нет или устарело' : formatBytes(row.legacyBytes)}
+                  </td>
+                  <td>{row.previousGeneration ? 'есть, откат доступен' : 'ещё нет'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      <p className="muted small">
+        Legacy-зеркала остаются, пока гейт стабильности шардов не пройден:
+        все наборы шардированы, полный цикл без fallback и откат предыдущим
+        поколением проверен.
+      </p>
+    </div>
+  );
+}
+
 function SnapshotStats({ catalog }: { catalog: CatalogAnalytics }) {
   const snapshot = catalog.snapshot;
   if (!snapshot.present) {
@@ -348,6 +452,7 @@ function SnapshotStats({ catalog }: { catalog: CatalogAnalytics }) {
             : 'нет данных'}</dd>
         </div>
       </dl>
+      <PhaseAndShards catalog={catalog} />
     </>
   );
 }
