@@ -33,6 +33,20 @@ const titles = Array.from({ length: 150 }, (_, i) => ({
   description: 'Описание тайтла для локальной проверки возврата в каталог.',
   releases: [], voices: [],
 }));
+// Карточки каталога: варианты внутренних названий скрыты общим фильтром
+// озвучек, обычные студии (включая .TV) видны.
+const release = (sourceId, dubLabel) => ({
+  source: 'yummy', sourceId, dubLabel, episodesTotal: 12,
+  posterUrl: null, year: 2023, type: 'tv', updatedAt: null, scheduleDay: null,
+});
+titles[0].releases = [
+  release('r1', 'AniLibria.TV'), release('r2', 'Kodik'),
+  release('r3', 'Студийная'), release('r4', 'Любительская'),
+];
+titles[1].releases = [
+  release('r5', 'CDNVideoHub'), release('r6', 'AniDUB'),
+  release('r7', 'LostFilm.TV'),
+];
 
 const preview = spawn('./node_modules/.bin/vite', ['preview', '--port', '4175', '--strictPort'], {
   stdio: 'pipe',
@@ -110,6 +124,12 @@ try {
     null, { timeout: 10000 },
   );
   check('first page shown', (await cardCount()) === 60, await shownText());
+  const catalogText = await page.locator('[data-testid="catalog-grid"]').innerText();
+  check('catalog cards hide internal dub variants',
+    !/AniLibria|Kodik|CDNVideoHub/.test(catalogText));
+  check('catalog cards keep ordinary studios, including .TV',
+    catalogText.includes('Студийная') && catalogText.includes('Любительская')
+    && catalogText.includes('AniDUB') && catalogText.includes('LostFilm.TV'));
   await page.getByTestId('catalog-more').click();
   await page.waitForFunction(
     () => document.querySelector('[data-testid="catalog-shown"]')?.textContent?.includes('120 из 150'),

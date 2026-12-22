@@ -85,6 +85,35 @@ describe('visible dub labels', () => {
     ];
     expect(visibleDubLabels(releases)).toEqual(['Студийная', 'Любительская']);
   });
+
+  it('drops suffix, alternate-spelling and provider variants', () => {
+    const internal = [
+      // Прежнее и альтернативные написания, разделители и регистр.
+      'AniLibria', 'ANI-LIBRIA', 'Ani Libria', 'Анилибрия', 'Анилиберти',
+      'АнимеВост', 'АнимеЛиб', 'АнимеГо', 'ЯммиАниме', 'Кодик', 'Сибнет',
+      // Доменные суффиксы и адреса целиком.
+      'AniLibria.TV', 'AniLiberty.TV', 'anilibria.top', 'www.animevost.org',
+      'AnimeLIB.me', 'AnimeGO.me', 'YummyAnime.TV', 'yani.tv',
+      'Kodik.info', 'kodikplayer.com', 'CDNVideoHub.com', 'sibnet.ru',
+      // Служебные добавки вокруг внутреннего названия.
+      'AniLibria Team', 'Team AniLibria', 'Studio Kodik', 'Kodik Player',
+      'AniLiberty Dub', 'AnimeVost Online', 'Анилибрия ТВ', 'Sibnet2',
+      // Провайдеры потока без суффиксов.
+      'Kodik', 'CDNVideoHub', 'CDN Video Hub', 'VideoHub', 'Sibnet',
+    ];
+    expect(visibleDubLabels(internal.map((dubLabel) => ({ dubLabel }))))
+      .toEqual([]);
+  });
+
+  it('keeps ordinary studios, including ones with .TV or similar words', () => {
+    const studios = [
+      'AniDUB', 'AniStar', 'SHIZA Project', 'SovetRomantica', 'Studio Band',
+      'Dream Cast', 'LostFilm.TV', 'TVShows', 'Liberty Voice',
+      'Anime Voice', 'Kodikova', 'Студийная', 'Любительская',
+    ];
+    expect(visibleDubLabels(studios.map((dubLabel) => ({ dubLabel }))))
+      .toEqual(studios);
+  });
 });
 
 describe('internal names guard', () => {

@@ -25,7 +25,8 @@ import {
   providerLabel, successRate,
   type CatalogAnalytics,
 } from '../app/analytics';
-import { sourceLabel, statusLabel, typeLabel } from '../app/catalog';
+import { statusLabel, typeLabel } from '../app/catalog';
+import { sourceLabel } from '../app/catalog-admin';
 import { InvitesPanel } from '../ui/InvitesPanel';
 import { ErrorState } from '../ui/States';
 import { AppDialog } from '../ui/overlays/Dialog';

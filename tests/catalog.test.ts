@@ -2,14 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getSession, saveSession } from '../src/app/api';
 import {
   dedupeVoices, descriptionParagraphs, episodesLabel, fetchCatalog, fetchCatalogSnapshot,
-  fetchCatalogVersion, fetchMatchQueue, fetchSchedule, filterMatchPage,
+  fetchCatalogVersion, fetchMatchQueue, fetchSchedule,
   matchItemDecided, matchQueuePagination, normalizeMatchQueuePage,
-  parseShikimoriIdInput, seasonGlueLabel,
+  parseShikimoriIdInput,
   fetchStream, fetchTitle, fetchVoiceEpisodes, normalizeDescription, normalizeScreenshots,
-  normalizeStreams, rejectMatch, resolveMatch, sourceLabel,
+  normalizeStreams, rejectMatch, resolveMatch,
   statusLabel, titleAltName, titleName, titleSources, typeLabel,
   type CanonicalTitle,
 } from '../src/app/catalog';
+import {
+  filterMatchPage, seasonGlueLabel, sourceLabel,
+} from '../src/app/catalog-admin';
 
 const user = { id: 'u1', username: 'nikita', avatarUrl: null, role: 'admin' as const };
 

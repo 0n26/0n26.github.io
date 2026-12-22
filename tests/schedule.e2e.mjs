@@ -38,13 +38,17 @@ const item = (shikimoriId, name, nextEpisodeAt, episodes, episodesAired, release
 });
 const scheduleItems = [
   item(1, 'Видимый сегодня', at(0), 12, 11, [
-    { source: 'aniliberty', sourceId: 'a1', dubLabel: 'AniLiberty' },
-    { source: 'animevost', sourceId: 'a2', dubLabel: 'Студийная' },
-    { source: 'animelib', sourceId: 'a3', dubLabel: 'Любительская' },
-    { source: 'yummy', sourceId: 'a4', dubLabel: 'Третья озвучка' },
+    { source: 'aniliberty', sourceId: 'a1', dubLabel: 'AniLibria.TV' },
+    { source: 'animevost', sourceId: 'a2', dubLabel: 'Kodik' },
+    { source: 'animelib', sourceId: 'a3', dubLabel: 'Студийная' },
+    { source: 'yummy', sourceId: 'a4', dubLabel: 'Любительская' },
+    { source: 'yummy', sourceId: 'a5', dubLabel: 'Третья озвучка' },
   ]),
   item(2, 'Видимый через шесть дней', at(6), 12, 12, [
-    { source: 'animevost', sourceId: 'b1', dubLabel: 'AnimeVost' },
+    { source: 'animevost', sourceId: 'b1', dubLabel: 'AnimeVost.TV' },
+    { source: 'animelib', sourceId: 'b2', dubLabel: 'CDNVideoHub' },
+    { source: 'yummy', sourceId: 'b3', dubLabel: 'AniDUB' },
+    { source: 'yummy', sourceId: 'b4', dubLabel: 'LostFilm.TV' },
   ]),
   item(3, 'Скрытый вчера', at(-1), 12, 3, []),
   item(4, 'Скрытый ровно через семь дней', at(7, 0), 12, 3, []),
@@ -94,10 +98,13 @@ try {
   check('visible: today and +6 days', text.includes('Видимый сегодня')
     && text.includes('Видимый через шесть дней'));
   check('hidden: yesterday, +7 boundary, +14', !text.includes('Скрытый'));
-  check('no internal names', !/AniLiberty|AnimeVost|AnimeLIB|AnimeGO|YummyAnime/.test(text));
+  check('no internal names or variants',
+    !/AniLiberty|AniLibria|AnimeVost|AnimeLIB|AnimeGO|YummyAnime|Kodik|CDNVideoHub/.test(text));
   check('dubs instead of sources, max two like catalog',
     text.includes('Студийная') && text.includes('Любительская')
     && !text.includes('Третья озвучка'));
+  check('ordinary studios stay visible, including .TV',
+    text.includes('AniDUB') && text.includes('LostFilm.TV'));
   check('next episode within total', text.includes('Серия 12 из 12'));
   check('next episode never above total', !text.includes('Серия 13')
     && text.includes('Следующая серия'));
