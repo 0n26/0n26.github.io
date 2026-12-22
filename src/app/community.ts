@@ -909,6 +909,48 @@ export function mergeMessagePage<T extends { id: string }>(
 }
 
 /**
+ * Ветка комментариев для чтения: новые корни сверху, а каждый ответ —
+ * сразу под своим родителем и по времени внутри ветки. Backend отдаёт
+ * страницу «новые сверху», поэтому без перестановки ответ оказывался
+ * выше родителя. Ответ, чей родитель ещё не подгружен или удалён,
+ * остаётся корнем со своей плашкой адресата; после подгрузки страницы
+ * с родителем ветка собирается заново. Циклы в данных не вешают обход.
+ */
+export function orderCommentThreads<T extends {
+  id: string; replyToId: string | null; createdAt: string | null;
+}>(items: T[]): T[] {
+  const byId = new Map<string, T>();
+  for (const item of items) if (!byId.has(item.id)) byId.set(item.id, item);
+  const children = new Map<string, T[]>();
+  const roots: T[] = [];
+  for (const item of byId.values()) {
+    if (item.replyToId && item.replyToId !== item.id && byId.has(item.replyToId)) {
+      const list = children.get(item.replyToId) ?? [];
+      list.push(item);
+      children.set(item.replyToId, list);
+    } else {
+      roots.push(item);
+    }
+  }
+  const time = (item: T) => item.createdAt ?? '';
+  const byTimeAsc = (a: T, b: T) => time(a).localeCompare(time(b))
+    || a.id.localeCompare(b.id);
+  const byTimeDesc = (a: T, b: T) => byTimeAsc(b, a);
+  const ordered: T[] = [];
+  const visited = new Set<string>();
+  const walk = (item: T) => {
+    if (visited.has(item.id)) return;
+    visited.add(item.id);
+    ordered.push(item);
+    for (const child of (children.get(item.id) ?? []).sort(byTimeAsc)) walk(child);
+  };
+  for (const root of roots.sort(byTimeDesc)) walk(root);
+  // Остаток возможен только при цикле replyToId в битых данных.
+  for (const item of [...byId.values()].sort(byTimeDesc)) walk(item);
+  return ordered;
+}
+
+/**
  * Родитель удалён: ответы на него остаются, адресат помечается deleted
  * (tombstone-плашка), а не исчезает вместе с родителем.
  */

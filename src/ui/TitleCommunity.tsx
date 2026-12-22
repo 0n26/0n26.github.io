@@ -3,7 +3,7 @@
 // странице тайтла. Грузится ленивым чанком, в главный бандл не входит.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, SESSION_EVENT, SESSION_KEY, getSession } from '../app/api';
-import { adjustReviewSummary, canModerateCommunity, communityErrorMessage, createComment, createReview, createReviewReply, deleteComment, deleteReview, deleteReviewReply, fetchComments, fetchReviewReplies, fetchReviews, formatFullDate, formatRelativeTime, markReplyParentDeleted, mergeMessagePage, mergeReviewPage, reviewEmptyState, reviewMatchesFilter, reviewSummaryLabel, toggleReviewHelpful, updateComment, updateReview, updateReviewReply, type CommentInput, type ReplyTo, type Review, type ReviewFilter, type ReviewInput, type ReviewReply, type ReviewSort, type ReviewSummary, type ReviewsData, type TitleComment } from '../app/community';
+import { adjustReviewSummary, canModerateCommunity, communityErrorMessage, createComment, createReview, createReviewReply, deleteComment, deleteReview, deleteReviewReply, fetchComments, fetchReviewReplies, fetchReviews, formatFullDate, formatRelativeTime, markReplyParentDeleted, mergeMessagePage, mergeReviewPage, orderCommentThreads, reviewEmptyState, reviewMatchesFilter, reviewSummaryLabel, toggleReviewHelpful, updateComment, updateReview, updateReviewReply, type CommentInput, type ReplyTo, type Review, type ReviewFilter, type ReviewInput, type ReviewReply, type ReviewSort, type ReviewSummary, type ReviewsData, type TitleComment } from '../app/community';
 import {
   applyCommunitySummaryUpdate, COMMUNITY_SUMMARY_EVENT, fetchCommunitySummary,
   parseCommunitySummaryUpdate, publishCommentsSummary, publishReviewSummary,
@@ -473,7 +473,7 @@ function ReviewThread({ shikimoriId, review, loginHref, onCountDelta, onClose }:
       const existing = items ?? [];
       const known = new Set(existing.map((item) => item.id));
       const firstNew = page.items.find((item) => !known.has(item.id));
-      const merged = mergeMessagePage(existing, page.items);
+      const merged = orderCommentThreads(mergeMessagePage(existing, page.items));
       setItems(merged);
       setNextCursor(page.nextCursor);
       const added = merged.length - existing.length;
@@ -1644,8 +1644,8 @@ export function TitleReviews({ shikimoriId }: { shikimoriId: number }) {
 
 // --- комментарии тайтла ---
 // Строки легче карточек отзывов: разделители вместо рамок, форма скрыта
-// до кнопки, список — существующая сортировка backend (новые сверху),
-// подгрузка курсором без дублей и скачка прокрутки.
+// до кнопки, список — ветками: новые корни сверху, ответы под
+// родителем по времени; подгрузка курсором без дублей.
 
 export function TitleComments({ shikimoriId }: { shikimoriId: number }) {
   const [items, setItems] = useState<TitleComment[] | null>(null);
@@ -1670,7 +1670,7 @@ export function TitleComments({ shikimoriId }: { shikimoriId: number }) {
     try {
       const page = await fetchComments(shikimoriId, null, 20);
       if (seq !== requestSeq.current) return;
-      setItems(page.items);
+      setItems(orderCommentThreads(page.items));
       setNextCursor(page.nextCursor);
     } catch (e) {
       if (seq === requestSeq.current) setError(e);
@@ -1724,7 +1724,7 @@ export function TitleComments({ shikimoriId }: { shikimoriId: number }) {
       const existing = items ?? [];
       const known = new Set(existing.map((item) => item.id));
       const firstNew = page.items.find((item) => !known.has(item.id));
-      const merged = mergeMessagePage(existing, page.items);
+      const merged = orderCommentThreads(mergeMessagePage(existing, page.items));
       setItems(merged);
       setNextCursor(page.nextCursor);
       const added = merged.length - existing.length;
@@ -1753,9 +1753,11 @@ export function TitleComments({ shikimoriId }: { shikimoriId: number }) {
   const addCreated = (created: TitleComment | null) => {
     bumpTotal(1);
     if (created) {
-      // Сортировка списка — новые сверху: созданный комментарий сверху,
-      // ответ тоже (адресат виден плашкой, вложенность один уровень).
-      setItems((prev) => mergeMessagePage([created], prev ?? []));
+      // Новые корни сверху, ответ вставляется в свою ветку под
+      // родителя, а не наверх списка.
+      setItems((prev) => orderCommentThreads(
+        mergeMessagePage([created], prev ?? []),
+      ));
       setStatus(created.replyToId ? 'Ответ опубликован.' : 'Комментарий опубликован.');
       window.setTimeout(() => {
         sectionRef.current?.querySelector<HTMLElement>(

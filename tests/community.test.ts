@@ -10,6 +10,7 @@ import {
   fetchReviews, formatFeedEvent, formatRelativeTime, markReplyParentDeleted,
   parseFeedFilter,
   mergeMessagePage, mergeReportsPage, mergeReviewPage, normalizeComments,
+  orderCommentThreads,
   normalizeCommentsPage, normalizeFeedPage, normalizeReports, normalizeReportsPage,
   normalizeReviewReply, reportIsOwn, reportResolutionLabel, reportTargetLabel,
   normalizeReviewRepliesPage, normalizeReviews, normalizeToggle,
@@ -435,6 +436,28 @@ describe('ответы: адресат, tombstone, страницы без ду�
     expect(page.items[0].replyTo).toBeNull();
     expect(page.nextCursor).toBe('replies-cursor-2');
     expect(normalizeReviewRepliesPage(null)).toEqual({ items: [], nextCursor: null });
+  });
+
+  it('orderCommentThreads: ответ под родителем, корни новые сверху', () => {
+    const row = (id: string, at: string, replyToId: string | null = null) => ({
+      id, replyToId, createdAt: at,
+    });
+    const ordered = orderCommentThreads([
+      row('new-root', '2026-12-22T11:00:00Z'),
+      row('reply', '2026-12-22T10:05:00Z', 'parent'),
+      row('nested', '2026-12-22T10:06:00Z', 'reply'),
+      row('parent', '2026-12-22T10:00:00Z'),
+      row('orphan', '2026-12-22T09:00:00Z', 'deleted-parent'),
+      row('reply', '2026-12-22T10:05:00Z', 'parent'),
+    ]);
+    expect(ordered.map((r) => r.id)).toEqual([
+      'new-root', 'parent', 'reply', 'nested', 'orphan',
+    ]);
+    // Цикл в битых данных не вешает и не теряет строки.
+    expect(orderCommentThreads([
+      row('a', '2026-12-22T10:00:00Z', 'b'),
+      row('b', '2026-12-22T11:00:00Z', 'a'),
+    ]).map((r) => r.id).sort()).toEqual(['a', 'b']);
   });
 
   it('mergeMessagePage без дублей и перестановки, tombstone локально', () => {
