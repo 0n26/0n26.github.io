@@ -1,6 +1,5 @@
-// Release impact (ADR 0025, этап 1 shadow): классификация PR для
-// накопления релизов. Модуль ничего не выпускает и версию не меняет:
-// старая система в scripts/release.mjs действует до switch-over.
+// Release impact (ADR 0025): классификация PR для накопления
+// релизов. Модуль ничего не выпускает и версию не меняет сам.
 
 export const IMPACTS = ['none', 'patch', 'minor', 'major'];
 

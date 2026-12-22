@@ -31,7 +31,7 @@ export function triggerAt(ledger) {
  * null, если поверхность не ответила; quota — число сборок Pages за
  * 30 дней или null, если квота в этом прогоне не проверялась.
  */
-export function assessWatchdog({ ledger, mode, production, beta, mirrorsEqual, quota, now }) {
+export function assessWatchdog({ ledger, mode, production, beta, mirrorsEqual, quota, quotaExpected = false, now }) {
   const reasons = [];
   let level = 'ok';
   const warn = (text) => { reasons.push(text); if (level === 'ok') level = 'warning'; };
@@ -77,6 +77,9 @@ export function assessWatchdog({ ledger, mode, production, beta, mirrorsEqual, q
         'beta могла отстать от main',
       );
     }
+  }
+  if (quotaExpected && typeof quota !== 'number') {
+    warn('Квота сборок Pages не проверена: API деплойментов недоступен токену watchdog');
   }
   if (typeof quota === 'number') {
     if (quota >= QUOTA_ESCALATE) {
@@ -182,7 +185,8 @@ if (import.meta.main) {
     : null;
   const quota = await fetchQuota();
   const assessment = assessWatchdog({
-    ledger, mode, production: cloudflare, beta, mirrorsEqual, quota, now,
+    ledger, mode, production: cloudflare, beta, mirrorsEqual, quota,
+    quotaExpected: process.env.WATCHDOG_QUOTA === '1', now,
   });
   const text = renderWatchdog(assessment, { mode, production: cloudflare, beta });
   console.log(text);

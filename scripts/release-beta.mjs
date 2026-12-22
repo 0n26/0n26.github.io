@@ -2,8 +2,7 @@
 // следующего релиза X.Y.Z-beta.N. Считается в preview-build от базы PR:
 // накопление с последнего production-тега плюс сам PR как следующее
 // изменение. Production-сборка этих данных не получает и подписывается
-// версией релиза, как раньше; старая система выпуска действует до
-// switch-over и здесь не меняется.
+// версией релиза; production обновляет только релизный поезд.
 
 import { execFileSync } from 'node:child_process';
 import { decideAccumulation, recalculateCandidate } from './release-accumulation.mjs';

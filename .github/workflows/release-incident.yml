@@ -266,6 +266,28 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+          sparse-checkout: |
+            scripts/release-mode.mjs
+            release-mode.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 24
+      # Двойной выпуск невозможен: реальный поезд и инцидентный путь
+      # работают только в режиме train. При откате switch-over
+      # (legacy) выпускает старая система, а не обе сразу.
+      - name: Release mode must be train
+        env:
+          ANHUB_RELEASE_MODE: ${{ vars.ANHUB_RELEASE_MODE }}
+        run: |
+          mode=$(node scripts/release-mode.mjs | sed -n 's/Режим выпуска: \([a-z]*\).*/\1/p')
+          [[ "$mode" == "train" ]] || { echo "::error::Режим выпуска $mode: реальный релиз поездом остановлен, действует откат switch-over"; exit 1; }
       - name: Confirm real incident operation
         env:
           CONFIRM: ${{ inputs.confirm }}
