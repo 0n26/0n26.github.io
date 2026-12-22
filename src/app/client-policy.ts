@@ -404,8 +404,21 @@ export interface ClientPolicyAuditEntry {
   createdAt: string | null;
 }
 
+export interface AdminBackendInfo {
+  sha: string | null;
+  apiContract: number | null;
+  supportedApiContracts: number[];
+  window: {
+    production: string | null;
+    previous: string | null;
+    beta: string | null;
+  };
+}
+
 export interface AdminClientVersions {
   generatedAt: string | null;
+  /** Старый backend без блока: все поля честно null/пустые. */
+  backend: AdminBackendInfo;
   policies: ClientPolicy[];
   distribution: ClientVersionAggregate[];
   updateEvents: ClientUpdateEventAggregate[];
@@ -503,8 +516,31 @@ export function normalizeAdminClientVersions(raw: unknown): AdminClientVersions 
       createdAt: nullableString(row.createdAt),
     });
   }
+  const backendRaw = recordOf(value.backend) ?? {};
+  const windowRaw = recordOf(backendRaw.window) ?? {};
+  const backend: AdminBackendInfo = {
+    sha: typeof backendRaw.sha === 'string'
+      && /^[0-9a-f]{7,64}$/i.test(backendRaw.sha)
+      ? backendRaw.sha
+      : null,
+    apiContract: typeof backendRaw.apiContract === 'number'
+      && Number.isInteger(backendRaw.apiContract)
+      ? backendRaw.apiContract
+      : null,
+    supportedApiContracts: (Array.isArray(backendRaw.supportedApiContracts)
+      ? backendRaw.supportedApiContracts
+      : [])
+      .filter((item): item is number =>
+        typeof item === 'number' && Number.isInteger(item) && item >= 0),
+    window: {
+      production: nullableSemver(windowRaw.production),
+      previous: nullableSemver(windowRaw.previous),
+      beta: nullableSemver(windowRaw.beta),
+    },
+  };
   return {
     generatedAt: nullableString(value.generatedAt),
+    backend,
     policies,
     distribution,
     updateEvents,
