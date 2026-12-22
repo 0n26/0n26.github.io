@@ -208,13 +208,13 @@ export function MarketPage() {
               </div>
             ) : (
               <ul className="economy-grid">
-                {visibleGroups.map((group) => {
+                {visibleGroups.map((group, index) => {
                   const cheapest = group.listings[0];
                   const onlyMine = group.listings.every((listing) => listing.mine);
                   return (
                     <li key={group.itemKey} className="economy-card">
                       <ItemPreview kind={group.kind} name={group.name}
-                        rarity={group.rarity} data={group.data} large />
+                        rarity={group.rarity} data={group.data} large priority={index < 4} />
                       <div className="economy-card-body">
                         <h3 className="economy-card-name" title={group.name}>{group.name}</h3>
                         <KindLine kind={group.kind} rarity={group.rarity} />
