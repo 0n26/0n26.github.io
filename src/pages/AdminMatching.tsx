@@ -8,11 +8,14 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { adminErrorMessage } from '../app/admin';
 import { formatDateTime } from '../app/analytics';
 import {
-  MATCH_STATUS_LABELS, fetchMatchQueue, filterMatchPage, matchItemDecided,
+  MATCH_STATUS_LABELS, fetchMatchQueue, matchItemDecided,
   matchQueuePagination, parseShikimoriIdInput, rejectMatch, resolveMatch,
-  seasonGlueLabel, sourceLabel, titleName, typeLabel,
-  type MatchPageSort, type MatchQueueItem, type MatchQueueStatus,
+  titleName, typeLabel,
+  type MatchQueueItem, type MatchQueueStatus,
 } from '../app/catalog';
+import {
+  filterMatchPage, seasonGlueLabel, sourceLabel, type MatchPageSort,
+} from '../app/catalog-admin';
 import { publishAdminBadges } from '../app/admin-badges';
 import { AppSelect } from '../ui/overlays/Select';
 import { ErrorState } from '../ui/States';

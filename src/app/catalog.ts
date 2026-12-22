@@ -334,63 +334,6 @@ export function normalizeMatchQueuePage(raw: unknown): MatchQueuePage {
   };
 }
 
-export type MatchPageSort = 'updated-desc' | 'created-asc' | 'confidence-asc' | 'name';
-
-/**
- * Поиск/фильтр источника/сортировка внутри уже загруженной страницы:
- * backend очереди даёт только status + limit/offset и порядок updatedAt desc,
- * поэтому экран обязан подписывать область «на этой странице».
- */
-export function filterMatchPage(
-  items: readonly MatchQueueItem[],
-  query: string,
-  sourceFilter: string,
-  sort: MatchPageSort,
-): MatchQueueItem[] {
-  const q = query.trim().toLowerCase();
-  const filtered = items.filter((item) => {
-    if (sourceFilter !== 'all' && item.source !== sourceFilter) return false;
-    if (!q) return true;
-    const haystack = [
-      titleName(item.release?.titles),
-      item.release?.titles?.en ?? '',
-      item.release?.titles?.original ?? '',
-      item.source,
-      sourceLabel(item.source),
-      item.sourceId,
-      item.release?.dubLabel ?? '',
-      ...item.candidates.flatMap((c) => [
-        c.russian ?? '', c.name ?? '', String(c.shikimoriId),
-      ]),
-    ].join(' ').toLowerCase();
-    return haystack.includes(q);
-  });
-  const time = (value: string | null) => {
-    const parsed = value ? Date.parse(value) : NaN;
-    return Number.isFinite(parsed) ? parsed : null;
-  };
-  const bestScore = (item: MatchQueueItem) => item.candidates.length > 0
-    ? Math.max(...item.candidates.map((c) => c.score)) : null;
-  return [...filtered].sort((a, b) => {
-    if (sort === 'name') {
-      return titleName(a.release?.titles).localeCompare(titleName(b.release?.titles), 'ru');
-    }
-    if (sort === 'confidence-asc') {
-      const va = bestScore(a); const vb = bestScore(b);
-      if (va === null && vb === null) return 0;
-      if (va === null) return 1;
-      if (vb === null) return -1;
-      return va - vb;
-    }
-    const va = time(sort === 'created-asc' ? a.createdAt : a.updatedAt);
-    const vb = time(sort === 'created-asc' ? b.createdAt : b.updatedAt);
-    if (va === null && vb === null) return 0;
-    if (va === null) return 1;
-    if (vb === null) return -1;
-    return sort === 'created-asc' ? va - vb : vb - va;
-  });
-}
-
 export interface MatchResolveResult {
   ok: boolean;
   status: string;
@@ -726,22 +669,14 @@ export function rejectMatch(source: string, sourceId: string): Promise<unknown> 
 
 // --- подписи для экранов ---
 
-export const SOURCE_LABELS: Record<string, string> = {
-  aniliberty: 'AniLiberty',
-  animevost: 'AnimeVost',
-  animelib: 'AnimeLIB',
-  animego: 'AnimeGO',
-  yummy: 'YummyAnime',
-};
-
-export function sourceLabel(source: string): string {
-  return SOURCE_LABELS[source] ?? source;
-}
-
 /**
  * Озвучки для карточек участников: без пустых, без дублей и без внутренних
- * названий (подписи и id из SOURCE_LABELS выше). Одна фильтрация на
- * каталог и расписание.
+ * названий. Одна фильтрация на каталог и расписание. Внутреннее название
+ * узнаётся целиком после снятия разделителей: известные написания
+ * источников и провайдеров (включая прежнее AniLibria и кириллицу) с
+ * доменными и служебными суффиксами вида .TV, .top, Team, Dub. Обычная
+ * студия, где такое слово лишь часть другого названия, не скрывается:
+ * совпадение обязано покрывать всю подпись.
  */
 export function visibleDubLabels(
   releases: readonly { dubLabel: string | null }[],
@@ -751,8 +686,8 @@ export function visibleDubLabels(
     const dub = dubLabel?.trim().replace(/\s+/g, ' ') ?? '';
     const key = dub.toLowerCase();
     if (!dub || seen.has(key)
-      || /^(aniliberty|anime(vost|lib|go)|yummy(anime)?)$/
-        .test(key.replace(/[^a-z0-9]/g, ''))) return [];
+      || /^(?:www|studio|team)?(?:ani(?:lib(?:erty|ria|erti)|me(?:vost|lib|go))|yummy(?:anime)?|yani|kodik|(?:cdn)?videohub|sibnet|анили(?:брия|берти)|аниме(?:вост|либ|го)|ямми(?:аниме)?|кодик|сибнет)(?:tv|тв|online|онлайн|club|top|org|me|ru|info|com|site|xyz|team|studio|player|dub|voice|озвучка|\d)*$/
+        .test(key.replace(/[^a-zа-яё0-9]/g, ''))) return [];
     seen.add(key);
     return [dub];
   });
@@ -820,10 +755,3 @@ export function titleSources(title: CanonicalTitle): string[] {
   return [...order.filter((s) => present.has(s)), ...[...present].filter((s) => !order.includes(s))];
 }
 
-/** Подпись склейки в очереди: что это и какое ручное решение принято. */
-export function seasonGlueLabel(item: Pick<MatchQueueItem, 'seasonGlue' | 'glueKind'>): string | null {
-  if (!item.seasonGlue) return null;
-  return item.glueKind === 'collection'
-    ? 'Коллекция фильмов: одной карточки нет, релиз отклоняется'
-    : 'Склейка сезонов: связывать с первой частью вручную';
-}
