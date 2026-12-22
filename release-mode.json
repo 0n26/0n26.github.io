@@ -1,0 +1,9 @@
+{
+  "mode": "train",
+  "cutover": {
+    "baseTag": "v2.28.3",
+    "baseSha": "ea07bc79ddab3f2fa0f2a000008d7dbc3523c84c",
+    "switchedAt": "2026-12-22"
+  },
+  "rollbackVariable": "ANHUB_RELEASE_MODE"
+}
