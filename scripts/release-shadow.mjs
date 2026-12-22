@@ -15,13 +15,18 @@ export function changeFromCommit({ sha, subject, body = '', date }) {
   const title = pr?.[1] ?? subject;
   if (title === syncTitle) return null;
   const trailer = parseImpactTrailer(body);
-  const resolved = trailer ?? resolveImpact(title, body);
+  // Backport hotfix уже выпущен своим patch: в порог накопления и
+  // changelog следующего релиза он не входит второй раз (0N2-291).
+  const backport = /^Hotfix-Backport:[ \t]*(v\d+\.\d+\.\d+)[ \t]*$/m.exec(body)?.[1];
+  const resolved = backport
+    ? { impact: 'none', overrideReason: `backport ${backport} уже выпущен hotfix` }
+    : trailer ?? resolveImpact(title, body);
   return {
     sha,
     number: pr ? Number(pr[2]) : null,
     title,
     impact: resolved.impact,
-    impactSource: trailer ? 'trailer' : 'pr',
+    impactSource: backport ? 'backport' : trailer ? 'trailer' : 'pr',
     overrideReason: resolved.overrideReason ?? null,
     mergedAt: date,
   };

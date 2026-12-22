@@ -32,8 +32,13 @@ export function assertSha(sha, name = 'SHA') {
  * snapshot и тот же idempotencyKey — повторный триггер того же
  * накопления не плодит второй релиз.
  */
-export function freezeAccumulation({ baseTag, frozenSha, changes, now, stageReady = false, reservedVersions = [] }) {
+export function freezeAccumulation({ baseTag, frozenSha, changes, now, stageReady = false, reservedVersions = [], pendingBackports = [] }) {
   assertSha(frozenSha, 'frozen SHA');
+  if (pendingBackports.length) {
+    throw new Error(
+      `Заморозка обычного релиза заблокирована: нет backport в main для ${pendingBackports.join(', ')}.`,
+    );
+  }
   if (!/^v\d+\.\d+\.\d+$/.test(baseTag ?? '')) {
     throw new Error(`Некорректный базовый тег: ${baseTag}`);
   }

@@ -87,6 +87,8 @@ jobs:
           # Замораживается только коммит main: набор обязан быть тем
           # кодом, что проверялся на beta, а не чужим деревом.
           git merge-base --is-ancestor "$sha" origin/main
+          # Backport hotfix блокирует обычный релиз до попадания в main.
+          node scripts/release-incident.mjs check-backport --ref origin/main
           args=(freeze --sha "$sha" --ledger)
           [[ -n "$INPUT_BASE_TAG" ]] && args+=(--base-tag "$INPUT_BASE_TAG")
           [[ "$INPUT_STAGE_READY" == "true" ]] && args+=(--stage-ready)

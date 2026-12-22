@@ -92,3 +92,50 @@ describe('резерв номера hotfix и пересчёт кандидат�
     expect(frozen.candidateExplanation).toContain('занят');
   });
 });
+
+import {
+  assertOrdinaryReleaseAllowed, parseBackportTrailer, pendingBackports,
+} from '../scripts/release-incident.mjs';
+import { changeFromCommit } from '../scripts/release-shadow.mjs';
+import { impactOf, releaseEntry } from '../scripts/release.mjs';
+
+describe('backport блокирует следующий обычный релиз', () => {
+  it('pending до трейлера в main, после трейлера свободно', () => {
+    expect(parseBackportTrailer('текст\n\nHotfix-Backport: v2.28.4\n')).toBe('v2.28.4');
+    const pending = pendingBackports({
+      hotfixVersions: ['2.28.4'], mainBodies: ['обычный коммит'],
+    });
+    expect(pending).toEqual(['v2.28.4']);
+    expect(() => assertOrdinaryReleaseAllowed(pending)).toThrow(/заблокирован/);
+    expect(() => freezeAccumulation({
+      baseTag: 'v2.28.4', frozenSha: sha(9),
+      changes: [{ sha: sha(1), title: 'fix(site): x', impact: 'patch', mergedAt: now }],
+      now, stageReady: true, pendingBackports: pending,
+    })).toThrow(/backport/);
+    expect(pendingBackports({
+      hotfixVersions: ['v2.28.4'],
+      mainBodies: ['backport\n\nHotfix-Backport: v2.28.4'],
+    })).toEqual([]);
+    expect(assertOrdinaryReleaseAllowed([])).toBe(true);
+  });
+
+  it('backport не считается в порог и не дублируется в changelog', () => {
+    const body = '## Изменения\n\nСрочное исправление\n\nHotfix-Backport: v2.28.4\nRelease-Impact: none';
+    const change = changeFromCommit({
+      sha: sha(3), subject: 'fix(site): срочное исправление (#591)',
+      body, date: now,
+    });
+    expect(change.impact).toBe('none');
+    expect(change.impactSource).toBe('backport');
+    expect(impactOf('fix(site): срочное исправление', body)).toBe('none');
+    const entry = releaseEntry('0n26/0n26.github.io', '2.28.4', '2.28.5', now, [
+      { title: 'fix(site): срочное исправление', body, number: 591, sha: sha(3) },
+      {
+        title: 'fix(site): другое', number: 592, sha: sha(4),
+        body: '## Изменения\n\nДругое исправление',
+      },
+    ]);
+    expect(entry).toContain('Другое исправление');
+    expect(entry).not.toContain('Срочное исправление');
+  });
+});
