@@ -684,7 +684,7 @@ export function PwaUpdatePrompt() {
             aria-valuemax={100}
             aria-valuenow={Math.round(progressValue * 100)}
           >
-            <span style={{ width: `${Math.round(progressValue * 100)}%` }} />
+            <span style={{ transform: `scaleX(${progressValue})` }} />
           </div>
         ) : null}
         {forceError ? <p className="error" role="alert">{forceError}</p> : null}
@@ -850,7 +850,7 @@ export function PwaUpdatePrompt() {
             aria-valuemax={100}
             aria-valuenow={Math.round(progress * 100)}
           >
-            <span style={{ width: `${Math.round(progress * 100)}%` }} />
+            <span style={{ transform: `scaleX(${progress})` }} />
           </div>
         ) : null}
       </div>

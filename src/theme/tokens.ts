@@ -17,3 +17,15 @@ export const dark = {
 export type TokenName = keyof typeof light;
 export const radii = { sm: '8px', md: '12px', lg: '16px', pill: '999px' } as const;
 export const containerMax = '1200px';
+/**
+ * Единый ритм движения контура: hover и мелкие состояния — 160 мс,
+ * переходы поверхностей (drawer, шит фильтров, меню плеера) — 180 мс,
+ * одна кривая. CSS-зеркало — --motion-* в styles.css, Chakra durations
+ * и easings в system.ts, длительности скина плеера — --media-duration*
+ * там же; значения менять только вместе.
+ */
+export const motion = {
+  fast: '160ms',
+  base: '180ms',
+  ease: 'cubic-bezier(.22, 1, .36, 1)',
+} as const;

@@ -46,21 +46,14 @@ import type {
 
 export type { Count };
 
-export { adminHomePath, normalizeRole, type Role } from './admin-home';
+export {
+  adminHomePath, normalizeRole, type Role,
+} from './admin-home';
+export { ROLE_LABELS, roleLabel } from './role-labels';
 import { normalizeRole, type Role } from './admin-home';
+import { roleLabel } from './role-labels';
 
 export const ROLES: readonly Role[] = ['developer', 'admin', 'moderator', 'member'];
-
-export const ROLE_LABELS: Record<Role, string> = {
-  developer: 'Разработчик',
-  admin: 'Администратор',
-  moderator: 'Модератор',
-  member: 'Участник',
-};
-
-export function roleLabel(role: unknown): string {
-  return ROLE_LABELS[normalizeRole(role)];
-}
 
 // --- разделы и матрица видимости ---
 

@@ -7,17 +7,18 @@
 // data у предметов (imageUrl фона, style рамки) и форма profile-эндпоинта
 // могут отличаться деталями — UI не должен падать от лишнего/отсутствующего.
 
-import { ApiError, apiRequest, getSession } from './api';
+import { ApiError, apiRequest } from './api';
 import {
-  CARD_DROP_EVENT, RARITY_LABELS, emitEconomyChange, formatPoints,
-  type DroppedCard, type Rarity,
+  RARITY_LABELS, emitEconomyChange, formatPoints, type Rarity,
 } from './economy-header';
 
 export {
-  CARD_DROP_EVENT, ECONOMY_EVENT, RARITY_LABELS, emitEconomyChange,
-  fetchEconomyMe, formatPoints, rarityLabel,
+  CARD_DROP_EVENT, ECONOMY_EVENT, RARITY_LABELS,
+  emitEconomyChange, fetchEconomyMe, formatPoints, rarityLabel,
   type DroppedCard, type EconomyMe, type Rarity,
 } from './economy-header';
+export { SHOP_ITEM_LABELS, shopItemLabel } from './shop-labels';
+export { maybeDropCheck } from './drop-check';
 
 export type ItemKind = 'background' | 'frame' | 'showcase_slot' | 'badge' | 'card_pack';
 export interface ShopItem {
@@ -143,38 +144,6 @@ export const KIND_LABELS: Record<string, string> = {
 
 export function kindLabel(kind: string): string {
   return KIND_LABELS[kind] ?? kind;
-}
-
-/**
- * Подписи товаров магазина по внутреннему id: лента и журнал получают только
- * код вида shop:<itemId>, названия товара в событии нет. Набор карточек в
- * ленте называется именно так, хотя товар в магазине — «Пак карточек».
- * Неизвестный id подписи не имеет: вызывающий показывает общую фразу,
- * внутренний код участнику не показываем.
- */
-export const SHOP_ITEM_LABELS: Record<string, string> = {
-  'card-pack': 'Набор карточек',
-  'bg-frieren': 'Фон: Фрирен',
-  'bg-jujutsu': 'Фон: Магическая битва',
-  'bg-titan': 'Фон: Атака титанов',
-  'bg-fma': 'Фон: Стальной алхимик',
-  'bg-steins': 'Фон: Врата Штейна',
-  'bg-demon-slayer': 'Фон: Клинок, рассекающий демонов',
-  'bg-death-note': 'Фон: Тетрадь смерти',
-  'bg-one-piece': 'Фон: Ван-Пис',
-  'frame-neon': 'Рамка: неон',
-  'frame-sakura': 'Рамка: сакура',
-  'frame-gold': 'Рамка: золото',
-  'frame-void': 'Рамка: пустота',
-  'showcase-slot': 'Слот витрины',
-  'badge-pioneer': 'Значок: первопроходец',
-  'badge-marathon': 'Значок: марафонец',
-  'badge-collector': 'Значок: коллекционер',
-};
-
-export function shopItemLabel(itemId: string | null | undefined): string | null {
-  if (!itemId) return null;
-  return SHOP_ITEM_LABELS[itemId.trim().toLowerCase()] ?? null;
 }
 
 export function rarityClass(rarity: Rarity): string {
@@ -600,43 +569,6 @@ export async function fetchProfileEconomy(userId: string): Promise<ProfileEconom
     { auth: true },
   );
   return normalizeProfileEconomy(data);
-}
-
-// --- дроп карточки при просмотре ---
-
-/**
- * Одна проверка на пару тайтл+серия за сессию страницы: сохранение позиции
- * идёт каждые несколько секунд, спамить drop-check нельзя. Ошибки молча —
- * просмотр важнее карточки. При дропе — событие для тоста в App.
- */
-const dropChecked = new Set<string>();
-
-export function maybeDropCheck(animeId: number, episode: number): void {
-  if (!getSession() || !Number.isSafeInteger(animeId) || animeId <= 0
-    || !Number.isSafeInteger(episode) || episode <= 0) return;
-  const key = `${animeId}:${episode}`;
-  if (dropChecked.has(key)) return;
-  dropChecked.add(key);
-  void (async () => {
-    try {
-      const data = asRecord(await apiRequest('/api/economy/cards/drop-check', {
-        method: 'POST', auth: true, body: { animeId, episode },
-      }));
-      if (data.dropped !== true) return;
-      const rawCard = asRecord(data.card);
-      const card: DroppedCard = {
-        animeId: typeof rawCard.animeId === 'number' ? rawCard.animeId : animeId,
-        cardNo: typeof rawCard.cardNo === 'number' ? rawCard.cardNo : null,
-        name: asString(rawCard.name, 'Карточка'),
-        rarity: asString(rawCard.rarity, 'common'),
-      };
-      emitEconomyChange();
-      window.dispatchEvent(new CustomEvent<DroppedCard>(CARD_DROP_EVENT, { detail: card }));
-    } catch {
-      // Молча: нет backend/сессии/сети — просто нет карточки в этот раз.
-      // Ключ не сбрасываем: повтор на каждом сохранении позиции — спам.
-    }
-  })();
 }
 
 /** Честный текст ошибки экономики по статусу контракта. */

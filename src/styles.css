@@ -1,5 +1,10 @@
 /* AnHub этап 1: токены Figma, шаг отступов 4, радиусы 8/12/16/pill, контейнер 1200. */
 :root {
+  /* Единый ритм движения: hover 160 мс, поверхности 180 мс, одна кривая.
+     Зеркало motion в src/theme/tokens.ts, менять только вместе. */
+  --motion-fast: 160ms;
+  --motion-base: 180ms;
+  --motion-ease: cubic-bezier(.22, 1, .36, 1);
   color-scheme: light;
   --bg: #FAFAF8; --surface: #FFFFFF; --surface-muted: #F1F1EC; --text: #17171C;
   --text-muted: #55555F; --border: #E3E3DC; --border-strong: #8A8A82; --accent: #5B4BD6; --accent-hover: #4A3BC2;
@@ -50,6 +55,27 @@ body {
 a { color: var(--accent); }
 a:hover { color: var(--accent-hover); }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+/* Hover и состояния контура (каталог, тайтл, плеер, оболочка) в одном
+   ритме, а не мгновенно и не каждый со своей длительностью. Только
+   paint-свойства и transform: layout не анимируем. */
+a, .btn, .nav-link, .overlay-item, .drawer-nav a, .input, .select-trigger,
+.badge-link, .chip, .episode-btn, .continue-card, .schedule-row,
+.title-card .poster, .title-quick-link, .title-description-toggle,
+.title-quick-retry, .character-card, .character-seiyu-link,
+.message-action, .community-text-toggle, .message-composer,
+.player-skip-button, .player-notice-badge, .player-menu-button,
+.player-episode-nav, .header-balance, .economy-nav-link,
+.economy-filter-btn, .admin-nav-link, .admin-sort-btn,
+.steam-rail-friend, .steam-favorite-poster, .steam-favorite-name,
+.steam-friend, .steam-friend-name, .steam-tab, .steam-favorite-option,
+.steam-editor-slot-summary {
+  transition:
+    background-color var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease),
+    border-color var(--motion-fast) var(--motion-ease),
+    opacity var(--motion-fast) var(--motion-ease),
+    transform var(--motion-fast) var(--motion-ease);
+}
 .container { max-width: 1200px; margin: 0 auto; padding-left: 16px; padding-right: 16px; }
 .page { padding-top: 32px; padding-bottom: 64px; min-height: 60vh; }
 .muted { color: var(--text-muted); }
@@ -210,14 +236,19 @@ a:hover { color: var(--accent-hover); }
   .page { padding-top: 24px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  /* Длительность почти ноль сохраняет animationend у оверлеев, а одна
+     итерация гасит бесконечные пульсы скелетонов и индикаторов. */
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0s !important;
+    transition-duration: .01ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 .toolbar > .field:not(.grow) { flex: 0 1 280px; }
-@media (max-width: 1100px) {
-  .player-episodes-count { display: none; }
-  .player-menu-button-label { max-width: 90px; }
-}
 @media (max-width: 640px) { .toolbar > .field:not(.grow) { flex: 1 1 100%; } }
 
 /* Этап 2: сессия, профиль, приглашения (те же токены) */
@@ -274,18 +305,24 @@ a:hover { color: var(--accent-hover); }
 .catalog-cache-status[data-state="checking"] .catalog-cache-dot,
 .catalog-cache-status[data-state="updating"] .catalog-cache-dot,
 .catalog-cache-status[data-state="loading"] .catalog-cache-dot {
-  background: var(--accent); animation: catalog-cache-pulse 1.2s ease-in-out infinite;
+  background: var(--accent);
 }
 .catalog-cache-status[data-state="offline"] .catalog-cache-dot,
 .catalog-cache-status[data-state="stale"] .catalog-cache-dot,
 .catalog-cache-status[data-state="fallback"] .catalog-cache-dot { background: var(--danger); }
-@keyframes catalog-cache-pulse { 50% { opacity: .35; } }
+/* Один пульс загрузки на весь контур и только без reduced motion:
+   бесконечная анимация при reduce не запускается вовсе. */
+@keyframes pulse-opacity { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: no-preference) {
+  .catalog-cache-status[data-state="checking"] .catalog-cache-dot,
+  .catalog-cache-status[data-state="updating"] .catalog-cache-dot,
+  .catalog-cache-status[data-state="loading"] .catalog-cache-dot,
+  .title-quick-count.is-skeleton {
+    animation: pulse-opacity 1.2s ease-in-out infinite;
+  }
+}
 .catalog-toolbar { align-items: flex-end; }
 .catalog-toolbar > .field:not(.grow) { flex: 0 1 200px; }
-@media (max-width: 1100px) {
-  .player-episodes-count { display: none; }
-  .player-menu-button-label { max-width: 90px; }
-}
 @media (max-width: 640px) {
   .catalog-toolbar > .field { flex: 1 1 100%; min-width: 0; }
 }
@@ -368,10 +405,6 @@ a:hover { color: var(--accent-hover); }
 .schedule-poster { width: 56px; aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden; flex: none; display: block; }
 .schedule-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .schedule-name { font-weight: 650; line-height: 1.35; }
-@media (max-width: 1100px) {
-  .player-episodes-count { display: none; }
-  .player-menu-button-label { max-width: 90px; }
-}
 @media (max-width: 640px) { .schedule-list { grid-template-columns: 1fr; } }
 
 /* Одиночные текстовые ссылки тайтла («← Каталог», Shikimori): цель ≥44px. */
@@ -524,11 +557,6 @@ a:hover { color: var(--accent-hover); }
 }
 .title-quick-count.is-skeleton {
   min-height: 28px; background: var(--border);
-  animation: title-quick-pulse 1.2s ease-in-out infinite;
-}
-@keyframes title-quick-pulse { 50% { opacity: .45; } }
-@media (prefers-reduced-motion: reduce) {
-  .title-quick-count.is-skeleton { animation: none; }
 }
 .title-quick-error {
   display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px;
@@ -605,10 +633,6 @@ a:hover { color: var(--accent-hover); }
 .episode-btn:hover { border-color: var(--accent); }
 .episode-btn.active { background: var(--accent); color: var(--on-accent); border-color: transparent; }
 .episode-nav { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
-@media (max-width: 1100px) {
-  .player-episodes-count { display: none; }
-  .player-menu-button-label { max-width: 90px; }
-}
 .player-block { max-width: 960px; }
 .player-frame {
   /* Высота нижнего контрольного бара с отступом: слои поверх видео
@@ -640,7 +664,32 @@ a:hover { color: var(--accent-hover); }
   --media-controls-before-start: visible;
   --media-focus-ring-color: var(--accent);
   --media-font-family: 'Inter Variable', Inter, system-ui, sans-serif;
+  /* Длительности скина в ритме контура: hover/быстрые состояния 160 мс,
+     меню, диалоги и контролы 180 мс. Reduced motion скин гасит сам
+     теми же переменными, наши значения его не перекрывают. */
+  --media-duration-fast: var(--motion-fast);
+  --media-duration: var(--motion-fast);
+  --media-duration-slider: var(--motion-fast);
+  --media-duration-slow: var(--motion-base);
+  --media-duration-slower: var(--motion-base);
+  --media-duration-controls: var(--motion-base);
+  --media-duration-dialog: var(--motion-base);
+  --media-duration-indicator: var(--motion-base);
+  --media-duration-menu: var(--motion-base);
   width: 100%; height: 100%;
+}
+@media (prefers-reduced-motion: reduce) {
+  .player-skin {
+    --media-duration-fast: .01ms;
+    --media-duration: .01ms;
+    --media-duration-slider: 0s;
+    --media-duration-slow: .01ms;
+    --media-duration-slower: .01ms;
+    --media-duration-controls: .01ms;
+    --media-duration-dialog: .01ms;
+    --media-duration-indicator: .01ms;
+    --media-duration-menu: 0s;
+  }
 }
 .player-video { cursor: pointer; }
 /* Заставка до первого старта: случайный кадр аниме поверх Poster, под
@@ -655,7 +704,11 @@ a:hover { color: var(--accent-hover); }
   position: absolute; inset: 0; width: 100%; height: 100%;
   object-fit: cover; object-position: center; display: block;
 }
-.player-splash-img-current { animation: player-splash-fade .8s ease both; }
+@media (prefers-reduced-motion: no-preference) {
+  .player-splash-img-current {
+    animation: player-splash-fade .8s var(--motion-ease) both;
+  }
+}
 @keyframes player-splash-fade {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -667,9 +720,6 @@ a:hover { color: var(--accent-hover); }
     rgba(10, 10, 16, .38), transparent 28%,
     transparent 68%, rgba(10, 10, 16, .45)
   );
-}
-@media (prefers-reduced-motion: reduce) {
-  .player-splash-img-current { animation: none; }
 }
 /* Спиннер буферизации не должен перехватывать клики по оверлеям плеера. */
 .player-skin .media-buffering-indicator-spinner-icon { pointer-events: none; }
@@ -936,10 +986,6 @@ a:hover { color: var(--accent-hover); }
 }
 .match-pagination .btn { min-width: 44px; justify-content: center; }
 .match-pagination .btn[aria-current="page"] { font-weight: 700; }
-@media (max-width: 1100px) {
-  .player-episodes-count { display: none; }
-  .player-menu-button-label { max-width: 90px; }
-}
 @media (max-width: 640px) {
   .catalog-toolbar > .field:not(.grow), .catalog-toolbar > .field.grow { flex: 1 1 100%; min-width: 0; }
   .header-inner { gap: 8px; }
@@ -969,7 +1015,6 @@ a:hover { color: var(--accent-hover); }
   color: var(--text-muted); text-decoration: none; font-weight: 650; font-size: 15px;
   padding: 8px 14px; border-radius: 8px; min-height: 44px;
   display: inline-flex; align-items: center; gap: 8px;
-  transition: background-color 160ms cubic-bezier(.22, 1, .36, 1), color 160ms cubic-bezier(.22, 1, .36, 1);
 }
 .admin-nav-link:hover { color: var(--text); background: var(--surface-muted); }
 .admin-nav-link.active { color: var(--on-accent); background: var(--accent); }
@@ -998,9 +1043,6 @@ a:hover { color: var(--accent-hover); }
 .admin-notice { border-color: var(--success); }
 .admin-matching-toolbar { align-items: flex-end; margin-top: 8px; }
 .admin-matching-toolbar > .field { flex: 0 1 280px; }
-.admin-page .btn {
-  transition: background-color 160ms cubic-bezier(.22, 1, .36, 1), color 160ms cubic-bezier(.22, 1, .36, 1), border-color 160ms cubic-bezier(.22, 1, .36, 1);
-}
 .admin-loading .muted { margin: 0 0 12px; }
 .admin-skeleton { display: grid; gap: 10px; }
 .admin-skeleton span {
@@ -1008,11 +1050,7 @@ a:hover { color: var(--accent-hover); }
   border: 1px solid var(--border); background: var(--surface-muted);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .admin-skeleton span { animation: admin-skeleton-pulse 1.2s ease-in-out infinite; }
-  @keyframes admin-skeleton-pulse { 50% { opacity: .55; } }
-}
-@media (prefers-reduced-motion: reduce) {
-  .admin-page .btn, .admin-nav-link, .admin-sort-btn { transition: none; }
+  .admin-skeleton span { animation: pulse-opacity 1.2s ease-in-out infinite; }
 }
 
 .analytics-grid { display: grid; grid-template-columns: 1fr; gap: 14px; }
@@ -1085,7 +1123,6 @@ a:hover { color: var(--accent-hover); }
 .admin-sort-btn {
   font: inherit; color: inherit; background: none; border: 0; cursor: pointer;
   min-height: 44px; padding: 6px 2px; display: inline-flex; align-items: center;
-  transition: color 160ms cubic-bezier(.22, 1, .36, 1);
 }
 .admin-sort-btn:hover { color: var(--text); }
 .admin-sort-btn.active { color: var(--accent); }
@@ -1513,14 +1550,12 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
 }
 .steam-hero .btn-primary {
   background: var(--hero-primary-bg); color: var(--hero-primary-text);
-  transition: background-color 180ms cubic-bezier(.22, 1, .36, 1);
 }
 .steam-hero .btn-primary:hover {
   background: var(--hero-primary-hover); color: var(--hero-primary-text);
 }
 .steam-hero .btn-ghost {
   color: var(--hero-text); border-color: var(--hero-border-strong);
-  transition: background-color 180ms cubic-bezier(.22, 1, .36, 1);
 }
 .steam-hero .btn-ghost:hover { background: var(--hero-surface); }
 .steam-hero .friendship { margin-left: 0; }
@@ -1580,9 +1615,10 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
   background: var(--hero-progress-track); display: block;
 }
 .steam-xp-progress-bar {
-  display: block; height: 100%; border-radius: 999px;
+  display: block; width: 100%; height: 100%; border-radius: 999px;
   background: var(--level-color, var(--accent));
-  transition: width 200ms cubic-bezier(.22, 1, .36, 1);
+  transform-origin: left center;
+  transition: transform var(--motion-base) var(--motion-ease);
 }
 .steam-featured-achievement {
   display: flex; gap: 8px; align-items: center; margin: 16px 0 0;
@@ -1632,12 +1668,8 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
 @media (prefers-reduced-motion: no-preference) {
   .steam-skeleton-avatar, .steam-skeleton-line,
   .steam-skeleton-level, .steam-skeleton-card {
-    animation: steam-skeleton-pulse 1.6s ease-in-out infinite;
+    animation: pulse-opacity 1.6s ease-in-out infinite;
   }
-}
-@keyframes steam-skeleton-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: .55; }
 }
 
 .steam-section-title { font-size: 20px; margin: 32px 0 16px; scroll-margin-top: 80px; }
@@ -1672,7 +1704,6 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
 .steam-rail-friend {
   display: flex; gap: 12px; align-items: center; min-height: 44px;
   padding: 4px; border-radius: 12px; color: var(--text); text-decoration: none;
-  transition: background-color 180ms cubic-bezier(.22, 1, .36, 1);
 }
 .steam-rail-friend:hover { background: var(--surface-muted); }
 .steam-rail-friend-text { display: flex; flex-direction: column; min-width: 0; }
@@ -1715,7 +1746,6 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
 .steam-favorite-poster {
   display: block; aspect-ratio: 2 / 3; border-radius: 12px; overflow: hidden;
   border: 1px solid var(--border);
-  transition: border-color 180ms cubic-bezier(.22, 1, .36, 1);
 }
 .steam-favorite:hover .steam-favorite-poster { border-color: var(--accent); }
 .steam-favorite:hover .steam-favorite-name { color: var(--accent); }
@@ -1723,7 +1753,6 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
   font-weight: 650; font-size: 14px; line-height: 1.35;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
   overflow: hidden;
-  transition: color 180ms cubic-bezier(.22, 1, .36, 1);
 }
 .steam-favorite-meta { line-height: 1.35; }
 /* Достижения: строки-разделители, без вложенных карточек. */
@@ -1792,7 +1821,6 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
   display: flex; flex-direction: column; align-items: center; gap: 8px;
   text-align: center; width: 80px; min-height: 44px; padding: 8px 4px;
   border-radius: 12px; color: var(--text); text-decoration: none; min-width: 0;
-  transition: background-color 180ms cubic-bezier(.22, 1, .36, 1);
 }
 .steam-friend:hover { background: var(--surface-muted); }
 .steam-friend:hover .steam-friend-name { color: var(--accent); }
@@ -1831,8 +1859,6 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
   color: var(--text-muted); cursor: pointer;
   font: inherit; font-weight: 650; font-size: 16px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  transition: background-color 180ms cubic-bezier(.22, 1, .36, 1),
-    color 180ms cubic-bezier(.22, 1, .36, 1);
 }
 .steam-tab:hover { color: var(--text); background: var(--surface-muted); }
 .steam-tab.active { background: var(--accent); color: var(--on-accent); }
@@ -1889,7 +1915,6 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
   border: 1px solid var(--border); border-radius: 12px; padding: 8px 12px;
   background: var(--surface); color: var(--text); cursor: pointer;
   font: inherit; text-align: left; min-width: 0;
-  transition: border-color 180ms cubic-bezier(.22, 1, .36, 1);
 }
 .steam-favorite-option:hover:not(:disabled) { border-color: var(--accent); }
 .steam-favorite-option:disabled { opacity: .55; cursor: not-allowed; }
@@ -1944,8 +1969,6 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
   padding: 8px 14px; border-radius: 999px; border: 1px solid var(--border);
   background: var(--surface); color: var(--text); text-decoration: none;
   font-weight: 700; font-size: 15px;
-  transition: border-color 180ms cubic-bezier(.22, 1, .36, 1),
-    background-color 180ms cubic-bezier(.22, 1, .36, 1);
 }
 .header-balance:hover { border-color: var(--accent); background: var(--surface-muted); color: var(--text); }
 @media (max-width: 640px) {
@@ -2174,8 +2197,10 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
   background: var(--surface-muted); margin-top: 6px;
 }
 .pwa-update-progress span {
-  display: block; height: 100%; border-radius: 999px;
-  background: var(--accent); transition: width 200ms ease;
+  display: block; width: 100%; height: 100%; border-radius: 999px;
+  background: var(--accent);
+  transform-origin: left center;
+  transition: transform var(--motion-base) var(--motion-ease);
 }
 @media (max-width: 640px) {
   .pwa-update-prompt {
@@ -2273,9 +2298,6 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
   .pwa-force-card { border-radius: 18px; padding: 20px; }
   .pwa-force-defs > div { grid-template-columns: 1fr; gap: 2px; }
   .pwa-force-actions .btn { flex-basis: 100%; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .pwa-update-progress span { transition: none; }
 }
 
 @media (max-width: 640px) {
@@ -2757,8 +2779,6 @@ a.community-actor:hover .community-actor-name { color: var(--accent); }
   background: var(--surface); color: var(--text);
   border: 1px solid var(--border); border-radius: 16px;
   font: inherit;
-  transition: border-color 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 button.character-card:hover { border-color: var(--accent); transform: translateY(-2px); }
 .character-poster { display: block; width: 100%; border-radius: 12px; margin-bottom: 8px; }
@@ -2948,9 +2968,6 @@ button.character-card:hover { border-color: var(--accent); transform: translateY
   .pwa-install-actions .btn, .pwa-settings-actions .btn { flex: 1 1 auto; }
   .pwa-settings-defs { grid-template-columns: 1fr; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .pwa-update-progress span { transition: none; }
-}
 
 /* Каталог: плотный тулбар и карточки равной высоты. На десктопе фильтры
    стоят в одной строке с поиском и сортировкой; на телефоне тот же блок
@@ -3006,11 +3023,14 @@ button.character-card:hover { border-color: var(--accent); transform: translateY
   padding: 8px 10px; font-size: 14px; line-height: 1.4; font-weight: 600;
   box-shadow: 0 12px 32px rgba(0, 0, 0, .22);
   opacity: 0; visibility: hidden; pointer-events: none;
-  transition: opacity 140ms ease, visibility 0s 140ms;
+  transition:
+    opacity var(--motion-fast) var(--motion-ease),
+    visibility 0s var(--motion-fast);
 }
-.title-card:hover .title-card-name.is-truncated::after,
+.title-card:hover .title-card-name-wrap.is-truncated::after,
 .title-card:focus-visible .title-card-name-wrap.is-truncated::after {
-  opacity: 1; visibility: visible; transition: opacity 140ms ease;
+  opacity: 1; visibility: visible;
+  transition: opacity var(--motion-fast) var(--motion-ease);
 }
 @media (max-width: 820px) {
   .poster-grid { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 16px; }
@@ -3060,11 +3080,13 @@ button.character-card:hover { border-color: var(--accent); transform: translateY
     padding: 12px 16px calc(16px + env(safe-area-inset-bottom));
     box-shadow: 0 -16px 48px rgba(0, 0, 0, .28);
     transform: translateY(105%); visibility: hidden;
-    transition: transform 200ms cubic-bezier(.22, 1, .36, 1), visibility 0s 200ms;
+    transition:
+      transform var(--motion-base) var(--motion-ease),
+      visibility 0s var(--motion-base);
   }
   .catalog-filter-panel.is-open {
     transform: translateY(0); visibility: visible;
-    transition: transform 200ms cubic-bezier(.22, 1, .36, 1);
+    transition: transform var(--motion-base) var(--motion-ease);
   }
   .catalog-toolbar .catalog-filter-panel .field { flex: none; width: 100%; min-width: 0; }
   .catalog-sheet-head {

@@ -8,7 +8,7 @@ import {
   communityErrorMessage, createReport,
   type CommunityActor, type ReportTargetType,
 } from '../app/community';
-import { MemberAvatar } from './Social';
+import { MemberAvatar } from './MemberAvatar';
 
 export function ActorLink({ actor, size = 40 }: { actor: CommunityActor; size?: number }) {
   const avatar = (
