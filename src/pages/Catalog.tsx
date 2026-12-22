@@ -29,6 +29,10 @@ import {
   catalogShownLabel, formatCatalogCount,
 } from '../app/catalog-pagination';
 import {
+  FALLBACK_GENRES, fallbackYearItems, parseCatalogYearParam,
+  type CatalogFacets,
+} from '../app/catalog-filter-options';
+import {
   parseCatalogReturnState, withCatalogReturnState, type CatalogReturnState,
 } from '../app/catalog-return';
 import { formatTime, listContinue, type WatchPosition } from '../app/positions';
@@ -54,25 +58,19 @@ const statusItems = [
   { value: 'released', label: 'Вышло' },
   { value: 'anons', label: 'Анонс' },
 ];
-const GENRES = [
-  'Экшен', 'Приключения', 'Комедия', 'Драма', 'Фэнтези', 'Романтика',
-  'Фантастика', 'Повседневность', 'Мистика', 'Триллер', 'Ужасы', 'Детектив',
-  'Психология', 'Спорт', 'Музыка', 'Школа', 'Военное', 'История', 'Меха',
-  'Вампиры', 'Демоны', 'Магия', 'Боевые искусства', 'Самураи', 'Космос',
-  'Игры', 'Пародия', 'Сёнен', 'Сёдзё', 'Сэйнэн', 'Дзёсэй',
+// До загрузки снимка панель показывает запасной список без счётчиков;
+// со снимком жанры и годы берутся из фактического каталога (catalog-facets.ts).
+const allItem = (label: string, total?: number) => ({
+  value: ALL,
+  label: total === undefined ? label : `${label} (${formatCatalogCount(total)})`,
+});
+const withSelected = (items: { value: string; label: string }[], value: string) =>
+  (items.some((i) => i.value === value) ? items : [...items, { value, label: value }]);
+const fallbackGenreItems = [
+  allItem('Любой жанр'),
+  ...FALLBACK_GENRES.map((g) => ({ value: g, label: g })),
 ];
-const genreItems = [
-  { value: ALL, label: 'Любой жанр' },
-  ...GENRES.map((g) => ({ value: g, label: g })),
-];
-const currentYear = new Date().getFullYear();
-const yearItems = [
-  { value: ALL, label: 'Любой год' },
-  ...Array.from({ length: currentYear - 1979 }, (_, i) => {
-    const year = String(currentYear - i);
-    return { value: year, label: year };
-  }),
-];
+const fallbackYears = [allItem('Любой год'), ...fallbackYearItems()];
 
 interface FilterState {
   q: string;
@@ -95,7 +93,9 @@ function initialFilters(): FilterState {
     status: pick('status', statusItems),
     // Жанр из ссылки с тайтла принимаем как есть, даже если его нет в списке.
     genre: params.get('genre') || ALL,
-    year: pick('year', yearItems),
+    // Год раньше 1980 из ссылки принимается, если он в разумном диапазоне:
+    // классика достижима фильтром и до загрузки снимка.
+    year: parseCatalogYearParam(params.get('year')) ?? ALL,
     sort: parseCatalogSort(params.get('sort')),
   };
 }
@@ -205,6 +205,7 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
   const [searchInput, setSearchInput] = useState(filters.q);
   const [phase, setPhase] = useState<Phase>('init');
   const [snapshot, setSnapshot] = useState<CatalogSnapshotData | null>(null);
+  const [facets, setFacets] = useState<CatalogFacets | null>(null);
   const [cacheStatus, setCacheStatus] = useState<CatalogCacheStatus>(
     { state: 'loading', version: null, builtAt: null },
   );
@@ -466,6 +467,33 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
     () => (fallbackItems ? sortCatalogItems(fallbackItems, filters.sort) : null),
     [fallbackItems, filters.sort],
   );
+  // Фасеты считаются один раз на снимок (WeakMap по массиву в ленивом
+  // модуле), рендеры и смена фильтров каталог заново не сканируют. Пока
+  // снимка или модуля нет — запасной список без счётчиков; сбой загрузки
+  // чанка панель не ломает, фильтрация по ссылке продолжает работать.
+  // Выбранный жанр/год из ссылки остаётся в списке, даже если в снимке
+  // его нет: фильтр честно покажет пустой результат, а не сбросится молча.
+  useEffect(() => {
+    if (!snapshot) return;
+    let cancelled = false;
+    void import('../app/catalog-facets')
+      .then((m) => { if (!cancelled) setFacets(m.catalogFacetsFor(snapshot.items)); })
+      .catch(() => { /* запасной список остаётся на экране */ });
+    return () => { cancelled = true; };
+  }, [snapshot]);
+  const genreItems = facets
+    ? [allItem('Любой жанр', facets.total), ...facets.genres]
+    : fallbackGenreItems;
+  const yearItems = facets
+    ? [allItem('Любой год', facets.total), ...facets.years]
+    : fallbackYears;
+  // Жанр из ссылки может отличаться регистром от формы в снимке: для
+  // селекта выравниваем значение по фасету, фильтрация и так без регистра.
+  const genreSelectValue = genreItems.find(
+    (i) => i.value.toLowerCase() === filters.genre.toLowerCase(),
+  )?.value ?? filters.genre;
+  const genreSelectItems = withSelected(genreItems, genreSelectValue);
+  const yearSelectItems = withSelected(yearItems, filters.year);
   const items: CanonicalTitle[] | null = phase === 'snapshot'
     ? filtered.slice(0, shown)
     : phase === 'fallback'
@@ -592,13 +620,9 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
           onValueChange={setFilter('type')} testId="type-select" />
         <AppSelect label="Статус" items={statusItems} value={filters.status}
           onValueChange={setFilter('status')} testId="status-select" />
-        <AppSelect label="Жанр"
-          items={genreItems.some((i) => i.value === filters.genre)
-            ? genreItems
-            : [...genreItems, { value: filters.genre, label: filters.genre }]}
-          value={filters.genre}
+        <AppSelect label="Жанр" items={genreSelectItems} value={genreSelectValue}
           onValueChange={setFilter('genre')} testId="genre-select" />
-        <AppSelect label="Год" items={yearItems} value={filters.year}
+        <AppSelect label="Год" items={yearSelectItems} value={filters.year}
           onValueChange={setFilter('year')} testId="year-select" />
         <AppSelect label="Сортировка" items={CATALOG_SORT_ITEMS} value={filters.sort}
           onValueChange={(value) => setFilters((prev) => ({
