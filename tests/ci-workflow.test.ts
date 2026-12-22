@@ -140,6 +140,30 @@ describe('CI: только функциональные проверки', () =>
     expect(config.cutover.baseTag).toMatch(/^v\d+\.\d+\.\d+$/);
   });
 
+  it('setup-node по .nvmrc: файл есть в checkout каждой job', () => {
+    // Retry 2.29.0: smoke делал sparse-checkout только scripts,
+    // setup-node не нашёл .nvmrc и уронил job после деплоя обоих
+    // зеркал; digest падал бы так же. Job с node-version-file
+    // обязана либо делать полный checkout в корень, либо включать
+    // .nvmrc в sparse-список корневого checkout.
+    for (const { name, text } of workflowText()) {
+      const jobs = text.split(/\n(?=  [a-z][a-z0-9-]*:\n)/);
+      for (const job of jobs) {
+        if (!job.includes('node-version-file: .nvmrc')) continue;
+        const id = job.match(/^  ([a-z][a-z0-9-]*):/m)?.[1] ?? name;
+        const checkouts = job
+          .split(/\n(?=      - )/)
+          .filter((step) => step.includes('actions/checkout@'));
+        const nvmrcAtRoot = checkouts.some((step) =>
+          !/^\s+path:/m.test(step) &&
+          (!step.includes('sparse-checkout:') ||
+            /^\s+\.nvmrc\s*$/m.test(step) ||
+            step.includes('sparse-checkout: .nvmrc')));
+        expect(nvmrcAtRoot, `${name} job ${id}`).toBe(true);
+      }
+    }
+  });
+
   it('vitest берёт только функциональные тесты, e2e-скрипты вне прогона', () => {
     const config = readFileSync(join(root, 'vite.config.ts'), 'utf8');
     expect(config).toContain("include: ['tests/**/*.test.{ts,mjs}']");
