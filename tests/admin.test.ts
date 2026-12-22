@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, saveSession, type Role } from '../src/app/api';
 import { createInvite } from '../src/app/invites';
 import {
-  adminErrorMessage, adminHomePath, canAccessAdminSection, canChangeRoles,
+  adminErrorMessage, adminHomePath, badgesFromCounts, canAccessAdminSection, canChangeRoles,
   canManageInvites, canRebuildCatalog, fetchAdminCatalog, fetchAdminOverview,
   fetchAdminPeople, fetchAdminSystem, filterPeople, inviteRolesFor, inviteStatus,
   normalizeCatalog, normalizeCompleteness, normalizeInvite, normalizeOverview, normalizePeople,
@@ -735,6 +735,17 @@ describe('агрегаты overview: social/economy/progress, сессии, бе
     expect(systemProblemBadges(normalizeSystem({
       errors: [{ source: 'animelib', message: 'x', at: '2026-12-21T00:00:00Z' }],
     })).system?.count).toBe(1);
+  });
+
+  it('счётчики бейджей: ноль известен, null не трогает раздел', () => {
+    const { badges, known } = badgesFromCounts({
+      matchingPending: 0, reportsOpen: 2, catalogDegraded: null,
+      systemErrors: 1, unavailableBlocks: ['catalogSnapshot'],
+    });
+    expect(badges.matching).toBeUndefined();
+    expect(badges.reports?.count).toBe(2);
+    expect(badges.system?.count).toBe(1);
+    expect(known).toEqual(['matching', 'reports', 'system']);
   });
 
   it('хранилище бейджей: публикация, снятие и протухание', () => {

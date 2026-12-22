@@ -317,13 +317,17 @@ function MatchingContent() {
                 const fieldError = manualError[key];
                 const errorId = `match-manual-error-${key.replace(/[^\w-]/g, '-')}`;
                 return (
-                  <li key={key} className="card match-card" data-testid="match-item">
+                  <li key={key} className="card match-card" data-testid="match-item"
+                    aria-labelledby={`match-title-${key.replace(/[^\w-]/g, '-')}`}>
                     <div className="match-head">
                       <span className="match-poster">
                         <Poster url={item.release?.posterUrl ?? null} name={releaseName} />
                       </span>
                       <div className="match-main">
-                        <strong>{releaseName}</strong>
+                        <h2 className="match-title"
+                          id={`match-title-${key.replace(/[^\w-]/g, '-')}`}>
+                          {releaseName}
+                        </h2>
                         <span className="muted small">
                           {sourceLabel(item.source)} · {item.sourceId}
                           {item.release?.dubLabel ? ` · ${item.release.dubLabel}` : ''}
@@ -367,9 +371,9 @@ function MatchingContent() {
                         {item.candidates.map((candidate) => (
                           <li key={candidate.shikimoriId} className="candidate-row">
                             <span className="candidate-main">
-                              <strong>
+                              <h3 className="candidate-title">
                                 {candidate.russian || candidate.name || 'Без названия'}
-                              </strong>
+                              </h3>
                               <span className="muted small">
                                 {candidate.name && candidate.russian
                                   ? `${candidate.name} · ` : ''}

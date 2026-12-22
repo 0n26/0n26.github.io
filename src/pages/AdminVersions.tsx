@@ -12,6 +12,7 @@ import {
   type ClientPolicyCriticality, type ClientPolicyUpdate,
 } from '../app/client-policy';
 import { AdminShell } from './AdminShell';
+import { ErrorState } from '../ui/States';
 
 const CHANNEL_LABELS: Record<ClientChannel, string> = {
   stable: 'Основной канал',
@@ -106,20 +107,20 @@ function isDangerous(policy: ClientPolicy, update: ClientPolicyUpdate): boolean 
     || update.minimumApiContract !== policy.minimumApiContract));
 }
 
-function PolicyEditor({ policy, onSaved }: {
+function PolicyEditor({ policy, draft, onDraftChange, onSaved }: {
   policy: ClientPolicy;
+  /** Черновик канала живёт в родителе: refresh и смена канала его не теряют. */
+  draft: PolicyForm | null;
+  onDraftChange: (form: PolicyForm | null) => void;
   onSaved: () => Promise<void>;
 }) {
-  const [form, setForm] = useState<PolicyForm>(() => formFromPolicy(policy));
+  const form = draft ?? formFromPolicy(policy);
+  const dirty = draft !== null
+    && JSON.stringify(draft) !== JSON.stringify(formFromPolicy(policy));
   const [confirmed, setConfirmed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-
-  useEffect(() => {
-    setForm(formFromPolicy(policy));
-    setConfirmed(false);
-  }, [policy]);
 
   const update = updateFromForm(policy.channel, form, policy.revision);
   const dangerous = update ? isDangerous(policy, update) : false;
@@ -129,7 +130,7 @@ function PolicyEditor({ policy, onSaved }: {
   const set = (key: keyof PolicyForm) => (
     event: Event & { currentTarget: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement },
   ) => {
-    setForm((prev) => ({ ...prev, [key]: event.currentTarget.value }));
+    onDraftChange({ ...form, [key]: event.currentTarget.value });
     setConfirmed(false);
     setNotice('');
   };
@@ -255,6 +256,11 @@ function PolicyEditor({ policy, onSaved }: {
           </span>
         </label>
       ) : null}
+      {dirty ? (
+        <p className="versions-dirty" role="status" data-testid="versions-dirty">
+          Есть несохранённые правки. Обновление данных и смена канала их не потеряют.
+        </p>
+      ) : null}
       {error ? <p className="error" role="alert">{error}</p> : null}
       {notice ? <p className="versions-notice" role="status">{notice}</p> : null}
       <div className="admin-action-row">
@@ -264,6 +270,12 @@ function PolicyEditor({ policy, onSaved }: {
         >
           {saving ? 'Сохраняем…' : `Сохранить ${policy.channel === 'beta' ? 'beta' : 'stable'}`}
         </button>
+        {dirty ? (
+          <button type="button" className="btn btn-ghost" disabled={saving}
+            onClick={() => { onDraftChange(null); setConfirmed(false); }}>
+            Сбросить правки
+          </button>
+        ) : null}
       </div>
     </section>
   );
@@ -274,6 +286,7 @@ function VersionsContent() {
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(false);
   const [channel, setChannel] = useState<ClientChannel>('stable');
+  const [drafts, setDrafts] = useState<Partial<Record<ClientChannel, PolicyForm | null>>>({});
 
   const load = async () => {
     setLoading(true);
@@ -304,15 +317,8 @@ function VersionsContent() {
     );
   }
   if (!data) {
-    return (
-      <div className="empty-state tall" role="alert" data-testid="versions-error">
-        <strong>Не удалось загрузить раздел версий.</strong>
-        <span>{friendlyError(error)}</span>
-        <button type="button" className="btn btn-primary" onClick={() => { void load(); }}>
-          Повторить
-        </button>
-      </div>
-    );
+    return <ErrorState error={error} returnTo="/admin/versions"
+      onRetry={() => { void load(); }} />;
   }
 
   const policy = data.policies.find((item) => item.channel === channel);
@@ -323,13 +329,46 @@ function VersionsContent() {
     .sort((a, b) => b.count - a.count)
     .slice(0, 50);
 
+  const channelDirty = (item: ClientChannel) => {
+    const itemPolicy = data.policies.find((entry) => entry.channel === item);
+    const draft = drafts[item];
+    return Boolean(itemPolicy && draft
+      && JSON.stringify(draft) !== JSON.stringify(formFromPolicy(itemPolicy)));
+  };
+  const selectChannel = (item: ClientChannel, focus = false) => {
+    setChannel(item);
+    if (focus) {
+      requestAnimationFrame(() => {
+        document.getElementById(`versions-tab-${item}`)?.focus();
+      });
+    }
+  };
+  const onTabKeyDown = (event: KeyboardEvent) => {
+    const channels: ClientChannel[] = ['stable', 'beta'];
+    const index = channels.indexOf(channel);
+    let next: ClientChannel | null = null;
+    if (event.key === 'ArrowRight') next = channels[(index + 1) % channels.length];
+    else if (event.key === 'ArrowLeft') {
+      next = channels[(index - 1 + channels.length) % channels.length];
+    } else if (event.key === 'Home') next = channels[0];
+    else if (event.key === 'End') next = channels[channels.length - 1];
+    if (next) {
+      event.preventDefault();
+      selectChannel(next, true);
+    }
+  };
+
   return (
     <div aria-busy={loading} data-testid="versions-page">
       <div className="admin-statusbar">
         <span className="admin-status-text">
-          <span className="admin-status-dot admin-status-ok" aria-hidden="true" />
-          Данные на {formatDate(data.generatedAt)}
-          {data.retentionDays ? ` · агрегаты хранятся ${data.retentionDays} дней` : ''}
+          <span className={`admin-status-dot admin-status-${error ? 'error' : 'ok'}`}
+            aria-hidden="true" />
+          {error
+            ? <>Не удалось обновить: {friendlyError(error)} Показаны прежние данные
+              на {formatDate(data.generatedAt)}.</>
+            : <>Данные на {formatDate(data.generatedAt)}
+              {data.retentionDays ? ` · агрегаты хранятся ${data.retentionDays} дней` : ''}</>}
         </span>
         <button
           type="button" className="btn btn-ghost admin-refresh" disabled={loading}
@@ -414,37 +453,58 @@ function VersionsContent() {
         ))}
       </div>
 
-      <div className="versions-channel-tabs" role="tablist" aria-label="Канал политики">
+      <div className="versions-channel-tabs" role="tablist" aria-label="Канал политики"
+        onKeyDown={onTabKeyDown}>
         {(['stable', 'beta'] as ClientChannel[]).map((item) => (
           <button
             key={item}
+            id={`versions-tab-${item}`}
             type="button"
             role="tab"
             aria-selected={channel === item}
+            aria-controls={`versions-panel-${item}`}
+            tabIndex={channel === item ? 0 : -1}
+            aria-label={channelDirty(item)
+              ? `${CHANNEL_LABELS[item]}, есть несохранённые правки` : undefined}
             className={channel === item ? 'btn btn-primary' : 'btn btn-ghost'}
-            onClick={() => setChannel(item)}
+            onClick={() => selectChannel(item)}
           >
-            {CHANNEL_LABELS[item]}
+            {CHANNEL_LABELS[item]}{channelDirty(item) ? ' •' : ''}
           </button>
         ))}
       </div>
+      <div role="tabpanel" id={`versions-panel-${channel}`}
+        aria-labelledby={`versions-tab-${channel}`}>
       {policy ? (
-        <PolicyEditor policy={policy} onSaved={load} />
+        <PolicyEditor
+          policy={policy}
+          draft={drafts[channel] ?? null}
+          onDraftChange={(form) => setDrafts((prev) => ({ ...prev, [channel]: form }))}
+          onSaved={async () => {
+            setDrafts((prev) => ({ ...prev, [channel]: null }));
+            await load();
+          }}
+        />
       ) : (
         <div className="empty-state" role="alert">
           <strong>Политика канала {channel} недоступна.</strong>
           <span>Backend не прислал строку policy; сохранять вслепую нельзя.</span>
         </div>
       )}
+      </div>
 
       <h2 className="admin-subhead">Распределение версий и сборок</h2>
       {distribution.length ? (
-        <div className="analytics-table-wrap">
+        <div className="analytics-table-wrap" tabIndex={0} role="region"
+          aria-label="Таблица распределения версий, прокручивается по горизонтали">
           <table className="analytics-table versions-table">
+            <caption className="sr-only">Распределение версий и сборок</caption>
             <thead>
               <tr>
-                <th>Версия / сборка</th><th>Канал</th><th>Зеркало</th>
-                <th>Контракт</th><th>Схемы</th><th className="num">Наблюдений</th><th>Последнее</th>
+                <th scope="col">Версия / сборка</th><th scope="col">Канал</th>
+                <th scope="col">Зеркало</th><th scope="col">Контракт</th>
+                <th scope="col">Схемы</th><th scope="col" className="num">Наблюдений</th>
+                <th scope="col">Последнее</th>
               </tr>
             </thead>
             <tbody>
@@ -473,12 +533,15 @@ function VersionsContent() {
 
       <h2 className="admin-subhead">Ошибки обновления</h2>
       {updateEvents.length ? (
-        <div className="analytics-table-wrap">
+        <div className="analytics-table-wrap" tabIndex={0} role="region"
+          aria-label="Таблица ошибок обновления, прокручивается по горизонтали">
           <table className="analytics-table versions-table">
+            <caption className="sr-only">Ошибки обновления</caption>
             <thead>
               <tr>
-                <th>Этап / причина</th><th>Версия / сборка</th><th>Канал</th>
-                <th>Зеркало</th><th className="num">Случаев</th><th>Последнее</th>
+                <th scope="col">Этап / причина</th><th scope="col">Версия / сборка</th>
+                <th scope="col">Канал</th><th scope="col">Зеркало</th>
+                <th scope="col" className="num">Случаев</th><th scope="col">Последнее</th>
               </tr>
             </thead>
             <tbody>

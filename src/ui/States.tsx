@@ -15,7 +15,32 @@ export function LoginRequired({ returnTo, what = 'Каталог' }: { returnTo:
   );
 }
 
-export function ErrorState({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+export function ErrorState({ error, onRetry, returnTo }: {
+  error: unknown; onRetry: () => void; returnTo?: string;
+}) {
+  const status = error instanceof ApiError ? error.status : 0;
+  const loginReturnTo = returnTo
+    ?? (typeof window !== 'undefined' ? window.location.pathname : '/');
+  if (status === 401) {
+    return (
+      <div className="empty-state tall" role="alert" data-testid="error-unauthorized">
+        <strong>Сессия закончилась.</strong>
+        <span>Войдите снова — вернём вас на этот экран после входа.</span>
+        <a className="btn btn-primary" href={`/login?returnTo=${encodeURIComponent(loginReturnTo)}`}>
+          Войти
+        </a>
+      </div>
+    );
+  }
+  if (status === 403) {
+    return (
+      <div className="empty-state tall" role="alert" data-testid="error-forbidden">
+        <strong>Этот раздел недоступен вашей роли.</strong>
+        <span>Повтор не поможет: доступ определяет роль участника.</span>
+        <a className="btn btn-primary" href="/">В каталог</a>
+      </div>
+    );
+  }
   const isSource = error instanceof ApiError && error.code === 'source_error';
   return (
     <div className="empty-state tall" role="alert" data-testid="error-state">

@@ -2,7 +2,8 @@
 // с бейджами реальных проблем, отказ для member и редирект moderator из
 // запрещённых разделов в очередь. Backend проверяет роль на каждой ручке
 // повторно; здесь только UI-матрица. Бейджи публикует страница, уже
-// загрузившая данные (app/admin-badges), оболочка лишних запросов не делает.
+// загрузившая данные (app/admin-badges); оболочка при входе делает один
+// лёгкий запрос счётчиков с дедупом, чтобы бейджи были до визита в раздел.
 import { useEffect, useState } from 'preact/hooks';
 import type { ComponentChildren } from 'preact';
 import { getSession, me, type User } from '../app/api';
@@ -11,7 +12,7 @@ import {
   visibleAdminSections, type AdminSectionId,
 } from '../app/admin';
 import { navigate } from '../app/router';
-import { adminBadges, subscribeAdminBadges } from '../app/admin-badges';
+import { adminBadges, refreshAdminBadges, subscribeAdminBadges } from '../app/admin-badges';
 import type { AdminProblemBadges } from '../app/admin';
 import { LoginRequired } from '../ui/States';
 
@@ -56,6 +57,10 @@ export function AdminShell({ section, children }: Props) {
     if (redirectToQueue) navigate('/admin/matching', { replace: true });
   }, [redirectToQueue]);
 
+  useEffect(() => {
+    if (allowed) void refreshAdminBadges();
+  }, [allowed]);
+
   if (checking && !user) {
     return (
       <main className="container page">
@@ -94,7 +99,8 @@ export function AdminShell({ section, children }: Props) {
       <div className="admin-head">
         <h1 className="admin-title">{meta.label}</h1>
         <p className="muted admin-description">
-          Админка · {roleLabel(role)} · {meta.description}
+          <span className="admin-description-role">Админка · {roleLabel(role)}</span>
+          <span className="admin-description-text"> · {meta.description}</span>
         </p>
       </div>
 
