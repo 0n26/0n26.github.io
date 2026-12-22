@@ -1,4 +1,13 @@
 name: Publish to GitHub Pages
+
+# Switch-over (ADR 0025, этап 6): режим выпуска решает release-mode.json
+# и переключатель отката ANHUB_RELEASE_MODE. В режиме train push в main
+# production не трогает: merge даёт beta и накопление, зеркала обновляет
+# только релизный поезд из замороженного артефакта. Старая система
+# (авто-версия, changelog и деплой зеркал на merge) работает только при
+# явном ANHUB_RELEASE_MODE=legacy — это откат switch-over одним
+# переключателем, после него накопленное выпускается старым релизом,
+# номера не переиспользуются.
 on:
   push:
     branches: [main]
@@ -25,8 +34,58 @@ concurrency:
   group: pages
   cancel-in-progress: false
 jobs:
-  release:
+  mode:
     if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      mode: ${{ steps.mode.outputs.mode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          submodules: false
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: .nvmrc
+      - name: Resolve release mode (train or legacy rollback)
+        id: mode
+        env:
+          ANHUB_RELEASE_MODE: ${{ vars.ANHUB_RELEASE_MODE }}
+        run: node scripts/release-mode.mjs
+
+  # Режим train: только ledger накопления в summary. Ни тега, ни записи
+  # changelog, ни деплоя зеркал — production ждёт релизный поезд.
+  accumulation:
+    needs: mode
+    if: github.ref == 'refs/heads/main' && needs.mode.outputs.mode == 'train'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          submodules: false
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: .nvmrc
+      - name: Accumulation ledger (production untouched)
+        run: |
+          set -o pipefail
+          node scripts/release-shadow.mjs --head HEAD | tee -a "$GITHUB_STEP_SUMMARY"
+          echo 'Production не изменён: релиз выпускает только поезд по триггеру накопления.' | tee -a "$GITHUB_STEP_SUMMARY"
+
+  release:
+    needs: mode
+    if: github.ref == 'refs/heads/main' && needs.mode.outputs.mode == 'legacy'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

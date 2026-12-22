@@ -1,7 +1,7 @@
-// Release ledger и shadow-лог (ADR 0025, этап 1): считает накопление с
-// последнего production-тега и показывает решение «выпустил бы / не
-// выпустил бы». Ничего не деплоит, тегов не создаёт, номер не сжигает:
-// только чтение git-истории и вывод в лог/summary workflow.
+// Release ledger накопления (ADR 0025): считает набор с последнего
+// production-тега и показывает кандидата, триггер и причину удержания.
+// Сам ничего не деплоит и тегов не создаёт: выпускает релизный поезд,
+// а ledger — видимое состояние накопления и удержанного релиза.
 
 import { execFileSync } from 'node:child_process';
 import { decideAccumulation, recalculateCandidate } from './release-accumulation.mjs';
@@ -63,14 +63,14 @@ const triggerText = {
 
 export function renderLedger(ledger) {
   const lines = [
-    '## Release shadow (ничего не выпускает)',
+    '## Release ledger накопления',
     '',
     `- База: ${ledger.baseTag}, head: \`${ledger.headSha.slice(0, 7)}\`, оценка: ${ledger.evaluatedAt}`,
     `- Кандидат: ${ledger.candidate ?? 'нет (нет пользовательских изменений)'}, максимальный impact: ${ledger.maxImpact}`,
     `- Пользовательских PR: ${ledger.userCount}, none: ${ledger.noneCount}, возраст удержания: ${ledger.ageDays} дн.`,
     ledger.wouldRelease
-      ? `- Решение: выпустил бы релиз (триггер: ${triggerText[ledger.trigger]})`
-      : `- Решение: не выпустил бы (${ledger.holdReason})`,
+      ? `- Триггер сработал: ${triggerText[ledger.trigger]} — релиз готовится поездом`
+      : `- Релиз удерживается: ${ledger.holdReason}`,
     '',
     '| PR | Impact | Источник | Дата | Заголовок |',
     '|---|---|---|---|---|',

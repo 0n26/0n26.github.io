@@ -117,6 +117,29 @@ describe('CI: только функциональные проверки', () =>
     expect(ci).toContain('budget 500, warn at 400');
   });
 
+  it('switch-over: merge production не трогает, старая система только по переключателю', () => {
+    const pages = workflowText().find(({ name }) => name === 'pages.yml')!.text;
+    // Режим решает файл и переключатель отката, неизвестное значение
+    // останавливает workflow в release-mode.mjs, а не выбирает систему.
+    expect(pages).toContain('ANHUB_RELEASE_MODE: ${{ vars.ANHUB_RELEASE_MODE }}');
+    expect(pages).toContain('node scripts/release-mode.mjs');
+    // Старый выпуск на merge — только явный legacy.
+    expect(pages).toContain("needs.mode.outputs.mode == 'legacy'");
+    // В режиме train push даёт только ledger накопления без деплоя.
+    const accumulation = pages.slice(
+      pages.indexOf('\n  accumulation:\n'),
+      pages.indexOf('\n  release:\n'),
+    );
+    expect(accumulation).toContain("needs.mode.outputs.mode == 'train'");
+    expect(accumulation).toContain('release-shadow.mjs');
+    expect(accumulation).not.toContain('release.mjs publish');
+    expect(accumulation).not.toContain('pages deploy');
+    expect(accumulation).not.toContain('secrets.');
+    const config = JSON.parse(readFileSync(join(root, 'release-mode.json'), 'utf8'));
+    expect(config.mode).toBe('train');
+    expect(config.cutover.baseTag).toMatch(/^v\d+\.\d+\.\d+$/);
+  });
+
   it('vitest берёт только функциональные тесты, e2e-скрипты вне прогона', () => {
     const config = readFileSync(join(root, 'vite.config.ts'), 'utf8');
     expect(config).toContain("include: ['tests/**/*.test.{ts,mjs}']");
