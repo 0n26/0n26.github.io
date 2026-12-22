@@ -100,7 +100,9 @@ jobs:
           else
             # Rollback только на предыдущий тег относительно production.
             previous=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname \
-              | sed 's/^v//' | awk -v prod="$production" '$0 != prod {print; exit}')
+              | sed 's/^v//' | awk -F. -v prod="$production" '
+                BEGIN { split(prod, p, ".") }
+                $1 < p[1] || ($1 == p[1] && $2 < p[2]) || ($1 == p[1] && $2 == p[2] && $3 < p[3]) { print; exit }')
             if [[ "$DRY_RUN" == "true" && "v$production" == "$TAG" ]]; then
               # Учебный откат текущего production на предыдущий тег.
               node scripts/release-incident.mjs plan-rollback \
@@ -192,6 +194,7 @@ jobs:
       - run: npm ci
       - name: Functional tests on incident tree
         id: functional
+        if: inputs.kind == 'hotfix'
         continue-on-error: true
         run: npm run check
       - name: Materialize and build artifact once
@@ -227,7 +230,12 @@ jobs:
           E2E_BUILD_ID: ${{ inputs.e2e_build_id }}
           E2E_SCENARIOS: ${{ inputs.e2e_scenarios }}
         run: |
-          [[ "$FUNCTIONAL" == "success" && "$BUILD" == "success" && "$ARTIFACT" == "success" ]] \
+          # Rollback: дерево предыдущего тега уже проходило gate своего
+          # релиза, инцидентный путь держат сборка, smoke и локальный e2e.
+          if [[ "$KIND" == "hotfix" && "$FUNCTIONAL" != "success" ]]; then
+            echo "::error::gate красный, операция удержана без тега и деплоя"; exit 1
+          fi
+          [[ "$BUILD" == "success" && "$ARTIFACT" == "success" ]] \
             || { echo "::error::gate красный, операция удержана без тега и деплоя"; exit 1; }
           if [[ "$KIND" == "hotfix" ]]; then
             # Тот же финальный gate, что у поезда, с локальным e2e.
@@ -266,7 +274,9 @@ jobs:
           FROZEN_SHA: ${{ needs.plan.outputs.frozen_sha }}
           GATE_STATE: ${{ needs.gate.outputs.state }}
           E2E_BUILD_ID: ${{ inputs.e2e_build_id }}
+          E2E_SCENARIOS: ${{ inputs.e2e_scenarios }}
         run: |
+          [[ -n "$E2E_SCENARIOS" ]] || { echo "::error::Нужны сценарии локального e2e"; exit 1; }
           [[ "$CONFIRM" == "$KIND $CANDIDATE" ]] || { echo "::error::Подтверждение не совпало: нужно '$KIND $CANDIDATE'"; exit 1; }
           [[ "$GATE_STATE" == "ready-for-release" ]] || { echo "::error::Gate не зелёный: $GATE_STATE"; exit 1; }
           [[ "$E2E_BUILD_ID" == "$FROZEN_SHA" ]] || { echo "::error::Локальный e2e не по SHA операции"; exit 1; }
@@ -300,6 +310,10 @@ jobs:
           # Перепроверка перед тегом: production не уехал, пока шёл gate.
           production=$(curl -sf https://0n26.pages.dev/release-manifest.json | jq -r .version)
           base=$(jq -r .baseVersion ledger.json)
+          # Fix не предок main: его объекты привозит hotfix-ветка, иначе
+          # snapshot-тегу не на что смотреть parent'ом.
+          branch=$(jq -r .branch ledger.json)
+          git fetch origin "refs/heads/$branch:refs/remotes/origin/$branch"
           [[ "$production" == "$base" ]] || { echo "::error::production уже $production, база hotfix $base"; exit 1; }
           node scripts/release-incident.mjs tag --ledger ledger.json --push --notes-file release-notes.md
           if gh release view "v$CANDIDATE" >/dev/null 2>&1; then
