@@ -914,6 +914,10 @@ function computeRecommendations(
   const newPool = new TopPool(poolCapacity);
 
   for (const title of candidates) {
+    // Анонс ещё нельзя посмотреть: в основные витрины он не попадает
+    // вообще, а не штрафом. Штраф -1.2 год выхода в «Новинках»
+    // перекрывал, и анонсы занимали почти всю витрину.
+    if (title.status === 'anons') continue;
     const rating = ratingComponent(title);
     const availability = availabilityComponent(title);
     const genre = genreAffinity(profile, title);
@@ -959,8 +963,11 @@ function computeRecommendations(
       REASON_RATING,
     );
 
-    // «Новинки»: год главный, рейтинг — тай-брейк внутри года.
-    if (title.year !== null && Number.isFinite(title.year)) {
+    // «Новинки»: год главный, рейтинг — тай-брейк внутри года. Только
+    // доступное к просмотру: без релизов смотреть нечего, каким бы
+    // свежим ни был год.
+    if (title.year !== null && Number.isFinite(title.year)
+      && (title.releases?.length ?? 0) > 0) {
       newPool.offer(
         title,
         title.year + rating * 0.4 + availability * 0.5,

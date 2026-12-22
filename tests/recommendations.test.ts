@@ -328,6 +328,73 @@ describe('recommendations: холодный старт, популярное, н
   });
 });
 
+describe('recommendations: анонсы и доступность новинок', () => {
+  it('анонс с будущим годом и топ-рейтингом вне всех основных витрин', () => {
+    const catalog = [
+      title({ shikimoriId: 1, genres: ['Драма'], rating: 9 }),
+      // Анонс: любимый жанр, друг планирует, год впереди, рейтинг топ.
+      title({
+        shikimoriId: 2, genres: ['Драма'], rating: 10, year: YEAR + 1,
+        status: 'anons', releases: [],
+      }),
+      ...Array.from({ length: 20 }, (_, i) => title({
+        shikimoriId: 100 + i, rating: 7 + (i % 10) / 10,
+        year: 2015 + (i % 10), genres: [['Драма'], ['Комедия']][i % 2],
+      })),
+    ];
+    const result = buildRecommendations(catalog, signals({
+      lists: [entry(1, 'completed', 10)],
+      friends: [{
+        id: 'f1', username: 'anna', displayName: 'Анна', avatarUrl: null,
+        entries: [entry(2, 'planned')],
+      }],
+    }), { currentYear: YEAR, limit: 6 });
+    expect(allIds(result)).not.toContain(2);
+    for (const shelf of result.shelves) {
+      expect(shelf.items.every((item) => item.title.status !== 'anons'), shelf.id)
+        .toBe(true);
+    }
+  });
+
+  it('холодный старт тоже без анонсов', () => {
+    const catalog = [
+      title({
+        shikimoriId: 1, rating: 10, year: YEAR + 1, status: 'anons', releases: [],
+      }),
+      ...Array.from({ length: 20 }, (_, i) => title({
+        shikimoriId: 100 + i, rating: 7 + (i % 10) / 10, year: YEAR - (i % 3),
+      })),
+    ];
+    const result = buildRecommendations(catalog, signals(), {
+      currentYear: YEAR, limit: 6,
+    });
+    expect(result.coldStart).toBe('no-lists');
+    expect(allIds(result)).not.toContain(1);
+  });
+
+  it('«Новинки» только с релизами: свежий без релизов не попадает', () => {
+    const catalog = [
+      title({ shikimoriId: 1, rating: 9.9, year: YEAR, status: 'ongoing', releases: [] }),
+      title({ shikimoriId: 2, rating: 7, year: YEAR - 1, status: 'released' }),
+      title({
+        shikimoriId: 3, rating: 7.5, year: YEAR, status: 'ongoing',
+        genres: ['Комедия'],
+      }),
+      // Заполнители занимают персональную и популярную витрины, чтобы
+      // дедуп не забрал свежий доступный тайтл раньше «Новинок».
+      ...Array.from({ length: 20 }, (_, i) => title({
+        shikimoriId: 100 + i, rating: 9, year: 2010,
+      })),
+    ];
+    const result = buildRecommendations(catalog, signals({
+      lists: [entry(2, 'completed', 9)],
+    }), { currentYear: YEAR, limit: 6 });
+    const fresh = shelfIds(result, 'new');
+    expect(fresh).not.toContain(1);
+    expect(fresh).toContain(3);
+  });
+});
+
 describe('recommendations: разнообразие и дедуп', () => {
   it('штраф за повтор жанров пропускает другой жанр в топ', () => {
     const catalog = [
