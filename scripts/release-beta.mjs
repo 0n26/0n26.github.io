@@ -6,7 +6,7 @@
 // switch-over и здесь не меняется.
 
 import { execFileSync } from 'node:child_process';
-import { decideAccumulation } from './release-accumulation.mjs';
+import { decideAccumulation, recalculateCandidate } from './release-accumulation.mjs';
 import { collectChanges, latestBase } from './release-shadow.mjs';
 import { publicChangelogText } from './release.mjs';
 
@@ -62,26 +62,39 @@ export function publicItems(changes) {
  * подпись тогда честно остаётся production-версией, а не выдуманным
  * следующим номером.
  */
-export function betaInfo({ baseVersion, changes, current = null, now, buildId = null }) {
+export function betaInfo({ baseVersion, changes, current = null, now, buildId = null, reservedVersions = [] }) {
   const all = current ? [...changes, current] : changes;
   const decision = decideAccumulation({ baseVersion, changes: all, now });
+  // Резерв hotfix/отката пересчитывает кандидата явно: beta не
+  // обещает номер, уже занятый срочным patch (0N2-290).
+  const recalculated = recalculateCandidate({
+    baseVersion, maxImpact: decision.maxImpact, reservedVersions,
+  });
+  const candidate = recalculated.candidate;
   const betaNumber = all.filter((change) => change.siteBuild).length;
-  const label = decision.candidate
-    ? `${decision.candidate}-beta.${Math.max(1, betaNumber)}`
+  const label = candidate
+    ? `${candidate}-beta.${Math.max(1, betaNumber)}`
     : null;
   // Явный пересчёт: кандидат до текущего PR, если рост impact сменил
   // номер (patch -> minor -> major). Тот же номер пересчётом не считается.
   let previousLabel = null;
-  if (current && decision.candidate) {
+  if (recalculated.previousCandidate) {
+    previousLabel = `${recalculated.previousCandidate}-beta.${Math.max(1, betaNumber)}`;
+  } else if (current && candidate) {
     const before = decideAccumulation({ baseVersion, changes, now });
-    if (before.candidate && before.candidate !== decision.candidate) {
+    const beforeCandidate = recalculateCandidate({
+      baseVersion, maxImpact: before.maxImpact, reservedVersions,
+    }).candidate;
+    if (beforeCandidate && beforeCandidate !== candidate) {
       const beforeNumber = changes.filter((change) => change.siteBuild).length;
-      previousLabel = `${before.candidate}-beta.${Math.max(1, beforeNumber)}`;
+      previousLabel = `${beforeCandidate}-beta.${Math.max(1, beforeNumber)}`;
     }
   }
   return {
     baseVersion,
-    candidate: decision.candidate,
+    candidate,
+    reservedVersions: recalculated.reserved,
+    candidateExplanation: recalculated.explanation,
     label,
     previousLabel,
     betaNumber,
@@ -144,8 +157,12 @@ if (import.meta.main) {
     mergedAt: now,
     siteBuild: true,
   };
+  const baseVersion = tag.replace(/^v/, '');
+  const reservedVersions = git('tag', '--list', 'v[0-9]*.[0-9]*.[0-9]*')
+    .split('\n').filter(Boolean).map((name) => name.slice(1));
   const info = betaInfo({
-    baseVersion: tag.replace(/^v/, ''),
+    baseVersion,
+    reservedVersions,
     changes: merged,
     current,
     now,
