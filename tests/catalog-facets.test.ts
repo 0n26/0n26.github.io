@@ -3,7 +3,7 @@
 // список до снимка и один проход на снимок.
 import { describe, expect, it } from 'vitest';
 import type { CanonicalTitle } from '../src/app/catalog';
-import { filterCatalogItems } from '../src/app/catalog-cache';
+import { filterCatalogItems } from '../src/app/catalog-search';
 import { buildCatalogFacets, catalogFacetsFor } from '../src/app/catalog-facets';
 import {
   FALLBACK_GENRES, fallbackYearItems, parseCatalogYearParam,

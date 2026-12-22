@@ -1,3 +1,4 @@
+import { memo } from 'preact/compat';
 import {
   statusLabel, titleAltName, titleName, typeLabel, visibleDubLabels,
   type CanonicalTitle,
@@ -27,8 +28,8 @@ export function Poster({ url, name, className = 'poster-img', priority = false }
   );
 }
 
-/** Карточка канонического тайтла: постер, названия, год/тип/рейтинг, озвучки. Источники не показываются. */
-export function TitleCard({ title, priority = false }: { title: CanonicalTitle; priority?: boolean }) {
+/** Карточка канонического тайтла: постер, названия, год/тип/рейтинг, озвучки. Источники не показываются. Memo: подгрузка и смена фильтров не перерендеривают уже показанные карточки того же снимка. */
+export const TitleCard = memo(function TitleCard({ title, priority = false }: { title: CanonicalTitle; priority?: boolean }) {
   const name = titleName(title.titles);
   const alt = titleAltName(title.titles);
   const meta = [
@@ -61,4 +62,4 @@ export function TitleCard({ title, priority = false }: { title: CanonicalTitle; 
       ) : null}
     </a>
   );
-}
+});
