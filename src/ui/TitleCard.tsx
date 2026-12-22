@@ -1,8 +1,9 @@
 import { memo } from 'preact/compat';
-import { useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import {
-  aggregateCardVoices, cardEpisodesLabel, statusLabel, titleAltName, titleName,
-  typeLabel, visibleRating, type CanonicalTitle,
+  cardEpisodesLabel, cardVoices, loadVoiceDictionary, statusLabel,
+  subscribeVoiceDictionary, titleAltName, titleName, typeLabel,
+  visibleRating, voiceDictionarySnapshot, type CanonicalTitle,
 } from '../app/catalog';
 import { animePath } from '../app/router';
 
@@ -70,9 +71,19 @@ export const TitleCard = memo(function TitleCard({ title, priority = false }: { 
     typeLabel(title.type),
     statusLabel(title.status),
   ].filter(Boolean).join(' · ');
-  // Агрегат озвучек, как у плеера: студии названием (AniLibria и
-  // AnimeVost включительно), контейнеры и провайдеры скрыты.
-  const dubs = aggregateCardVoices(title.releases);
+  // Материализованный агрегат плеера по реестру озвучек; словарь
+  // подгружается один раз, до него — родные студии релизов тем же
+  // агрегатом. Источники и провайдеры скрыты.
+  const [, setDictionaryVersion] = useState(0);
+  useEffect(() => {
+    if (!title.voiceKeys?.length || voiceDictionarySnapshot()) return undefined;
+    const unsubscribe = subscribeVoiceDictionary(
+      () => setDictionaryVersion((version) => version + 1),
+    );
+    void loadVoiceDictionary();
+    return unsubscribe;
+  }, [title.voiceKeys]);
+  const dubs = cardVoices(title, voiceDictionarySnapshot());
   const rating = visibleRating(title.rating);
   // Серии первым бейджем: дубли одного названия различимы по году, типу
   // и сериям без открытия, озвучки не вытесняют эту подпись за край.

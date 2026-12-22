@@ -67,6 +67,12 @@ export interface CanonicalTitle {
   /** Озвучки для встроенного плеера; может отсутствовать до деплоя backend. */
   voices?: Voice[];
   /**
+   * Ключи дорожек материализованного агрегата плеера из реестра озвучек;
+   * названия — словарь GET /api/catalog/voices. Нет поля — тайтл реестром
+   * ещё не проверен, карточка показывает родные студии релизов.
+   */
+  voiceKeys?: string[];
+  /**
    * Кадры Shikimori (абсолютные URL) для заставки плеера до первого старта;
    * может отсутствовать или быть пустым до деплоя backend.
    */
@@ -874,6 +880,89 @@ export function aggregateCardVoices(
     }
   }
   return sortVoices([...byId.values()]);
+}
+
+export interface VoiceDictionaryEntry {
+  key: string;
+  studio: string;
+  trackType: VoiceTrackType;
+  name: string;
+}
+
+/** Нормализация словаря озвучек; источники в контракт не входят. */
+export function normalizeVoiceDictionary(raw: unknown): Map<string, VoiceDictionaryEntry> {
+  const result = new Map<string, VoiceDictionaryEntry>();
+  const items = (raw as { items?: unknown })?.items;
+  if (!Array.isArray(items)) return result;
+  for (const item of items as Partial<VoiceDictionaryEntry>[]) {
+    if (!item || typeof item.key !== 'string' || !item.key
+      || typeof item.studio !== 'string' || !item.studio.trim()) continue;
+    const trackType = item.trackType === 'subs' ? 'subs' : 'dub';
+    result.set(item.key, {
+      key: item.key,
+      studio: item.studio.trim(),
+      trackType,
+      name: typeof item.name === 'string' && item.name.trim()
+        ? item.name.trim()
+        : trackType === 'subs' ? `${item.studio.trim()} (субтитры)` : item.studio.trim(),
+    });
+  }
+  return result;
+}
+
+let voiceDictionaryCache: Map<string, VoiceDictionaryEntry> | null = null;
+let voiceDictionaryPromise: Promise<Map<string, VoiceDictionaryEntry>> | null = null;
+const voiceDictionaryListeners = new Set<() => void>();
+
+/** Словарь озвучек загружается один раз на сессию и кэшируется. */
+export function loadVoiceDictionary(): Promise<Map<string, VoiceDictionaryEntry>> {
+  if (voiceDictionaryCache) return Promise.resolve(voiceDictionaryCache);
+  voiceDictionaryPromise ??= apiRequest<unknown>('/api/catalog/voices', { auth: true })
+    .then((raw) => {
+      voiceDictionaryCache = normalizeVoiceDictionary(raw);
+      voiceDictionaryListeners.forEach((listener) => listener());
+      return voiceDictionaryCache;
+    })
+    .catch(() => {
+      voiceDictionaryPromise = null;
+      return new Map<string, VoiceDictionaryEntry>();
+    });
+  return voiceDictionaryPromise;
+}
+
+export function voiceDictionarySnapshot(): Map<string, VoiceDictionaryEntry> | null {
+  return voiceDictionaryCache;
+}
+
+export function subscribeVoiceDictionary(listener: () => void): () => void {
+  voiceDictionaryListeners.add(listener);
+  return () => voiceDictionaryListeners.delete(listener);
+}
+
+/**
+ * Озвучки карточки: материализованный агрегат плеера по voiceKeys и
+ * словарю, порядок реестра сохранён. Тайтл ещё не проверен реестром или
+ * словарь недоступен — тот же агрегат по родным релизам снимка.
+ */
+export function cardVoices(
+  title: Pick<CanonicalTitle, 'releases' | 'voiceKeys'>,
+  dictionary: Map<string, VoiceDictionaryEntry> | null | undefined,
+): Voice[] {
+  if (title.voiceKeys?.length && dictionary?.size) {
+    const voices = title.voiceKeys.flatMap((key) => {
+      const entry = dictionary.get(key);
+      if (!entry) return [];
+      return [{
+        id: key.split('#')[0].replace(/:subs$/, '-subs'),
+        name: entry.name,
+        studio: entry.studio,
+        trackType: entry.trackType,
+        episodeCount: 0,
+      }];
+    });
+    if (voices.length > 0) return voices;
+  }
+  return aggregateCardVoices(title.releases);
 }
 
 /** Порядок озвучек: полнота, дубляж выше субтитров, приоритет студии, имя. */
