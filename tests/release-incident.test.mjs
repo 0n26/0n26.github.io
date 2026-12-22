@@ -230,7 +230,8 @@ describe('единая очередь против молчаливого отк
     const result = completeOperation(queue, '2.28.3');
     expect(result.productionVersion).toBe('2.28.4');
     expect(result.blocked.reason).toContain('refreeze');
-    expect(result.queue.active).toBeNull();
+    expect(result.queue.active.state).toBe('held');
+    expect(result.queue.active.candidate).toBe('2.28.4');
     expect(() => assertOperationMonotonic(
       op('rollback', '2.28.3', { fromVersion: '2.28.4' }), '2.28.5',
     )).toThrow(/устарел/);
@@ -258,5 +259,20 @@ describe('единая очередь против молчаливого отк
     const deploy = workflow.slice(workflow.indexOf('\n  deploy-cloudflare:'),
       workflow.indexOf('\n  deploy-github:'));
     expect(deploy).not.toContain('actions/checkout@');
+  });
+});
+
+
+import { buildLedger } from '../scripts/release-shadow.mjs';
+
+describe('ревью гонок: shadow-кандидат с резервом', () => {
+  it('shadow не обещает номер hotfix', () => {
+    const ledger = buildLedger({
+      baseTag: 'v2.28.3', headSha: sha(9), now,
+      changes: [{ sha: sha(1), title: 'fix(site): x', impact: 'patch', mergedAt: now }],
+      reservedVersions: ['2.28.4'],
+    });
+    expect(ledger.candidate).toBe('2.28.5');
+    expect(ledger.previousCandidate).toBe('2.28.4');
   });
 });
