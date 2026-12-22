@@ -89,6 +89,14 @@ export interface AnalyticsVoiceRow {
   sources: string[];
 }
 
+export interface VoiceRegistrySummary {
+  studios: Count; tracks: Count; dubTracks: Count; subsTracks: Count;
+  ambiguous: Count; checkedTitles: Count; titlesTotal: Count;
+  coveragePercent: number | null; degradedTitles: Count; degraded: boolean;
+  lastCheckedAt: string | null; cycle: Count; lastBatchMs: Count;
+  listedTitleVoices: Count; playableTitleVoices: Count; episodes: Count;
+}
+
 export interface AnalyticsProviderRow {
   provider: string;
   attempts: Count;
@@ -139,7 +147,7 @@ export interface CatalogAnalytics {
   sources: AnalyticsSourceRow[];
   /** null — backend ещё не отдаёт блок полноты (старая версия). */
   completeness: CatalogCompleteness | null;
-  voices: { distinct: Count; releasesWithVoice: Count; top: AnalyticsVoiceRow[] };
+  voices: { distinct: Count; releasesWithVoice: Count; top: AnalyticsVoiceRow[]; registry?: VoiceRegistrySummary | null };
   matching: {
     queue: {
       total: Count; pending: Count; resolved: Count; rejected: Count;

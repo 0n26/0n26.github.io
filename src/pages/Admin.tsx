@@ -12,11 +12,13 @@ import type { Role, User } from '../app/api';
 import {
   ROLES, adminErrorMessage, canChangeRoles, canManageInvites, canRebuildCatalog,
   fetchAdminCatalog, fetchAdminOverview, fetchAdminPeople, fetchAdminStorage,
-  fetchAdminSystem, normalizeRole, overviewHealth, overviewProblemBadges,
+  fetchAdminSystem, fetchVoiceRegistry, normalizeRole, overviewHealth,
+  overviewProblemBadges,
   personDisplayName, rebuildCatalog, roleLabel,
   systemProblemBadges, updatePersonRole,
   type AdminCatalog, type AdminCloudflare, type AdminOverview, type AdminPeople,
-  type AdminPerson, type AdminStorage, type AdminSystem, type Count,
+  type AdminPerson, type AdminStorage, type AdminSystem,
+  type AdminVoiceRegistryEntry, type Count,
 } from '../app/admin';
 import { publishAdminBadges } from '../app/admin-badges';
 import {
@@ -1045,68 +1047,261 @@ function SourcesBlock({ catalog }: { catalog: CatalogAnalytics }) {
   );
 }
 
-function VoicesBlock({ catalog }: { catalog: CatalogAnalytics }) {
-  const table = useTableControls(
-    catalog.voices.top,
-    (voice) => voice.name,
-    {
-      name: (v) => v.name,
-      titles: (v) => v.titles,
-      releases: (v) => v.releases,
-    },
-    'releases', -1,
+const VOICE_SOURCES = [
+  'aniliberty', 'animevost', 'animelib', 'yummy', 'kodik', 'cdnvideohub',
+] as const;
+
+function VoiceRegistryTable({ items, caption }: {
+  items: AdminVoiceRegistryEntry[]; caption: string;
+}) {
+  return (
+    <div className="analytics-table-wrap" tabIndex={0} role="region"
+      aria-label={`Таблица: ${caption}. Прокручивается по горизонтали`}>
+      <table className="analytics-table">
+        <caption className="sr-only">{caption}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Студия</th>
+            <th scope="col">Дорожка</th>
+            <th scope="col" className="num">Тайтлов</th>
+            <th scope="col" className="num">Играбельно</th>
+            <th scope="col" className="num">Серий</th>
+            <th scope="col">Источники</th>
+            <th scope="col">Алиасы и ID</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((voice) => (
+            <tr key={voice.key} data-testid="admin-voice-row">
+              <td>
+                {voice.studio}
+                {voice.ambiguous ? (
+                  <span className="admin-self-label">неоднозначно</span>
+                ) : null}
+                {voice.degraded ? (
+                  <span className="admin-self-label">degraded</span>
+                ) : null}
+              </td>
+              <td>{voice.trackType === 'subs' ? 'Субтитры' : 'Дубляж'}</td>
+              <td className="num">{formatCount(voice.titles)}</td>
+              <td className="num">{formatCount(voice.playableTitles)}</td>
+              <td className="num">{formatCount(voice.episodes)}</td>
+              <td>{voice.sources.map(sourceLabel).join(', ') || '—'}</td>
+              <td className="muted small">
+                {[...voice.aliases, ...voice.externalIds].join(', ') || '—'}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
+}
+
+/**
+ * Реестр озвучек: все реальные студии и дорожки материализованного
+ * агрегата плеера, поиск и пагинация backend. Покрытие честное: пока
+ * фазовый цикл не обошёл каталог, счётчики — по проверенной части.
+ */
+function VoicesBlock({ catalog }: { catalog: CatalogAnalytics }) {
+  const pageSize = 50;
+  const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [trackType, setTrackType] = useState('all');
+  const [source, setSource] = useState('all');
+  const [ambiguousOnly, setAmbiguousOnly] = useState(false);
+  const [offset, setOffset] = useState(0);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQuery(query.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
+  const { data, error, loading, reload } = useLoader(useCallback(
+    () => fetchVoiceRegistry({
+      query: debouncedQuery, trackType, source,
+      ambiguous: ambiguousOnly, limit: pageSize, offset,
+    }),
+    [debouncedQuery, trackType, source, ambiguousOnly, offset],
+  ));
+  // useLoader грузит один раз при монтировании; смена фильтра/страницы —
+  // явная перезагрузка тем же путём, что кнопка обновления раздела.
+  const firstLoad = useRef(true);
+  useEffect(() => {
+    if (firstLoad.current) { firstLoad.current = false; return; }
+    void reload();
+  }, [debouncedQuery, trackType, source, ambiguousOnly, offset, reload]);
+
+  const summary = data?.summary ?? catalog.voices.registry ?? null;
+  const filtersActive = Boolean(debouncedQuery) || trackType !== 'all'
+    || source !== 'all' || ambiguousOnly;
+  const total = data?.total ?? null;
+  const from = total && total > 0 ? offset + 1 : 0;
+  const to = total ? Math.min(offset + pageSize, total) : 0;
+
   return (
     <>
       <div className="analytics-stats">
-        <Stat label="Различных озвучек в снимке" value={formatCount(catalog.voices.distinct)} />
-        <Stat label="Релизов с озвучкой" value={formatCount(catalog.voices.releasesWithVoice)} />
+        <Stat label="Студий" value={formatCount(summary?.studios ?? null)} />
+        <Stat label="Дорожек" value={formatCount(summary?.tracks ?? catalog.voices.distinct)}
+          hint={summary
+            ? `дубляж ${formatCount(summary.dubTracks)} · субтитры ${formatCount(summary.subsTracks)}`
+            : undefined} />
+        <Stat label="Покрытие каталога"
+          value={summary?.coveragePercent != null
+            ? formatPercent(summary.coveragePercent) : '—'}
+          hint={summary
+            ? `проверено ${formatCount(summary.checkedTitles)} из ${formatCount(summary.titlesTotal)} тайтлов`
+            : 'реестр ещё не отдаётся этим backend'} />
+        <Stat label="Перечислено / играбельно"
+          value={summary
+            ? `${formatCount(summary.listedTitleVoices)} / ${formatCount(summary.playableTitleVoices)}`
+            : '—'}
+          hint="дорожек по тайтлам; играбельно — есть носитель потока" />
+        <Stat label="Серий покрыто" value={formatCount(summary?.episodes ?? null)} />
+        <Stat label="Неоднозначных" value={formatCount(summary?.ambiguous ?? null)}
+          tone={summary && (summary.ambiguous ?? 0) > 0 ? 'warn' : undefined}
+          hint="ручная очередь, без авто-слияния" />
       </div>
-      {catalog.voices.top.length === 0 ? (
-        <p className="muted" role="status">
-          {catalog.voices.distinct === null
-            ? 'Нет данных об озвучках в этом ответе.'
-            : catalog.voices.distinct > 0
-              ? 'Топ озвучек в этом разделе не отдаётся, только счётчики выше.'
-              : 'Озвучек в снимке нет.'}
+      {summary?.degraded ? (
+        <p className="alert" role="status" data-testid="admin-voices-degraded">
+          Часть проверок деградировала: недоступный источник мог не перечислить
+          свои дорожки. Деградировавших тайтлов: {formatCount(summary.degradedTitles)}.
+          {summary.lastCheckedAt
+            ? ` Последняя проверка: ${formatDateTime(summary.lastCheckedAt)}.`
+            : ''}
         </p>
+      ) : summary && summary.coveragePercent != null && summary.coveragePercent < 100 ? (
+        <p className="muted small" role="status" data-testid="admin-voices-coverage">
+          Реестр материализуется фазами тем же агрегатом, что плеер: счётчики
+          выше — по проверенной части каталога, покрытие растёт по мере цикла.
+        </p>
+      ) : null}
+
+      <div className="toolbar admin-people-toolbar">
+        <label className="field grow">
+          <span className="field-label">Поиск по реестру</span>
+          <input className="input" type="search" value={query}
+            placeholder="Студия, алиас, источник, тип или стабильный ID"
+            data-testid="admin-voices-search"
+            onInput={(e) => {
+              setQuery((e.target as HTMLInputElement).value);
+              setOffset(0);
+            }} />
+        </label>
+        <label className="field">
+          <span className="field-label">Дорожка</span>
+          <select className="input admin-native-select" value={trackType}
+            data-testid="admin-voices-track-filter"
+            onChange={(e) => {
+              setTrackType((e.target as HTMLSelectElement).value);
+              setOffset(0);
+            }}>
+            <option value="all">Все дорожки</option>
+            <option value="dub">Дубляж</option>
+            <option value="subs">Субтитры</option>
+          </select>
+        </label>
+        <label className="field">
+          <span className="field-label">Источник</span>
+          <select className="input admin-native-select" value={source}
+            data-testid="admin-voices-source-filter"
+            onChange={(e) => {
+              setSource((e.target as HTMLSelectElement).value);
+              setOffset(0);
+            }}>
+            <option value="all">Все источники</option>
+            {VOICE_SOURCES.map((item) => (
+              <option key={item} value={item}>{sourceLabel(item)}</option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          <span className="field-label">Неоднозначные</span>
+          <select className="input admin-native-select"
+            value={ambiguousOnly ? 'only' : 'all'}
+            data-testid="admin-voices-ambiguous-filter"
+            onChange={(e) => {
+              setAmbiguousOnly((e.target as HTMLSelectElement).value === 'only');
+              setOffset(0);
+            }}>
+            <option value="all">Все записи</option>
+            <option value="only">Только очередь</option>
+          </select>
+        </label>
+      </div>
+
+      <p className="muted small admin-shown" role="status" data-testid="admin-voices-shown">
+        {loading && !data
+          ? 'Загружаем реестр…'
+          : total === null
+            ? 'Нет данных реестра'
+            : total === 0
+              ? 'Показано 0'
+              : `Показано ${from}–${to} из ${formatCount(total)}`}
+        {filtersActive ? ' по фильтру' : ''}
+        {loading && data ? ' · обновляем…' : ''}
+      </p>
+
+      {error && !data ? (
+        <ErrorState error={error} onRetry={() => void reload()} />
+      ) : !data ? (
+        <p className="muted" role="status">Загружаем реестр озвучек…</p>
+      ) : data.items.length === 0 ? (
+        <div className="empty-state" role="status" data-testid="admin-voices-empty">
+          <strong>
+            {filtersActive ? 'Ничего не нашлось.' : 'Реестр пока пуст.'}
+          </strong>
+          <span>
+            {filtersActive
+              ? 'Измените поиск или фильтры.'
+              : 'Материализация ещё не проверила тайтлы каталога.'}
+          </span>
+          {filtersActive ? (
+            <button type="button" className="btn btn-ghost"
+              onClick={() => {
+                setQuery(''); setTrackType('all'); setSource('all');
+                setAmbiguousOnly(false); setOffset(0);
+              }}>
+              Сбросить фильтры
+            </button>
+          ) : null}
+        </div>
       ) : (
-        <>
-          <TableSearch label="Поиск по озвучкам" value={table.query}
-            onInput={table.setQuery} testId="admin-voices-search" />
-          {table.visible.length === 0 ? (
-            <p className="muted" role="status">Озвучек по фильтру нет.</p>
-          ) : (
-            <div className="analytics-table-wrap" tabIndex={0} role="region"
-              aria-label="Таблица: Озвучки снимка. Прокручивается по горизонтали">
-              <table className="analytics-table">
-                <caption className="sr-only">Озвучки снимка</caption>
-                <thead>
-                  <tr>
-                    <SortTh label="Озвучка" sortKey="name" activeKey={table.sortKey}
-                      dir={table.sortDir} onToggle={table.toggle} />
-                    <SortTh label="Карточек" sortKey="titles" numeric
-                      activeKey={table.sortKey} dir={table.sortDir} onToggle={table.toggle} />
-                    <SortTh label="Релизов" sortKey="releases" numeric
-                      activeKey={table.sortKey} dir={table.sortDir} onToggle={table.toggle} />
-                    <th scope="col">Источники</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {table.visible.map((voice) => (
-                    <tr key={voice.id}>
-                      <td>{voice.name}</td>
-                      <td className="num">{formatCount(voice.titles)}</td>
-                      <td className="num">{formatCount(voice.releases)}</td>
-                      <td>{voice.sources.map(sourceLabel).join(', ') || '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </>
+        <VoiceRegistryTable items={data.items} caption="Реестр озвучек" />
       )}
+
+      {total !== null && total > pageSize ? (
+        <nav className="admin-pagination" aria-label="Страницы реестра озвучек">
+          <button type="button" className="btn btn-ghost"
+            disabled={offset === 0 || loading}
+            data-testid="admin-voices-prev"
+            onClick={() => setOffset(Math.max(0, offset - pageSize))}>
+            Назад
+          </button>
+          <span className="muted small">
+            Страница {data?.page ?? Math.floor(offset / pageSize) + 1} из {data?.totalPages ?? Math.ceil(total / pageSize)}
+          </span>
+          <button type="button" className="btn btn-ghost"
+            disabled={offset + pageSize >= total || loading}
+            data-testid="admin-voices-next"
+            onClick={() => setOffset(offset + pageSize)}>
+            Вперёд
+          </button>
+        </nav>
+      ) : null}
+
+      {data && data.ambiguousItems.length > 0 && !ambiguousOnly ? (
+        <>
+          <h3 className="admin-subhead">Ручная очередь неоднозначных имён</h3>
+          <p className="muted small">
+            Одно имя получило несколько стабильных ID одного источника:
+            записи не сливаются автоматически и ждут ручного решения.
+          </p>
+          <VoiceRegistryTable items={data.ambiguousItems}
+            caption="Неоднозначные озвучки" />
+        </>
+      ) : null}
     </>
   );
 }

@@ -41,7 +41,8 @@ import {
   type Invite, type ShikimoriAccount,
 } from './api';
 import type {
-  AdminAnalytics, AnalyticsProviderRow, CatalogAnalytics, CatalogCompleteness, Count,
+  AdminAnalytics, AnalyticsProviderRow, CatalogAnalytics, CatalogCompleteness,
+  Count, VoiceRegistrySummary,
 } from './analytics';
 
 export type { Count };
@@ -607,6 +608,7 @@ export function normalizeCatalog(raw: unknown): AdminCatalogData | null {
     voices: {
       distinct: asNullableNumber(voices.distinct),
       releasesWithVoice: asNullableNumber(voices.releasesWithVoice),
+      registry: normalizeVoiceRegistrySummary(voices.registry),
       top: asArray<CatalogAnalytics['voices']['top'][number]>(voices.top)
         .filter((v) => v && typeof v.id === 'string')
         .map((v) => ({
@@ -1319,6 +1321,121 @@ export async function fetchAdminBadges(): Promise<AdminBadgeCounts> {
 
 export async function fetchAdminOverview(): Promise<AdminOverview> {
   return normalizeOverview(await apiRequest<unknown>('/api/admin/overview', { auth: true }));
+}
+
+
+export function normalizeVoiceRegistrySummary(raw: unknown): VoiceRegistrySummary | null {
+  const r = asRecord(raw);
+  if (Object.keys(r).length === 0) return null;
+  return {
+    studios: asNullableNumber(r.studios),
+    tracks: asNullableNumber(r.tracks),
+    dubTracks: asNullableNumber(r.dubTracks),
+    subsTracks: asNullableNumber(r.subsTracks),
+    ambiguous: asNullableNumber(r.ambiguous),
+    checkedTitles: asNullableNumber(r.checkedTitles),
+    titlesTotal: asNullableNumber(r.titlesTotal),
+    coveragePercent: asNullableNumber(r.coveragePercent),
+    degradedTitles: asNullableNumber(r.degradedTitles),
+    degraded: r.degraded === true,
+    lastCheckedAt: asString(r.lastCheckedAt),
+    cycle: asNullableNumber(r.cycle),
+    lastBatchMs: asNullableNumber(r.lastBatchMs),
+    listedTitleVoices: asNullableNumber(r.listedTitleVoices),
+    playableTitleVoices: asNullableNumber(r.playableTitleVoices),
+    episodes: asNullableNumber(r.episodes),
+  };
+}
+
+export interface AdminVoiceRegistryEntry {
+  key: string;
+  studio: string;
+  trackType: 'dub' | 'subs';
+  titles: Count;
+  playableTitles: Count;
+  episodes: Count;
+  sources: string[];
+  aliases: string[];
+  externalIds: string[];
+  ambiguous: boolean;
+  degraded: boolean;
+  lastObservedAt: string | null;
+}
+
+export interface AdminVoiceRegistry {
+  generatedAt: string | null;
+  summary: VoiceRegistrySummary | null;
+  items: AdminVoiceRegistryEntry[];
+  total: Count;
+  limit: number;
+  offset: number;
+  page: number;
+  totalPages: number;
+  ambiguousItems: AdminVoiceRegistryEntry[];
+}
+
+function normalizeVoiceRegistryEntry(raw: unknown): AdminVoiceRegistryEntry | null {
+  const r = asRecord(raw);
+  if (typeof r.key !== 'string' || !r.key || typeof r.studio !== 'string' || !r.studio) return null;
+  return {
+    key: r.key,
+    studio: r.studio,
+    trackType: r.trackType === 'subs' ? 'subs' : 'dub',
+    titles: asNullableNumber(r.titles),
+    playableTitles: asNullableNumber(r.playableTitles),
+    episodes: asNullableNumber(r.episodes),
+    sources: asStringArray(r.sources),
+    aliases: asStringArray(r.aliases),
+    externalIds: asStringArray(r.externalIds),
+    ambiguous: r.ambiguous === true,
+    degraded: r.degraded === true,
+    lastObservedAt: asString(r.lastObservedAt),
+  };
+}
+
+export function normalizeVoiceRegistry(raw: unknown): AdminVoiceRegistry {
+  const r = asRecord(raw);
+  const limit = asNullableNumber(r.limit) ?? 50;
+  const offset = asNullableNumber(r.offset) ?? 0;
+  return {
+    generatedAt: asString(r.generatedAt),
+    summary: normalizeVoiceRegistrySummary(r.summary),
+    items: asArray<unknown>(r.items)
+      .map(normalizeVoiceRegistryEntry)
+      .filter((e): e is AdminVoiceRegistryEntry => e !== null),
+    total: asNullableNumber(r.total),
+    limit, offset,
+    page: asNullableNumber(r.page) ?? Math.floor(offset / Math.max(1, limit)) + 1,
+    totalPages: asNullableNumber(r.totalPages) ?? 1,
+    ambiguousItems: asArray<unknown>(r.ambiguousItems)
+      .map(normalizeVoiceRegistryEntry)
+      .filter((e): e is AdminVoiceRegistryEntry => e !== null),
+  };
+}
+
+export interface AdminVoiceRegistryQuery {
+  query?: string;
+  source?: string;
+  trackType?: string;
+  ambiguous?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+/** Реестр озвучек с поиском и пагинацией backend (developer/admin). */
+export async function fetchVoiceRegistry(
+  params: AdminVoiceRegistryQuery = {},
+): Promise<AdminVoiceRegistry> {
+  const search = new URLSearchParams();
+  search.set('limit', String(params.limit ?? 50));
+  search.set('offset', String(params.offset ?? 0));
+  if (params.query?.trim()) search.set('q', params.query.trim());
+  if (params.source && params.source !== 'all') search.set('source', params.source);
+  if (params.trackType && params.trackType !== 'all') search.set('trackType', params.trackType);
+  if (params.ambiguous) search.set('ambiguous', '1');
+  return normalizeVoiceRegistry(await apiRequest<unknown>(
+    `/api/admin/catalog/voices?${search.toString()}`, { auth: true },
+  ));
 }
 
 export async function fetchAdminCatalog(): Promise<AdminCatalog> {
