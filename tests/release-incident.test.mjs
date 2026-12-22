@@ -276,3 +276,14 @@ describe('ревью гонок: shadow-кандидат с резервом', (
     expect(ledger.previousCandidate).toBe('2.28.4');
   });
 });
+
+describe('ревью операционной безопасности workflow', () => {
+  it('fetch hotfix-ветки перед тегом, сценарии e2e обязательны', () => {
+    const workflow = readFileSync(
+      new URL('../.github/workflows/release-incident.yml', import.meta.url), 'utf8',
+    );
+    expect(workflow).toContain('git fetch origin "refs/heads/$branch');
+    expect(workflow).toContain('Нужны сценарии локального e2e');
+    expect(workflow).toContain("if: inputs.kind == 'hotfix'\n        continue-on-error: true");
+  });
+});
