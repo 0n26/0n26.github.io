@@ -7,7 +7,7 @@ import {
   parseShikimoriIdInput,
   fetchStream, fetchTitle, fetchVoiceEpisodes, normalizeDescription, normalizeScreenshots,
   normalizeStreams, rejectMatch, resolveMatch,
-  statusLabel, titleAltName, titleName, titleSources, typeLabel,
+  statusLabel, titleAltName, titleName, titleSources, typeLabel, visibleRating,
   type CanonicalTitle,
 } from '../src/app/catalog';
 import {
@@ -364,6 +364,16 @@ describe('catalog labels', () => {
     expect(episodesLabel({ status: 'ongoing', episodes: 12, episodesAired: 5 },
       [{ id: 'v', name: 'X', episodeCount: 6 }])).toBe('Серий: 6 из 12');
     expect(episodesLabel({ status: 'ongoing', episodes: null, episodesAired: 5 })).toBe('Вышло серий: 5');
+  });
+
+  it('visibleRating: 0 — отсутствие рейтинга, бейдж ★0.00 не показывается', () => {
+    expect(visibleRating(0)).toBeNull();
+    expect(visibleRating(null)).toBeNull();
+    expect(visibleRating(undefined)).toBeNull();
+    expect(visibleRating(-1)).toBeNull();
+    expect(visibleRating(Number.NaN)).toBeNull();
+    expect(visibleRating(0.5)).toBe(0.5);
+    expect(visibleRating(9.31)).toBe(9.31);
   });
 
   it('type/status/source labels', () => {

@@ -2444,6 +2444,18 @@ a.community-actor:hover .community-actor-name { color: var(--accent); }
 .recommendations-notice-text { min-width: 0; overflow-wrap: anywhere; }
 .recommendations-notice-close { min-width: 44px; padding: 8px; }
 .catalog-sort-note { margin: -8px 0 16px; }
+/* Чипы активных фильтров каталога: видны и при непустой выдаче, каждый
+   снимает свой фильтр; длинный поисковый запрос не распирает строку. */
+.catalog-active-filters {
+  display: flex; flex-wrap: wrap; gap: 8px; margin: -8px 0 16px;
+}
+.catalog-filter-chip, .catalog-filter-reset {
+  display: inline-flex; align-items: center; gap: 8px;
+  max-width: 100%; text-align: left; overflow-wrap: anywhere;
+}
+.catalog-filter-chip:hover { color: var(--accent); }
+.catalog-filter-reset { color: var(--accent); border-color: var(--accent); }
+.catalog-filter-reset:hover { background: var(--surface-muted); }
 /* Седьмой пункт навигации («Рекомендации»): шапка не должна переполняться
    до мобильного брейкпоинта. */
 @media (max-width: 1280px) {

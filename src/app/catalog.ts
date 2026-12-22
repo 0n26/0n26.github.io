@@ -713,6 +713,17 @@ export function statusLabel(status: string | null | undefined): string | null {
 }
 
 /**
+ * Рейтинг для показа и сортировки: 0 у Shikimori означает «оценок ещё
+ * нет», а не настоящий ноль, поэтому ноль, отрицательное и нечисловое
+ * значение трактуются как отсутствие рейтинга (null).
+ */
+export function visibleRating(rating: number | null | undefined): number | null {
+  return typeof rating === 'number' && Number.isFinite(rating) && rating > 0
+    ? rating
+    : null;
+}
+
+/**
  * Подпись числа серий. episodesAired у Shikimori ненадёжен для завершённых
  * тайтлов (Фрирен: 27 из 28 при status=released и всех 28 в озвучках,
  * у старых тайтлов бывает 0), поэтому вышедшие считаем честно: завершённый

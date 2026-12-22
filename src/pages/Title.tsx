@@ -7,7 +7,7 @@ import type { ComponentType } from 'preact';
 import { ApiError, getSession } from '../app/api';
 import {
   dedupeVoices, descriptionParagraphs, episodesLabel, fetchTitle, statusLabel, titleAltName,
-  titleName, typeLabel, type CanonicalTitle, type Voice,
+  titleName, typeLabel, visibleRating, type CanonicalTitle, type Voice,
 } from '../app/catalog';
 import { ErrorState, LoginRequired, isUnauthorized } from '../ui/States';
 import { Poster } from '../ui/TitleCard';
@@ -163,6 +163,7 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
   }
 
   const name = titleName(title.titles);
+  const rating = visibleRating(title.rating);
   const alt = titleAltName(title.titles);
   const meta = [
     title.year ? String(title.year) : null,
@@ -179,8 +180,8 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
       <div className="title-head">
         <span className="poster title-poster">
           <Poster url={title.posterUrl} name={name} />
-          {title.rating !== null ? (
-            <span className="rating-badge">★ {title.rating.toFixed(2)}</span>
+          {rating !== null ? (
+            <span className="rating-badge">★ {rating.toFixed(2)}</span>
           ) : null}
         </span>
         <div className="title-main">

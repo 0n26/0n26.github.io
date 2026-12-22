@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { saveSession } from '../src/app/api';
 import type { CanonicalTitle } from '../src/app/catalog';
 import {
-  catalogSortHint, parseCatalogSort, sortCatalogItems,
+  CATALOG_SORT_ITEMS, parseCatalogSort, sortCatalogItems,
 } from '../src/app/catalog-sort';
 import {
   buildRecommendations, deleteRecommendationFeedback, entryTasteWeight,
@@ -518,16 +518,30 @@ describe('catalog-sort', () => {
     expect(parseCatalogSort(undefined)).toBe('default');
   });
 
-  it('подсказка объясняет только порядок по умолчанию', () => {
-    expect(catalogSortHint('default')).toContain('самым высоким рейтингом');
-    expect(catalogSortHint('default')).toContain('без рейтинга');
-    for (const sort of ['rating', 'year-desc', 'year-asc', 'title'] as const) {
-      expect(catalogSortHint(sort)).toBeNull();
-    }
+  it('название сортировки по умолчанию объясняет порядок без подсказки', () => {
+    expect(CATALOG_SORT_ITEMS.find((i) => i.value === 'default')?.label)
+      .toBe('Сначала с высоким рейтингом');
   });
 
   it('рейтинг по убыванию, null в конце, тай-брейк по году', () => {
     expect(ids(sortCatalogItems(items, 'rating'))).toEqual([3, 4, 1, 2]);
+  });
+
+  it('рейтинг 0 — отсутствие рейтинга: в конце, как null, а не перед ним', () => {
+    const withZero = [
+      title({
+        shikimoriId: 5, rating: 0, year: 2025,
+        titles: { ru: 'Эпсилон', en: null, original: null },
+      }),
+      title({
+        shikimoriId: 6, rating: 0.5, year: 2000,
+        titles: { ru: 'Дзета', en: null, original: null },
+      }),
+      ...items,
+    ];
+    // 0.5 — настоящий рейтинг и идёт раньше безрейтинговых; 0 и null
+    // между собой разрешаются годом (2025 раньше 2024).
+    expect(ids(sortCatalogItems(withZero, 'rating'))).toEqual([3, 4, 1, 6, 5, 2]);
   });
 
   it('год новые/старые, null всегда в конце', () => {

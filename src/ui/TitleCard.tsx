@@ -1,7 +1,7 @@
 import { memo } from 'preact/compat';
 import {
   statusLabel, titleAltName, titleName, typeLabel, visibleDubLabels,
-  type CanonicalTitle,
+  visibleRating, type CanonicalTitle,
 } from '../app/catalog';
 import { animePath } from '../app/router';
 
@@ -40,13 +40,14 @@ export const TitleCard = memo(function TitleCard({ title, priority = false }: { 
   // Озвучка, названная внутренним именем, бейджем не показывается:
   // фильтрация общая с расписанием (visibleDubLabels).
   const dubs = visibleDubLabels(title.releases);
+  const rating = visibleRating(title.rating);
   return (
     <a className="title-card" href={animePath(title.shikimoriId)}>
       <span className="poster">
         <Poster url={title.posterUrl} name={name} priority={priority} />
-        {title.rating !== null ? (
-          <span className="rating-badge" aria-label={`Рейтинг ${title.rating.toFixed(2)}`}>
-            ★ {title.rating.toFixed(2)}
+        {rating !== null ? (
+          <span className="rating-badge" aria-label={`Рейтинг ${rating.toFixed(2)}`}>
+            ★ {rating.toFixed(2)}
           </span>
         ) : null}
       </span>

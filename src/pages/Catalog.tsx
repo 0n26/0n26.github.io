@@ -22,11 +22,11 @@ import {
   type CatalogCacheStatus, type CatalogSnapshotData, type LocalCatalogFilters,
 } from '../app/catalog-cache';
 import {
-  CATALOG_SORT_ITEMS, catalogSortHint, parseCatalogSort, sortCatalogItems, type CatalogSort,
+  CATALOG_SORT_ITEMS, parseCatalogSort, sortCatalogItems, type CatalogSort,
 } from '../app/catalog-sort';
 import {
-  CATALOG_PAGE_SIZE, catalogLoadMoreAriaLabel, catalogLoadMoreLabel,
-  catalogShownLabel, formatCatalogCount,
+  CATALOG_PAGE_SIZE, catalogCountLabel, catalogLoadMoreAriaLabel,
+  catalogLoadMoreLabel, catalogShownLabel, formatCatalogCount,
 } from '../app/catalog-pagination';
 import {
   FALLBACK_GENRES, fallbackYearItems, parseCatalogYearParam,
@@ -626,6 +626,46 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
     setSearchInput('');
     setFilters({ q: '', type: ALL, status: ALL, genre: ALL, year: ALL, sort: 'default' });
   };
+  // Чипы активных фильтров видны и при непустой выдаче, а не только в
+  // пустом состоянии: каждый чип снимает свой фильтр, рядом сброс всего.
+  const activeChips: { key: string; label: string; clear: () => void }[] = [];
+  if (filters.q.trim()) {
+    activeChips.push({
+      key: 'q',
+      label: `Поиск: ${filters.q.trim()}`,
+      clear: () => {
+        setSearchInput('');
+        setFilters((prev) => ({ ...prev, q: '' }));
+      },
+    });
+  }
+  const facetChip = (
+    key: 'type' | 'status' | 'genre' | 'year',
+    title: string,
+    valueLabel: string,
+  ) => {
+    if (filters[key] !== ALL) {
+      activeChips.push({
+        key,
+        label: `${title}: ${valueLabel}`,
+        clear: () => setFilters((prev) => ({ ...prev, [key]: ALL })),
+      });
+    }
+  };
+  facetChip('type', 'Тип', typeItems.find((i) => i.value === filters.type)?.label ?? filters.type);
+  facetChip('status', 'Статус', statusItems.find((i) => i.value === filters.status)?.label ?? filters.status);
+  facetChip('genre', 'Жанр', genreSelectValue);
+  facetChip('year', 'Год', filters.year);
+  if (filters.sort !== 'default') {
+    activeChips.push({
+      key: 'sort',
+      label: `Сортировка: ${CATALOG_SORT_ITEMS.find((i) => i.value === filters.sort)?.label ?? filters.sort}`,
+      clear: () => setFilters((prev) => ({ ...prev, sort: 'default' })),
+    });
+  }
+  // Общий размер каталога известен только по локальному снимку; в
+  // постраничном пути счётчик не притворяется, что знает его.
+  const catalogTotal = phase !== 'fallback' && snapshot ? snapshot.items.length : null;
   const loadMore = () => {
     if (phase === 'fallback') {
       if (!items) return;
@@ -689,11 +729,30 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
           testId="catalog-sort-select" />
       </div>
 
-      {catalogSortHint(filters.sort) ? (
-        <p className="muted small catalog-sort-note"
-          data-testid="catalog-sort-default-hint">
-          {catalogSortHint(filters.sort)}
-        </p>
+      {activeChips.length > 0 ? (
+        <div className="catalog-active-filters" data-testid="catalog-active-filters"
+          aria-label="Активные фильтры">
+          {activeChips.map((chip) => (
+            <button
+              key={chip.key}
+              type="button"
+              className="chip catalog-filter-chip"
+              aria-label={`Убрать фильтр: ${chip.label}`}
+              onClick={chip.clear}
+            >
+              <span>{chip.label}</span>
+              <span aria-hidden="true">×</span>
+            </button>
+          ))}
+          <button
+            type="button"
+            className="chip catalog-filter-reset"
+            data-testid="catalog-reset-filters"
+            onClick={resetFilters}
+          >
+            Сбросить всё
+          </button>
+        </div>
       ) : null}
 
       {phase === 'fallback' && filters.sort !== 'default' ? (
@@ -752,8 +811,8 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
         </div>
       ) : (
         <>
-          <p className="muted small" role="status">
-            {filters.q.trim() ? 'Найдено' : 'Тайтлов в каталоге'}: {formatCatalogCount(total)}
+          <p className="muted small" role="status" data-testid="catalog-count">
+            {catalogCountLabel(total, catalogTotal, hasSearchFilters)}
           </p>
           {phase === 'snapshot' && searchPending ? (
             <p className="muted small" role="status" data-testid="catalog-search-pending">
