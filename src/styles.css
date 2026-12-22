@@ -2300,7 +2300,7 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
 }
 .pwa-update-prompt[data-state="error"] { border-color: var(--danger, #C0392B); }
 .pwa-update-text { display: flex; flex-direction: column; gap: 4px; flex: 1 1 260px; min-width: 0; }
-.pwa-update-text span { color: var(--muted); font-size: 14px; line-height: 1.45; }
+.pwa-update-text span { color: var(--text-muted); font-size: 14px; line-height: 1.45; }
 .pwa-update-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .pwa-update-actions .btn { min-height: 44px; }
 .pwa-update-progress {
@@ -2440,17 +2440,39 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
    типографика 14/16/20, цифры tabular-nums, цели не меньше 44px. */
 .feed-page { max-width: 860px; }
 .feed-lead { margin: 0 0 16px; }
-.feed-filter { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 24px; }
+.feed-filter-row {
+  display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap;
+  margin: 0 0 24px;
+}
+.feed-filter { display: flex; gap: 8px; flex-wrap: wrap; }
+/* Статус обновления резервирует строку: список при смене фильтра не прыгает. */
+.feed-filter-status { margin: 0; min-height: 20px; }
 .feed-list, .community-list {
   list-style: none; margin: 0; padding: 0;
   display: flex; flex-direction: column; gap: 12px;
 }
+.feed-list.is-refreshing { opacity: .55; }
 .feed-card, .community-card {
   background: var(--surface); border: 1px solid var(--border);
   border-radius: 16px; padding: 16px 20px; min-width: 0;
 }
 .feed-card { display: flex; gap: 16px; align-items: flex-start; }
 .feed-card-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.feed-card-head {
+  display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap;
+  min-width: 0;
+}
+.feed-card-time { white-space: nowrap; }
+/* Лёгкий тип-маркер для сканирования: точка и подпись, без полос и заливок. */
+.feed-type-marker {
+  display: inline-flex; align-items: center; gap: 6px; margin-left: auto;
+  padding: 3px 10px; border: 1px solid var(--border); border-radius: 999px;
+  color: var(--text-muted); font-size: 12px; font-weight: 650; white-space: nowrap;
+}
+.feed-type-dot {
+  width: 7px; height: 7px; border-radius: 999px; background: var(--accent);
+  flex: none;
+}
 .feed-card-text { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
 .feed-title-link { font-weight: 650; text-decoration: none; }
 .feed-title-link:hover { text-decoration: underline; text-underline-offset: 3px; }
@@ -2462,9 +2484,63 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
 .feed-poster .poster-fallback { font-size: 24px; }
 .feed-like { gap: 6px; font-variant-numeric: tabular-nums; }
 .feed-like.is-liked { color: var(--danger); border-color: var(--danger); }
+.feed-like:disabled { cursor: not-allowed; opacity: .6; }
 .feed-like-count { font-weight: 700; }
+/* Своё событие: статичный счётчик той же высоты, что кнопка лайка. */
+.feed-like-static {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 44px;
+  padding: 0 6px; color: var(--text-muted); font-variant-numeric: tabular-nums;
+}
+.feed-like-error { margin: 0; }
+.feed-refresh-error {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin: 0 0 16px; padding: 12px 16px;
+  border: 1px solid var(--danger); border-radius: 12px;
+}
 .feed-more { display: flex; justify-content: center; margin-top: 20px; }
 .feed-end { text-align: center; margin-top: 20px; }
+/* Скелетон ленты повторяет геометрию карточки: аватар, имя, маркер,
+   две строки текста, лайк и постер справа. */
+.feed-skeleton-avatar {
+  width: 44px; height: 44px; border-radius: 999px; flex: none;
+  background: var(--surface-muted);
+}
+.feed-skeleton-name {
+  width: 120px; height: 16px; border-radius: 8px;
+  background: var(--surface-muted);
+}
+.feed-skeleton-marker {
+  width: 84px; height: 24px; border-radius: 999px; margin-left: auto;
+  background: var(--surface-muted);
+}
+.feed-skeleton-text {
+  display: block; height: 16px; border-radius: 8px;
+  background: var(--surface-muted);
+}
+.feed-skeleton-text.short { width: 55%; }
+.feed-skeleton-like {
+  width: 64px; height: 44px; border-radius: 12px;
+  background: var(--surface-muted);
+}
+.feed-skeleton-poster {
+  width: 64px; aspect-ratio: 2 / 3; border-radius: 12px; flex: none;
+  background: var(--surface-muted);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .feed-skeleton-avatar, .feed-skeleton-name, .feed-skeleton-marker,
+  .feed-skeleton-text, .feed-skeleton-like, .feed-skeleton-poster {
+    animation: pulse-opacity 1.4s ease-in-out infinite;
+  }
+}
+@media (max-width: 480px) {
+  /* Чипы узкой сеткой 2x2: на 320px не три ряда рваной высоты. */
+  .feed-filter {
+    display: grid; grid-template-columns: 1fr 1fr; width: 100%;
+  }
+  .feed-filter .economy-filter-btn { padding: 10px 8px; }
+  .feed-filter-status { flex-basis: 100%; }
+  .feed-skeleton-poster { width: 52px; }
+}
 
 .community-actor {
   display: inline-flex; align-items: center; gap: 10px; min-height: 44px;

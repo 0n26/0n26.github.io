@@ -2,9 +2,10 @@
 // Контракт backend (gateway проксирует в anhub-social):
 //   GET    /api/social/feed?cursor=&limit=&filter=all|watch|reviews|
 //          achievements_purchases (курсор внутри фильтра)
-//          -> { items: [{ id, type, actor, titleId?, titleName?, posterUrl?,
-//                         payload, createdAt, likes: { count, likedByMe } }],
-//               nextCursor }
+//          -> { items: [{ id, type, actor, isOwn, titleId?, titleName?,
+//                         posterUrl?, payload, createdAt,
+//                         likes: { count, likedByMe } }], nextCursor }
+//          Лента несёт свои события и события друзей; своё не лайкается.
 //   POST   /api/social/feed/:eventId/like            toggle
 //   GET    /api/social/titles/:id/reviews?filter=all|recommended|not_recommended
 //          &sort=helpful|new&cursor=&limit=
@@ -53,6 +54,8 @@ export interface FeedEvent {
   id: string;
   type: string;
   actor: CommunityActor;
+  /** Своё событие: backend помечает isOwn, экран показывает статичный счётчик. */
+  isOwn: boolean;
   titleId: number | null;
   titleName: string | null;
   posterUrl: string | null;
@@ -69,11 +72,12 @@ export interface FeedPage {
 /** Фильтр ленты друзей по группам событий. */
 export type FeedFilter = 'all' | 'watch' | 'reviews' | 'achievements_purchases';
 
-export const FEED_FILTER_ITEMS: { value: FeedFilter; label: string }[] = [
+/** label: короткая подпись чипа, fullLabel: полное имя для скринридера. */
+export const FEED_FILTER_ITEMS: { value: FeedFilter; label: string; fullLabel?: string }[] = [
   { value: 'all', label: 'Все' },
   { value: 'watch', label: 'Просмотр' },
   { value: 'reviews', label: 'Отзывы' },
-  { value: 'achievements_purchases', label: 'Достижения и покупки' },
+  { value: 'achievements_purchases', label: 'Достижения', fullLabel: 'Достижения и покупки' },
 ];
 
 /** Типы событий каждой группы фильтра (тот же контракт, что на backend). */
@@ -102,25 +106,70 @@ export function feedFilterEmptyText(filter: FeedFilter): { title: string; text: 
     case 'watch':
       return {
         title: 'Событий просмотра пока нет.',
-        text: 'Здесь появятся списки, серии и оценки друзей.',
+        text: 'Здесь появятся ваши списки, серии и оценки и такие же события друзей.',
       };
     case 'reviews':
       return {
-        title: 'Отзывов друзей пока нет.',
-        text: 'Здесь появятся отзывы друзей на тайтлы: рекомендуют они их или нет.',
+        title: 'Отзывов пока нет.',
+        text: 'Здесь появятся ваши отзывы и отзывы друзей на тайтлы: рекомендуют они их или нет.',
       };
     case 'achievements_purchases':
       return {
         title: 'Достижений и покупок пока нет.',
-        text: 'Здесь появятся достижения, уровни, покупки и карточки друзей.',
+        text: 'Здесь появятся ваши достижения, уровни, покупки и карточки и такие же события друзей.',
       };
     default:
       return {
         title: 'Пока тихо.',
-        text: 'Здесь появятся события друзей: списки, оценки, отзывы, '
+        text: 'Здесь появятся ваши события и события друзей: списки, оценки, отзывы, '
           + 'достижения и карточки. Добавьте участников в друзья, чтобы лента ожила.',
       };
   }
+}
+
+/** Своё событие: явный isOwn backend или актор совпал с текущим участником. */
+export function feedEventIsOwn(
+  event: Pick<FeedEvent, 'isOwn' | 'actor'>,
+  viewerId: string | null | undefined,
+): boolean {
+  return event.isOwn || (Boolean(viewerId) && event.actor.id === viewerId);
+}
+
+/**
+ * Ключ набора тайтлов ленты: названия и постеры зависят только от него,
+ * а не от массива событий. Лайк меняет события, но не набор, поэтому
+ * чтение снимка каталога лайком не отменяется и не перезапускается.
+ */
+export function feedTitleIdsKey(
+  items: readonly Pick<FeedEvent, 'titleId'>[] | null | undefined,
+): string {
+  const ids = new Set<number>();
+  for (const item of items ?? []) {
+    if (item.titleId !== null) ids.add(item.titleId);
+  }
+  return [...ids].sort((a, b) => a - b).join(',');
+}
+
+/** Короткий тип-маркер карточки: сканирование ленты без чтения текста. */
+export function feedEventTypeLabel(type: string): string {
+  const kind = type.toLowerCase();
+  if (kind === 'list_status' || kind.includes('list') || kind === 'status') return 'Список';
+  if (kind === 'episodes' || kind.includes('episode') || kind.includes('watch')
+    || kind.includes('progress')) return 'Просмотр';
+  if (kind === 'score' || kind.includes('score') || kind.includes('rating')
+    || kind.includes('rated')) return 'Оценка';
+  if (kind === 'achievement' || kind.includes('achievement') || kind.includes('badge')) {
+    return 'Достижение';
+  }
+  if (kind === 'level' || kind.includes('level')) return 'Уровень';
+  if (kind === 'craft' || kind.includes('craft')) return 'Крафт';
+  if (kind === 'card' || kind.includes('card')) return 'Карточка';
+  if (kind === 'purchase' || kind.includes('purchase') || kind.includes('shop')
+    || kind.includes('buy') || kind.includes('market')) return 'Покупка';
+  if (kind.includes('review')) return 'Отзыв';
+  if (kind.includes('comment')) return 'Комментарий';
+  if (kind.includes('friend')) return 'Друзья';
+  return 'Событие';
 }
 
 export interface Review {
@@ -386,6 +435,7 @@ export function normalizeFeedEvent(raw: unknown): FeedEvent | null {
     id,
     type: str(record.type, record.kind, record.eventType, record.event_type) ?? 'activity',
     actor: actorOf(record),
+    isOwn: bool(record.isOwn, record.is_own, record.isMine, record.is_mine, record.mine),
     titleId: titleIdOf(record),
     titleName: str(
       record.titleName, record.title_name, payload.titleName, payload.title_name,
@@ -656,10 +706,11 @@ function payloadNum(payload: Record<string, unknown>, ...keys: string[]): number
 }
 
 /**
- * Текст события без имени актора и названия тайтла (их показывает карточка):
- * «добавил(а) в список · Смотрю», «оценил(а) на 9/10» и т.п. Тип события
- * сопоставляется по подстрокам: backend может называть типы list_added,
- * score_set, achievement_unlocked, level_up, shop_purchase, card_drop…
+ * Текст события без имени актора и названия тайтла (их показывает карточка).
+ * Формулировки нейтральные, именные: «В списке: Смотрю», «Оценка 9/10»,
+ * без гендерных глаголов вида «обновил(а)». Тип события сопоставляется
+ * по подстрокам: backend может называть типы list_added, score_set,
+ * achievement_unlocked, level_up, shop_purchase, card_drop…
  */
 const RARITY_LABELS: Record<string, string> = {
   common: 'обычная', uncommon: 'необычная', rare: 'редкая',
@@ -692,31 +743,29 @@ export function formatFeedEvent(event: Pick<FeedEvent, 'type' | 'payload'>): str
     ? rawName : null;
 
   if (type === 'list_status' || type.includes('list') || type === 'status') {
-    const parts = ['обновил(а) список'];
-    if (status) parts.push(listStatusLabel(status));
-    return parts.join(' · ');
+    return status ? `В списке: ${listStatusLabel(status)}` : 'Обновление списка';
   }
   if (type === 'episodes' || type.includes('episode') || type.includes('watch')
     || type.includes('progress')) {
     return episodes !== null && episodes > 0
-      ? `посмотрел(а) ${Math.floor(episodes)} сер.`
-      : 'продолжил(а) просмотр';
+      ? `Просмотрено серий: ${Math.floor(episodes)}`
+      : 'Продолжение просмотра';
   }
   if (type === 'score' || type.includes('score') || type.includes('rating')
     || type.includes('rated')) {
-    return score !== null ? `оценил(а) на ${Math.floor(score)}/10` : 'поставил(а) оценку';
+    return score !== null ? `Оценка ${Math.floor(score)}/10` : 'Новая оценка';
   }
   if (type === 'achievement' || type.includes('achievement') || type.includes('badge')) {
-    const parts = [name ? `получил(а) достижение «${name}»` : 'получил(а) достижение'];
+    const parts = [name ? `Достижение «${name}»` : 'Новое достижение'];
     if (xp !== null && xp > 0) parts.push(`+${Math.floor(xp)} XP`);
     return parts.join(' · ');
   }
   if (type === 'level' || type.includes('level')) {
-    return level !== null ? `достиг(ла) уровня ${Math.floor(level)}` : 'повысил(а) уровень';
+    return level !== null ? `Уровень ${Math.floor(level)}` : 'Новый уровень';
   }
   if (type === 'craft' || type.includes('craft')) {
     const rarity = payloadStr(payload, 'rarity');
-    const parts = [name ? `скрафтил(а) «${name}»` : 'скрафтил(а) предмет'];
+    const parts = [name ? `Крафт: «${name}»` : 'Крафт предмета'];
     if (rarity && RARITY_LABELS[rarity]) parts.push(`${RARITY_LABELS[rarity]} редкость`);
     return parts.join(' · ');
   }
@@ -724,10 +773,10 @@ export function formatFeedEvent(event: Pick<FeedEvent, 'type' | 'payload'>): str
     const cardNo = payloadNum(payload, 'cardNo', 'card_no');
     const episode = payloadNum(payload, 'episode');
     const parts = [name
-      ? `получил(а) карточку «${name}»`
+      ? `Карточка «${name}»`
       : cardNo !== null
-        ? `получил(а) карточку №${Math.floor(cardNo)}`
-        : 'получил(а) карточку тайтла'];
+        ? `Карточка №${Math.floor(cardNo)}`
+        : 'Карточка тайтла'];
     if (episode !== null && episode > 0) parts.push(`серия ${Math.floor(episode)}`);
     return parts.join(' · ');
   }
@@ -755,22 +804,22 @@ export function formatFeedEvent(event: Pick<FeedEvent, 'type' | 'payload'>): str
       && !/^[a-z0-9]+(?:[:_-][a-z0-9]+)*$/i.test(reason.trim()) ? reason : null;
     const label = shopItemLabel(itemId) ?? name ?? humanReason;
     const parts = [label
-      ? `купил(а) ${place} «${label}»`
-      : `совершил(а) покупку ${place}`];
+      ? `Покупка ${place}: «${label}»`
+      : `Покупка ${place}`];
     if (price !== null && price > 0) parts.push(`${Math.floor(price)} очк.`);
     return parts.join(' · ');
   }
   if (type.includes('review')) {
     const recommended = payload.recommended;
-    if (recommended === true) return 'рекомендует тайтл в отзыве';
-    if (recommended === false) return 'не рекомендует тайтл в отзыве';
-    return 'написал(а) отзыв';
+    if (recommended === true) return 'Отзыв: рекомендует';
+    if (recommended === false) return 'Отзыв: не рекомендует';
+    return 'Новый отзыв';
   }
-  if (type.includes('comment')) return 'оставил(а) комментарий';
-  if (type.includes('friend')) return 'подружился(ась) с участником';
-  if (status) return `обновил(а) список · ${listStatusLabel(status)}`;
+  if (type.includes('comment')) return 'Новый комментарий';
+  if (type.includes('friend')) return 'Новый друг в AnHub';
+  if (status) return `В списке: ${listStatusLabel(status)}`;
   if (name) return `«${name}»`;
-  return 'новая активность';
+  return 'Новая активность';
 }
 
 /** Относительное время по-русски: «только что», «5 мин назад», дата для старых. */

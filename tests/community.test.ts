@@ -3,7 +3,8 @@ import { saveSession } from '../src/app/api';
 import {
   adjustReviewSummary, canModerateCommunity, createComment, createReport,
   createReview, createReviewReply, deleteComment, deleteReview,
-  deleteReviewReply, feedEventMatchesFilter, feedFilterEmptyText,
+  deleteReviewReply, feedEventIsOwn, feedEventMatchesFilter,
+  feedEventTypeLabel, feedFilterEmptyText, feedTitleIdsKey,
   communityErrorMessage, fetchComments, fetchFeed, fetchReports, fetchReportsPage,
   fetchReviewReplies,
   fetchReviews, formatFeedEvent, formatRelativeTime, markReplyParentDeleted,
@@ -113,35 +114,35 @@ describe('текст событий ленты', () => {
   it('списки, оценки, достижения, уровень, покупки, карточки', () => {
     // Точные типы и payload backend anhub-social.
     expect(formatFeedEvent({ type: 'list_status', payload: { status: 'planned' } }))
-      .toContain('обновил(а) список');
+      .toBe('В списке: Планирую');
     expect(formatFeedEvent({ type: 'list_status', payload: { status: 'watching' } }))
       .toContain('Смотрю');
     expect(formatFeedEvent({ type: 'episodes', payload: { status: 'watching', episodes: 18 } }))
-      .toBe('посмотрел(а) 18 сер.');
+      .toBe('Просмотрено серий: 18');
     expect(formatFeedEvent({ type: 'score', payload: { status: 'completed', score: 9 } }))
-      .toBe('оценил(а) на 9/10');
+      .toBe('Оценка 9/10');
     expect(formatFeedEvent({ type: 'achievement', payload: { code: 'first', title: 'Первый шаг', xp: 100 } }))
-      .toContain('достижение «Первый шаг»');
+      .toContain('Достижение «Первый шаг»');
     expect(formatFeedEvent({ type: 'achievement', payload: { code: 'first', title: 'Первый шаг', xp: 100 } }))
       .toContain('+100 XP');
     expect(formatFeedEvent({ type: 'level', payload: { level: 10, xp: 5000 } }))
-      .toBe('достиг(ла) уровня 10');
+      .toBe('Уровень 10');
     expect(formatFeedEvent({ type: 'purchase', payload: { reason: 'shop_buy', price: 500 } }))
-      .toBe('совершил(а) покупку в магазине · 500 очк.');
+      .toBe('Покупка в магазине · 500 очк.');
     expect(formatFeedEvent({ type: 'card', payload: { cardNo: 3, source: 'watch', episode: 12, name: 'Ферн' } }))
-      .toContain('карточку «Ферн»');
+      .toContain('Карточка «Ферн»');
     expect(formatFeedEvent({ type: 'card', payload: { cardNo: 3, source: 'watch' } }))
-      .toContain('карточку №3');
+      .toContain('Карточка №3');
     expect(formatFeedEvent({ type: 'card', payload: { cardNo: 3, source: 'секретный-источник' } }))
       .not.toContain('секретный');
     expect(formatFeedEvent({ type: 'craft', payload: { itemId: 'badge-1', name: 'Значок Фрирен', rarity: 'rare' } }))
-      .toContain('скрафтил(а) «Значок Фрирен»');
+      .toContain('Крафт: «Значок Фрирен»');
     expect(formatFeedEvent({ type: 'review_created', payload: { recommended: true } }))
       .toContain('рекомендует');
     expect(formatFeedEvent({ type: 'comment_created', payload: {} }))
-      .toContain('комментарий');
+      .toBe('Новый комментарий');
     expect(formatFeedEvent({ type: 'неведомое', payload: {} }))
-      .toBe('новая активность');
+      .toBe('Новая активность');
   });
 
   it('старые покупки: код товара заменяется подписью, код в текст не попадает', () => {
@@ -156,26 +157,26 @@ describe('текст событий ленты', () => {
       }],
     });
     const text = formatFeedEvent(page.items[0]);
-    expect(text).toBe('купил(а) в магазине «Набор карточек» · 200 очк.');
+    expect(text).toBe('Покупка в магазине: «Набор карточек» · 200 очк.');
     expect(text).not.toContain('shop:');
     expect(text).not.toContain('card-pack');
     // Остальные товары магазина и площадки подписываются так же.
     expect(formatFeedEvent({ type: 'purchase', payload: { reason: 'shop:bg-frieren', price: 500 } }))
-      .toBe('купил(а) в магазине «Фон: Фрирен» · 500 очк.');
+      .toBe('Покупка в магазине: «Фон: Фрирен» · 500 очк.');
     expect(formatFeedEvent({ type: 'purchase', payload: { reason: 'shop:showcase-slot', price: 1000 } }))
       .toContain('«Слот витрины»');
     expect(formatFeedEvent({ type: 'purchase', payload: { reason: 'market:buy:frame-neon', price: 250 } }))
-      .toBe('купил(а) на площадке «Рамка: неон» · 250 очк.');
+      .toBe('Покупка на площадке: «Рамка: неон» · 250 очк.');
     // Неизвестный код: общая фраза, кода в тексте нет и рендер не падает.
     const unknown = formatFeedEvent({
       type: 'purchase', payload: { reason: 'shop:future-thing', price: 10 },
     });
-    expect(unknown).toBe('совершил(а) покупку в магазине · 10 очк.');
+    expect(unknown).toBe('Покупка в магазине · 10 очк.');
     expect(unknown).not.toContain('future-thing');
     const unknownMarket = formatFeedEvent({
       type: 'purchase', payload: { reason: 'market:buy:card:52991:5', price: 10 },
     });
-    expect(unknownMarket).toBe('совершил(а) покупку на площадке · 10 очк.');
+    expect(unknownMarket).toBe('Покупка на площадке · 10 очк.');
     expect(unknownMarket).not.toContain('52991');
     // Человеческое имя товара в payload по-прежнему показывается.
     expect(formatFeedEvent({
@@ -184,10 +185,10 @@ describe('текст событий ленты', () => {
     // Код вместо имени карточки/предмета не утекает в подпись.
     expect(formatFeedEvent({
       type: 'card', payload: { cardNo: 2, source: 'card_pack', name: 'shop:card-pack' },
-    })).toBe('получил(а) карточку №2');
+    })).toBe('Карточка №2');
     expect(formatFeedEvent({
       type: 'craft', payload: { itemId: 'badge-1', name: 'craft:set:52991' },
-    })).toBe('скрафтил(а) предмет');
+    })).toBe('Крафт предмета');
   });
 
   it('относительное время по-русски', () => {
@@ -708,7 +709,7 @@ describe('API-маршруты контракта', () => {
 });
 
 
-describe('фильтр ленты друзей', () => {
+describe('фильтр ленты', () => {
   it('группы типов: просмотр, отзывы, достижения и покупки', () => {
     const matches = (type: string, filter: Parameters<typeof feedEventMatchesFilter>[1]) =>
       feedEventMatchesFilter({ type }, filter);
@@ -739,8 +740,89 @@ describe('фильтр ленты друзей', () => {
 
   it('событие отзыва подписывается по вердикту', () => {
     expect(formatFeedEvent({ type: 'review', payload: { recommended: true } }))
-      .toContain('рекомендует');
+      .toBe('Отзыв: рекомендует');
     expect(formatFeedEvent({ type: 'review', payload: { recommended: false } }))
-      .toContain('не рекомендует');
+      .toBe('Отзыв: не рекомендует');
+  });
+});
+
+describe('своё событие, названия и маркеры ленты', () => {
+  it('isOwn нормализуется из контракта и вариаций, легаси-лайк не теряется', () => {
+    const page = normalizeFeedPage({
+      items: [
+        { id: 'own-1', type: 'score', isOwn: true,
+          actor: { id: 'u1', displayName: 'Я' }, payload: { score: 8 },
+          likes: { count: 2, likedByMe: true } },
+        { id: 'own-2', type: 'level', is_mine: true,
+          actor: { id: 'u1', displayName: 'Я' }, payload: { level: 3 },
+          likes: { count: 0, likedByMe: false } },
+        { id: 'friend-1', type: 'level',
+          actor: { id: 'u2', displayName: 'Аня' }, payload: { level: 3 },
+          likes: { count: 0, likedByMe: false } },
+      ],
+    });
+    expect(page.items.map((item) => item.isOwn)).toEqual([true, true, false]);
+    expect(page.items[0].likes).toEqual({ count: 2, likedByMe: true });
+  });
+
+  it('своё определяется по isOwn или совпадению актора с участником', () => {
+    const actor = { id: 'u2', displayName: 'Аня', username: null, avatarUrl: null, role: 'member' as const };
+    expect(feedEventIsOwn({ isOwn: true, actor }, 'u1')).toBe(true);
+    expect(feedEventIsOwn({ isOwn: false, actor }, 'u2')).toBe(true);
+    expect(feedEventIsOwn({ isOwn: false, actor }, 'u1')).toBe(false);
+    expect(feedEventIsOwn({ isOwn: false, actor: { ...actor, id: '' } }, '')).toBe(false);
+    expect(feedEventIsOwn({ isOwn: false, actor }, null)).toBe(false);
+  });
+
+  it('ключ названий зависит от набора id, а не от лайков и порядка', () => {
+    const before = [
+      { titleId: 52991 }, { titleId: null }, { titleId: 20 }, { titleId: 52991 },
+    ];
+    // Лайк меняет событие, но не titleId: ключ тот же, чтение снимка живёт.
+    const afterLike = [...before].reverse();
+    expect(feedTitleIdsKey(before)).toBe('20,52991');
+    expect(feedTitleIdsKey(afterLike)).toBe(feedTitleIdsKey(before));
+    expect(feedTitleIdsKey([{ titleId: 20 }])).not.toBe(feedTitleIdsKey(before));
+    expect(feedTitleIdsKey([])).toBe('');
+    expect(feedTitleIdsKey(null)).toBe('');
+  });
+
+  it('тип-маркер короткий и честный для известных и неизвестных типов', () => {
+    expect(feedEventTypeLabel('list_status')).toBe('Список');
+    expect(feedEventTypeLabel('episodes')).toBe('Просмотр');
+    expect(feedEventTypeLabel('score')).toBe('Оценка');
+    expect(feedEventTypeLabel('achievement')).toBe('Достижение');
+    expect(feedEventTypeLabel('purchase')).toBe('Покупка');
+    expect(feedEventTypeLabel('card')).toBe('Карточка');
+    expect(feedEventTypeLabel('craft')).toBe('Крафт');
+    expect(feedEventTypeLabel('review')).toBe('Отзыв');
+    expect(feedEventTypeLabel('неведомое')).toBe('Событие');
+  });
+
+  it('пустые состояния честно называют свои события и события друзей', () => {
+    for (const filter of ['all', 'watch', 'reviews', 'achievements_purchases'] as const) {
+      const text = feedFilterEmptyText(filter);
+      expect(`${text.title} ${text.text}`).toContain('ваш');
+      expect(`${text.title} ${text.text}`).toContain('друз');
+    }
+  });
+
+  it('формулировки событий без гендерных глаголов', () => {
+    const texts = [
+      formatFeedEvent({ type: 'list_status', payload: { status: 'watching' } }),
+      formatFeedEvent({ type: 'episodes', payload: {} }),
+      formatFeedEvent({ type: 'score', payload: {} }),
+      formatFeedEvent({ type: 'achievement', payload: {} }),
+      formatFeedEvent({ type: 'level', payload: {} }),
+      formatFeedEvent({ type: 'craft', payload: {} }),
+      formatFeedEvent({ type: 'card', payload: {} }),
+      formatFeedEvent({ type: 'purchase', payload: {} }),
+      formatFeedEvent({ type: 'review', payload: {} }),
+      formatFeedEvent({ type: 'comment', payload: {} }),
+      formatFeedEvent({ type: 'friend', payload: {} }),
+    ];
+    for (const text of texts) {
+      expect(text).not.toMatch(/\(а\)|\(ла\)|\(ась\)/);
+    }
   });
 });

@@ -313,6 +313,10 @@ try {
         }], nextCursor: null });
       }
       return json({ items: [
+        { id: 'score:u1.52991', type: 'score', isOwn: true,
+          actor: { id: 'u1', displayName: 'admin', username: 'admin', avatarUrl: null, role: 'admin' },
+          titleId: 52991, titleName: null, posterUrl: null, payload: { score: 9 },
+          createdAt: '2026-12-19T11:00:00Z', likes: { count: 2, likedByMe: true } },
         { id: 'list:u2.52991', type: 'episodes', actor, titleId: 52991, titleName: null,
           posterUrl: null, payload: { status: 'watching', episodes: 12 },
           createdAt: '2026-12-19T10:00:00Z', likes: { count: 3, likedByMe: false } },
@@ -915,32 +919,57 @@ try {
     && await page.locator('text=Ваши лоты').isVisible().catch(() => false)
     && await page.getByRole('button', { name: 'Снять лот' }).isVisible().catch(() => false));
 
-  // Лента друзей: карточки, лайк toggle, пагинация «ещё», геометрия.
+  // Лента: свои и дружеские карточки, лайк toggle, пагинация «ещё», геометрия.
   await page.goto(`${BASE}/feed`, { waitUntil: 'networkidle' });
   check('feed loads events with actor and title',
-    await page.getByTestId('feed-card').filter({ hasText: 'Фрирен' }).isVisible().catch(() => false)
-    && await page.locator('text=достижение «Первый шаг»').isVisible().catch(() => false));
+    await page.getByTestId('feed-card').filter({ hasText: 'Фрирен' }).first().isVisible().catch(() => false)
+    && await page.locator('text=Достижение «Первый шаг»').isVisible().catch(() => false)
+    && await page.locator('text=Ваши события и события друзей').isVisible().catch(() => false));
   check('feed nav link is current', await page.evaluate(() => (
     document.querySelector('.main-nav a[href="/feed"]')?.getAttribute('aria-current') === 'page'
   )));
+  check('feed own event has static counter and no like button',
+    await page.getByTestId('feed-like-static').isVisible().catch(() => false)
+    && await page.getByTestId('feed-card').first()
+      .getByTestId('feed-like').count() === 0);
+  check('feed poster is not a tab stop and zero likes show no digit',
+    await page.evaluate(() => document.querySelectorAll('a.feed-poster').length === 0)
+    && await page.getByTestId('feed-like').nth(1)
+      .evaluate((el) => !/\d/.test(el.textContent ?? '')));
+  check('feed type marker and time sit in card head',
+    await page.getByTestId('feed-type-marker').first().isVisible().catch(() => false)
+    && await page.evaluate(() => Boolean(
+      document.querySelector('.feed-card-head time.feed-card-time'),
+    )));
   const likeBtn = page.getByTestId('feed-like').first();
   await likeBtn.click();
   await page.waitForTimeout(400);
   check('feed like toggles pressed and count',
     await likeBtn.evaluate((el) => el.getAttribute('aria-pressed') === 'true'
       && el.textContent.includes('4')));
+  // Фильтр без событий на странице, но с курсором: не тупик, а «Показать ещё».
+  await page.getByTestId('feed-filter-reviews').click();
+  await page.waitForTimeout(400);
+  check('feed empty filter page with cursor offers more, not dead end',
+    await page.getByTestId('feed-empty-cursor').isVisible().catch(() => false)
+    && await page.getByTestId('feed-more').isVisible().catch(() => false));
+  await page.getByTestId('feed-more').click();
+  await page.waitForTimeout(400);
+  check('feed empty state only without cursor, reset returns all',
+    await page.getByTestId('feed-empty').isVisible().catch(() => false));
+  await page.getByTestId('feed-filter-reset').click();
+  await page.waitForTimeout(400);
   await page.getByTestId('feed-more').click();
   await page.waitForTimeout(400);
   check('feed pagination appends and ends',
-    await page.getByTestId('feed-card').count() === 3
-    && await page.locator('text=достиг(ла) уровня 10').isVisible().catch(() => false)
+    await page.getByTestId('feed-card').count() === 4
+    && await page.locator('text=Уровень 10').isVisible().catch(() => false)
     && await page.getByTestId('feed-more').count() === 0);
   check('feed no horizontal overflow desktop', await page.evaluate(
     () => document.documentElement.scrollWidth <= window.innerWidth + 1,
   ));
-  check('feed like target at least 44px', await likeBtn.evaluate(
-    (el) => el.getBoundingClientRect().height >= 44,
-  ));
+  check('feed like target at least 44px', await page.getByTestId('feed-like').first()
+    .evaluate((el) => el.getBoundingClientRect().height >= 44));
 
   // Персонажи тайтла: ленивый блок, группы, карточка с ролью и сэйю,
   // модалка описания с фокусом, спойлер скрыт до клика, ошибка не роняет страницу.
@@ -1086,6 +1115,15 @@ try {
   check('feed no horizontal overflow mobile', await page.evaluate(
     () => document.documentElement.scrollWidth <= window.innerWidth + 1,
   ));
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto(`${BASE}/feed`, { waitUntil: 'networkidle' });
+  check('feed filter chips form two rows at 320px', await page.evaluate(() => {
+    const tops = [...document.querySelectorAll('.feed-filter .economy-filter-btn')]
+      .map((el) => Math.round(el.getBoundingClientRect().top));
+    return new Set(tops).size === 2
+      && document.documentElement.scrollWidth <= window.innerWidth + 1;
+  }));
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${BASE}/anime/52991`, { waitUntil: 'networkidle' });
   await page.getByTestId('title-characters').scrollIntoViewIfNeeded();
   await page.getByTestId('character-card').first().waitFor({ timeout: 10000 }).catch(() => null);
