@@ -173,6 +173,124 @@ export function pendingBackportsFromGit(mainRef = 'origin/main') {
   return pendingBackports({ hotfixVersions, mainBodies: bodies });
 }
 
+
+/**
+ * План rollback (0N2-292): production одной операцией возвращается на
+ * предыдущий тег, оба зеркала одним артефактом тега. Плохой номер не
+ * переиспользуется и остаётся резервом: исправление выходит новым
+ * patch поверх плохого номера, а не тем же номером ещё раз. Откат
+ * дальше предыдущего тега этой операцией запрещён — это уже отдельное
+ * решение с потерей промежуточных релизов.
+ */
+export function planRollback({
+  productionVersion, previousVersion, targetTag, targetSha, now, reason,
+}) {
+  assertVersion(productionVersion, 'production версия');
+  assertVersion(previousVersion, 'предыдущая версия');
+  if (!tagPattern.test(targetTag ?? '')) throw new Error(`Некорректный тег отката: ${targetTag}`);
+  assertSha(targetSha, 'SHA тега отката');
+  if (!reason?.trim()) throw new Error('Rollback требует причину.');
+  const targetVersion = targetTag.slice(1);
+  if (targetVersion !== previousVersion) {
+    throw new Error(
+      `Rollback только на предыдущий тег v${previousVersion}, а не на ${targetTag}.`,
+    );
+  }
+  if (compareVersions(targetVersion, productionVersion) >= 0) {
+    throw new Error(`Тег отката ${targetTag} не старше production ${productionVersion}.`);
+  }
+  return {
+    kind: 'rollback',
+    state: 'planned',
+    fromVersion: productionVersion,
+    candidate: targetVersion,
+    targetTag,
+    targetSha,
+    frozenSha: targetSha,
+    frozenAt: now,
+    reason: reason.trim(),
+    reservedVersions: [productionVersion],
+    mirrors: { cloudflare: 'pending', github: 'pending' },
+    attempts: 0,
+    history: [{ state: 'planned', event: 'plan', at: now, detail: reason.trim() }],
+    idempotencyKey: `rollback:${productionVersion}->${targetVersion}@${targetSha}`,
+  };
+}
+
+/** Следующий номер после отката: плохой номер занят навсегда. */
+export function nextCandidateAfterRollback({ badVersion, maxImpact }) {
+  assertVersion(badVersion, 'плохая версия');
+  const candidate = candidateVersion(badVersion, maxImpact);
+  return {
+    candidate,
+    reservedVersions: [badVersion],
+    explanation: `номер ${badVersion} откачен и не переиспользуется, исправление — ${candidate}`,
+  };
+}
+
+/** План зеркал отката по наблюдаемому состоянию: готовое пропускается. */
+export function planRollbackPublish(ledger, observed) {
+  if (ledger.kind !== 'rollback') throw new Error('План отката только для rollback-ledger.');
+  const steps = [];
+  for (const mirror of ['cloudflare', 'github']) {
+    const seen = observed.mirrors?.[mirror] ?? null;
+    if (seen && compareVersions(seen.version, ledger.fromVersion) > 0) {
+      throw new Error(`Зеркало ${mirror} уже на ${seen.version}, новее откатываемой ${ledger.fromVersion}.`);
+    }
+    steps.push(seen?.version === ledger.candidate && seen?.buildId === ledger.targetSha
+      ? { step: `deploy-${mirror}`, action: 'skip', reason: 'зеркало уже на предыдущем теге' }
+      : { step: `deploy-${mirror}`, action: 'do', reason: 'артефакт предыдущего тега на зеркало' });
+  }
+  steps.push({ step: 'smoke', action: 'do', reason: 'манифесты зеркал равны предыдущему тегу' });
+  steps.push({ step: 'digest', action: 'do', reason: 'Telegram-дайджест отката после smoke' });
+  return steps;
+}
+
+/** Учебная симуляция отката со сбоем зеркала и retry того же отката. */
+export function simulateRollback(ledger, { at, failMirrorOnce = null } = {}) {
+  let current = {
+    ...ledger, state: 'deploying',
+    history: [...ledger.history, { state: 'deploying', event: 'deploy-start', at, detail: null }],
+  };
+  for (const mirror of ['cloudflare', 'github']) {
+    if (failMirrorOnce === mirror) {
+      current = {
+        ...current,
+        mirrors: { ...current.mirrors, [mirror]: 'failed' },
+        attempts: current.attempts + 1,
+        history: [...current.history,
+          { state: 'deploying', event: 'mirror-fail', at, detail: mirror },
+          { state: 'deploying', event: 'retry', at, detail: mirror }],
+      };
+    }
+    current = {
+      ...current,
+      mirrors: { ...current.mirrors, [mirror]: 'done' },
+      history: [...current.history, { state: 'deploying', event: 'mirror-done', at, detail: mirror }],
+    };
+  }
+  return {
+    ...current, state: 'done',
+    history: [...current.history,
+      { state: 'smoke', event: 'deploy-done', at, detail: null },
+      { state: 'done', event: 'smoke-pass', at, detail: 'оба зеркала на предыдущем теге' }],
+  };
+}
+
+/** Дайджест отката только после smoke обоих зеркал. */
+export function renderRollbackDigest(ledger) {
+  if (ledger.kind !== 'rollback' || ledger.state !== 'done') {
+    throw new Error('Дайджест отката только после smoke обоих зеркал.');
+  }
+  return [
+    `↩️ AnHub временно возвращён на версию ${ledger.candidate}`,
+    '',
+    `Версия ${ledger.fromVersion} отозвана, исправление выйдет новым номером.`,
+    'Открыть: https://0n26.pages.dev · https://0n26.github.io',
+    `Changelog: https://0n26.pages.dev/changelog · сборка ${ledger.targetSha.slice(0, 7)}`,
+  ].join('\n');
+}
+
 if (import.meta.main) {
   const [mode, ...args] = process.argv.slice(2);
   const option = (name, fallback = null) => {

@@ -32,7 +32,7 @@ export function assertSha(sha, name = 'SHA') {
  * snapshot и тот же idempotencyKey — повторный триггер того же
  * накопления не плодит второй релиз.
  */
-export function freezeAccumulation({ baseTag, frozenSha, changes, now, stageReady = false, reservedVersions = [], pendingBackports = [] }) {
+export function freezeAccumulation({ baseTag, frozenSha, changes, now, stageReady = false, reservedVersions = [], pendingBackports = [], rolledBackFrom = null }) {
   assertSha(frozenSha, 'frozen SHA');
   if (pendingBackports.length) {
     throw new Error(
@@ -70,6 +70,7 @@ export function freezeAccumulation({ baseTag, frozenSha, changes, now, stageRead
     previousCandidate: recalculated.previousCandidate,
     reservedVersions: recalculated.reserved,
     candidateExplanation: recalculated.explanation,
+    rolledBackFrom,
     maxImpact: decision.maxImpact,
     trigger: decision.trigger,
     triggers: decision.triggers,
@@ -506,7 +507,13 @@ export function verifyPublish(ledger, { latestBaseTag, productionVersion = null,
       `База ${ledger.baseTag} уже не последний релиз (${latestBaseTag}): нужен refreeze.`,
     );
   }
-  if (productionVersion && productionVersion !== ledger.baseVersion) {
+  // После rollback production на предыдущем теге, а база накопления —
+  // откаченный плохой тег: номер не переиспользуется, исправление
+  // новым номером поверх плохого (0N2-292).
+  const afterRollback = ledger.rolledBackFrom === ledger.baseTag
+    && productionVersion
+    && compareVersions(productionVersion, ledger.baseVersion) < 0;
+  if (productionVersion && productionVersion !== ledger.baseVersion && !afterRollback) {
     throw new Error(
       `Production уже на ${productionVersion}, а не на базе ${ledger.baseVersion}: нужен refreeze.`,
     );
