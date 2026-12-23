@@ -6,6 +6,7 @@
 // баланса поднимал его целиком в главный чанк как общий с ленивыми
 // магазином и профилем.
 import { apiRequest } from './api';
+import { emitDataChange } from './data-events';
 
 export type Rarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'mythic' | string;
 
@@ -55,6 +56,7 @@ export const CARD_DROP_EVENT = 'anhub:card-drop';
 export function emitEconomyChange(): void {
   try {
     if (typeof window !== 'undefined') window.dispatchEvent(new Event(ECONOMY_EVENT));
+    emitDataChange(['economy', 'profile', 'feed']);
   } catch { /* вне браузера событие не нужно */ }
 }
 
