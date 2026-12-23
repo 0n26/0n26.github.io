@@ -18,6 +18,7 @@ export const DRAWER_NAV_ITEMS = [
   { path: '/market', label: 'Торговая площадка' },
   { path: '/about', label: 'О проекте' },
   { path: '/changelog', label: 'Что нового' },
+  { path: '/roadmap', label: 'Roadmap' },
 ] as const;
 
 export type MobileNavPath = (typeof MOBILE_NAV_ITEMS)[number]['path'];

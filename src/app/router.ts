@@ -17,6 +17,7 @@ export const routes = [
   { path: '/profile', title: 'Профиль — AnHub' },
   { path: '/about', title: 'О проекте — AnHub' },
   { path: '/changelog', title: 'Что нового — AnHub' },
+  { path: '/roadmap', title: 'Roadmap — AnHub' },
   { path: '/login', title: 'Вход — AnHub' },
   { path: '/register', title: 'Регистрация — AnHub' },
   { path: '/auth/callback', title: 'Вход — AnHub' },

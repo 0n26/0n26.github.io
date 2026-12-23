@@ -16,7 +16,7 @@ import { CatalogPage } from '../pages/Catalog';
 // Тяжёлые разделы — ленивыми чанками (бюджет главного чанка), см. lazy-pages.
 import {
   AboutPage, AdminCatalogPage, AdminMatchingPage, AdminOverviewPage,
-  AdminPeoplePage, AdminReportsPage, AdminSystemPage, AdminVersionsPage, ChangelogPage, DiscordCallbackPage,
+  AdminPeoplePage, AdminReportsPage, AdminSystemPage, AdminVersionsPage, ChangelogPage, DiscordCallbackPage, RoadmapPage,
   FeedPage, InventoryPage, LoginPage, MarketPage, MemberProfilePage, MembersPage,
   NotFoundPage,
   ProfilePage, RecommendationsPage, RegisterPage, SchedulePage, ShopPage,
@@ -362,6 +362,7 @@ function Footer() {
         <span className="muted">{APP_VERSION_LABEL}</span>
         <a href="/about">О проекте</a>
         <a href="/changelog">Что нового</a>
+        <a href="/roadmap">Roadmap</a>
         <span className="muted">Зеркала:</span>
         <a href="https://0n26.pages.dev">0n26.pages.dev</a>
         <a href="https://0n26.github.io">0n26.github.io</a>
@@ -461,6 +462,7 @@ export function App() {
         {path === '/auth/shikimori/callback' && <ShikimoriCallbackPage />}
         {path === '/about' && <AboutPage />}
         {path === '/changelog' && <ChangelogPage />}
+        {path === '/roadmap' && <RoadmapPage />}
         {path === null && <NotFoundPage />}
       </div>
       <CardDropToast />
