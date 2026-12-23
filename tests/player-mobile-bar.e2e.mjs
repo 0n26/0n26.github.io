@@ -1,5 +1,5 @@
 // Локальный e2e мобильного контрольного бара плеера (в CI не запускается):
-// слайдер отдельной строкой и время видно на 320/390, подпись озвучки,
+// компактный бар в одну строку и время видно на 320/390, подпись озвучки,
 // верхний ряд не перекрывает заголовок, слои AniSkip/ошибки не перекрывают
 // контролы, автопропуск и автопереход в настройках плеера, подсказка жестов
 // на мобильном, landscape не выше viewport, desktop dark/light, клавиатура,
@@ -239,16 +239,16 @@ try {
       + ` secondary=${Math.round(m.secondary?.x ?? 0)},${Math.round(m.secondary?.y ?? 0)} ${Math.round(m.secondary?.width ?? 0)}x${Math.round(m.secondary?.height ?? 0)}`
       + ` titleTextRight=${Math.round(m.titleText?.right ?? 0)} cast=${m.cast?.display}/${Math.round(m.cast?.width ?? 0)}`
       + ` airplay=${m.airplay?.display}/${Math.round(m.airplay?.width ?? 0)} pip=${Math.round(m.pip?.width ?? 0)}`);
-    check(`${name}: слайдер отдельной строкой, широкий`,
-      visible(m.slider) && m.slider.width >= m.frame.width * 0.45
-      && m.slider.bottom <= m.play.y + 2,
-      `slider=${Math.round(m.slider?.width ?? 0)} frame=${Math.round(m.frame.width)}`);
-    check(`${name}: текущее и оставшееся время видно`,
-      visible(m.current) && /\d:\d\d/.test(m.current.text)
-      && visible(m.remaining) && /\d:\d\d/.test(m.remaining.text),
+    check(`${name}: бар в одну строку, слайдер рядом с play`,
+      visible(m.slider) && m.slider.width >= 24
+      && Math.abs(m.slider.y - m.play.y) <= m.play.height
+      && m.primary.height <= 64,
+      `slider=${Math.round(m.slider?.width ?? 0)} primaryH=${Math.round(m.primary?.height ?? 0)}`);
+    check(`${name}: текущее время видно`,
+      visible(m.current) && /\d:\d\d/.test(m.current.text),
       `current="${m.current?.text}" remaining="${m.remaining?.text}"`);
     check(`${name}: подпись озвучки видна`,
-      visible(m.voiceLabel) && m.voiceLabel.width >= 28 && m.voiceLabel.text.length > 0,
+      visible(m.voiceLabel) && m.voiceLabel.width >= 24 && m.voiceLabel.text.length > 0,
       `label="${m.voiceLabel?.text}" w=${Math.round(m.voiceLabel?.width ?? 0)}`);
     check(`${name}: верхний ряд не перекрывает заголовок`,
       !visible(m.secondary) && !overlaps(m.titleText, m.secondary),
@@ -262,7 +262,7 @@ try {
       `notice=${JSON.stringify(m.notice && [Math.round(m.notice.x), Math.round(m.notice.y), Math.round(m.notice.width)])}`
       + ` skip=${JSON.stringify(m.skip && [Math.round(m.skip.x), Math.round(m.skip.y), Math.round(m.skip.width)])}`);
     check(`${name}: подсказка жестов видна, клавиатурная скрыта`,
-      visible(m.hintMobile) && /удержание/i.test(m.hintMobile.text)
+      visible(m.hintMobile) && /жест/i.test(m.hintMobile.text)
       && !visible(m.hintDesktop),
       `hint="${m.hintMobile?.text?.slice(0, 60)}"`);
     check(`${name}: нет горизонтального переполнения`,
@@ -309,7 +309,7 @@ try {
     await openTitle(page);
     const m = await measure(page);
     check('landscape 844x390: высота кадра не выше viewport, слайдер широкий',
-      m.frame.height <= 390 && visible(m.slider) && m.slider.width >= 200,
+      m.frame.height <= 390 && visible(m.slider) && m.slider.width >= 180,
       `frame=${Math.round(m.frame.width)}x${Math.round(m.frame.height)} slider=${Math.round(m.slider?.width ?? 0)}`);
     await shot(page, 'landscape-844x390');
     await context.close();
