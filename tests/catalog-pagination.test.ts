@@ -68,7 +68,9 @@ describe('catalogFirstRowCount', () => {
     expect(catalogFirstRowCount(320)).toBe(2);
     expect(catalogFirstRowCount(390)).toBe(2);
     expect(catalogFirstRowCount(768)).toBe(5);
-    expect(catalogFirstRowCount(1024)).toBe(6);
-    expect(catalogFirstRowCount(1440)).toBe(7);
+    expect(catalogFirstRowCount(1024)).toBe(5);
+    expect(catalogFirstRowCount(1366)).toBe(6);
+    expect(catalogFirstRowCount(1920)).toBe(9);
+    expect(catalogFirstRowCount(2560)).toBe(10);
   });
 });
