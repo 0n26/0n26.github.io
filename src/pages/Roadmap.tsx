@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useState } from 'preact/hooks';
+import { apiRequest } from '../app/api';
 import {
-  ROADMAP, ROADMAP_STATUS_LABEL, areaProgress, linearUrl, roadmapProgress,
-  type RoadmapArea, type RoadmapStatus,
+  ROADMAP, ROADMAP_SOURCE_LABEL, ROADMAP_STATUS_LABEL, areaLiveStatus,
+  areaProgress, linearUrl, mergeRoadmapLive, roadmapProgress,
+  type RoadmapArea, type RoadmapLive, type RoadmapStatus,
 } from '../app/roadmap';
 
 const STATUS_ORDER: RoadmapStatus[] = ['done', 'beta', 'active', 'planned', 'idea'];
@@ -18,11 +20,13 @@ function ProgressBar({ percent, label }: { percent: number; label: string }) {
   );
 }
 
-function AreaCard({ area, status, query }: {
+function AreaCard({ area, status, query, live }: {
   area: RoadmapArea;
   status: RoadmapStatus | 'all';
   query: string;
+  live: RoadmapLive | null;
 }) {
+  const liveStatus = areaLiveStatus(area, live);
   const progress = areaProgress(area);
   const needle = query.trim().toLowerCase();
   const stages = area.stages
@@ -37,7 +41,17 @@ function AreaCard({ area, status, query }: {
   return (
     <section className="card roadmap-area" aria-labelledby={`roadmap-${area.id}`}>
       <div className="roadmap-area-head">
-        <h2 id={`roadmap-${area.id}`} className="card-title">{area.title}</h2>
+        <h2 id={`roadmap-${area.id}`} className="card-title">
+          {area.title}
+          {liveStatus ? (
+            <>
+              {' '}
+              <span className={`roadmap-badge roadmap-badge-${liveStatus}`}>
+                {ROADMAP_STATUS_LABEL[liveStatus]}
+              </span>
+            </>
+          ) : null}
+        </h2>
         <span className="roadmap-percent">{progress.percent}%</span>
       </div>
       <p className="muted">{area.summary}</p>
@@ -96,8 +110,17 @@ function AreaCard({ area, status, query }: {
 export function RoadmapPage() {
   const [status, setStatus] = useState<RoadmapStatus | 'all'>('all');
   const [query, setQuery] = useState('');
-  const total = useMemo(() => roadmapProgress(), []);
-  const visibleAreas = ROADMAP.areas.filter((area) =>
+  const [live, setLive] = useState<RoadmapLive | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    apiRequest<RoadmapLive>('/api/roadmap', { timeoutMs: 8000 })
+      .then((data) => { if (!cancelled) setLive(data); })
+      .catch(() => { /* offline или backend недоступен: снимок ниже честный */ });
+    return () => { cancelled = true; };
+  }, []);
+  const data = useMemo(() => mergeRoadmapLive(ROADMAP, live), [live]);
+  const total = useMemo(() => roadmapProgress(data), [data]);
+  const visibleAreas = data.areas.filter((area) =>
     area.stages.some((stage) => stage.tasks.some((task) =>
       (status === 'all' || task.status === status)
       && (!query.trim()
@@ -109,8 +132,8 @@ export function RoadmapPage() {
       <p className="muted roadmap-lead">
         План всего проекта по областям: что готово, что проверяется в beta,
         что в работе и что дальше. Достижения здесь один раздел из десяти.
-        Страница собирается из одного источника правды в репозитории,
-        прогресс считается автоматически из статусов задач.
+        Статусы и версии страница берёт сама из трекера и каналов релиза,
+        прогресс пересчитывается автоматически.
       </p>
       <section className="card roadmap-summary" aria-label="Общий прогресс проекта">
         <div className="roadmap-area-head">
@@ -121,8 +144,12 @@ export function RoadmapPage() {
         <p className="hint">
           Задач {total.total}: готово {total.done}, в beta {total.beta},
           в работе {total.active}, запланировано {total.planned}, идей {total.idea}.
-          Production {ROADMAP.productionVersion}, данные на {ROADMAP.updatedAt}.
-          Beta считается почти готовой, работа наполовину.
+          Production {data.productionVersion}
+          {live?.versions.beta ? `, beta ${live.versions.beta.version}` : ''}.
+          {live
+            ? ` Обновлено ${new Date(live.generatedAt).toLocaleString('ru-RU')}, ${ROADMAP_SOURCE_LABEL[live.source]}${live.stale ? ', данные могут устареть' : ''}.`
+            : ` Снимок на ${ROADMAP.updatedAt}, живые статусы загружаются.`}
+          {' '}Beta считается почти готовой, работа наполовину.
         </p>
         <div className="roadmap-filters" role="group" aria-label="Фильтр по статусу">
           <button
@@ -158,8 +185,8 @@ export function RoadmapPage() {
       </section>
       {visibleAreas.length ? (
         <div className="roadmap-grid">
-          {ROADMAP.areas.map((area) => (
-            <AreaCard key={area.id} area={area} status={status} query={query} />
+          {data.areas.map((area) => (
+            <AreaCard key={area.id} area={area} status={status} query={query} live={live} />
           ))}
         </div>
       ) : (
@@ -176,9 +203,10 @@ export function RoadmapPage() {
         </div>
       )}
       <p className="hint roadmap-foot">
-        Как обновляется: статус меняется в одном файле источника правды,
-        страница и прогресс пересобираются сами при следующем релизе beta.
-        Задачи областей ведутся в Linear, ссылки на них в карточках.
+        Как обновляется: статус задачи меняется в Linear, страница подхватывает
+        его сама через backend с кэшем, версии берутся из каналов production
+        и beta. Структура плана и решения живут в репозитории, офлайн
+        показывается честный снимок.
       </p>
     </main>
   );
