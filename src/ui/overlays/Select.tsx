@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'preact/hooks';
 import { createListCollection, Portal, Select as ChakraSelect } from '@chakra-ui/react';
-import { attachOverlayGuards, focusOnOpen, OPEN_LISTBOX, positionOverlay, scheduleOverlayPosition } from './focus';
+import { attachOverlayGuards, closeOtherOverlays, focusOnOpen, OPEN_LISTBOX, positionOverlay, scheduleOverlayPosition } from './focus';
 
 export interface SelectItemDef { value: string; label: string; disabled?: boolean }
 
@@ -38,6 +38,7 @@ export function AppSelect({ label, items, value, onValueChange, placeholder, tes
       value={[value]}
       disabled={disabled}
       onOpenChange={(details) => {
+        if (details.open) closeOtherOverlays(triggerRef.current);
         focusOnOpen(OPEN_LISTBOX)(details);
         if (details.open) scheduleOverlayPosition(triggerRef.current, 'bottom-start', true);
       }}

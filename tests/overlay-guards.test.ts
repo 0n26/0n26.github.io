@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { attachOverlayGuards, isTriggerInViewport } from '../src/ui/overlays/focus';
+import { attachOverlayGuards, closeOtherOverlays, isTriggerInViewport } from '../src/ui/overlays/focus';
 
 // Функциональный тест стражей оверлея без браузера: прокрутка закрывает
 // открытое меню/селект (в sticky-шапке оно иначе уезжает за экран с фокусом
@@ -22,6 +22,7 @@ function setup(options: {
       ?? { top: 10, bottom: 50, left: 1000, right: 1200 },
     click: vi.fn(),
     focus: vi.fn(),
+    contains: (node: unknown) => node === trigger,
   };
   const listeners = new Map<string, (event: never) => void>();
   const doc = {
@@ -107,9 +108,38 @@ describe('overlay guards', () => {
 
   it('detach removes all listeners', () => {
     const { detach, listeners } = setup();
-    expect(listeners.size).toBe(3);
+    expect(listeners.size).toBe(5);
     detach();
     expect(listeners.size).toBe(0);
+  });
+
+  it('pointerdown outside closes, inside trigger or menu does not', () => {
+    const { trigger, content, fire } = setup();
+    fire('doc:pointerdown', { target: trigger });
+    fire('doc:pointerdown', { target: content });
+    expect(trigger.click).not.toHaveBeenCalled();
+    fire('doc:pointerdown', { target: { name: 'page' } });
+    expect(trigger.click).toHaveBeenCalledTimes(1);
+    expect(trigger.focus).not.toHaveBeenCalled();
+  });
+
+  it('route change (popstate) closes the open overlay', () => {
+    const { trigger, fire } = setup();
+    fire('win:popstate');
+    expect(trigger.click).toHaveBeenCalledTimes(1);
+  });
+
+  it('closeOtherOverlays clicks every open trigger except current', () => {
+    const current = { click: vi.fn() };
+    const otherA = { click: vi.fn() };
+    const otherB = { click: vi.fn() };
+    const doc = {
+      querySelectorAll: () => [current, otherA, otherB],
+    };
+    closeOtherOverlays(current as never, doc as never);
+    expect(current.click).not.toHaveBeenCalled();
+    expect(otherA.click).toHaveBeenCalledTimes(1);
+    expect(otherB.click).toHaveBeenCalledTimes(1);
   });
 
   it('isTriggerInViewport checks partial visibility', () => {
