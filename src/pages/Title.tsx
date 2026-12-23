@@ -14,10 +14,15 @@ import { Poster } from '../ui/TitleCard';
 import { TitleDescriptionCard } from '../ui/TitleIntro';
 import { ListControl } from '../ui/ListControl';
 import {
+  LIST_PROGRESS_EVENT, LIST_STATUS_LABELS, fetchMyListEntry, type ListEntry,
+} from '../app/list-entry';
+import { formatTime, readWatchPosition } from '../app/positions';
+import {
   currentConnection, shouldPreloadPlayerChunk,
 } from '../ui/player/buffering';
 
 interface CommunityProps { shikimoriId: number }
+type TitleTab = 'description' | 'characters' | 'reviews' | 'comments';
 interface CharactersProps { shikimoriId: number }
 
 interface PlayerProps {
@@ -35,8 +40,15 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
   const [Player, setPlayer] = useState<ComponentType<PlayerProps> | null>(null);
   const [playerError, setPlayerError] = useState(false);
   const [playerAttempt, setPlayerAttempt] = useState(0);
-  const [Community, setCommunity] = useState<ComponentType<CommunityProps> | null>(null);
-  const [QuickLinks, setQuickLinks] = useState<ComponentType<CommunityProps> | null>(null);
+  const [Reviews, setReviews] = useState<ComponentType<CommunityProps> | null>(null);
+  const [Comments, setComments] = useState<ComponentType<CommunityProps> | null>(null);
+  const [tab, setTab] = useState<TitleTab>(() => (
+    location.hash === '#reviews' ? 'reviews'
+      : location.hash === '#comments' ? 'comments'
+        : location.hash === '#characters' ? 'characters' : 'description'
+  ));
+  const [counts, setCounts] = useState<{ reviews: number; comments: number } | null>(null);
+  const [listEntry, setListEntry] = useState<ListEntry | null>(null);
   const [communityError, setCommunityError] = useState(false);
   const [Characters, setCharacters] = useState<ComponentType<CharactersProps> | null>(null);
   const [charactersError, setCharactersError] = useState(false);
@@ -87,17 +99,52 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
   // зависят. До загрузки чанка быстрые переходы — скелетон плиток той же
   // геометрии, при ошибке чанка — ссылки без счётчиков.
   useEffect(() => {
-    if (!title || Community) return;
+    if (!title || Reviews) return;
     let cancelled = false;
     import('../ui/TitleCommunity')
       .then((mod) => {
         if (cancelled) return;
-        setCommunity(() => mod.TitleCommunity);
-        setQuickLinks(() => mod.TitleQuickLinks);
+        setReviews(() => mod.TitleReviews);
+        setComments(() => mod.TitleComments);
       })
       .catch(() => { if (!cancelled) setCommunityError(true); });
     return () => { cancelled = true; };
-  }, [title, Community]);
+  }, [title, Reviews]);
+
+  // Счётчики вкладок отзывов и комментариев: лёгкая сводка сообщества,
+  // ошибка счётчиков вкладки не блокирует.
+  useEffect(() => {
+    if (!title) return;
+    let cancelled = false;
+    import('../app/community-summary')
+      .then((mod) => mod.fetchCommunitySummary(shikimoriId))
+      .then((summary) => {
+        if (!cancelled && summary.titleId === shikimoriId) {
+          setCounts({ reviews: summary.reviews.total, comments: summary.comments.total });
+        }
+      })
+      .catch(() => { /* вкладки без счётчиков */ });
+    return () => { cancelled = true; };
+  }, [title, shikimoriId]);
+
+  // Запись списка для кнопок шапки (статус и оценка как в концепте);
+  // прогресс плеера обновляет её событием без перезагрузки.
+  useEffect(() => {
+    if (!hasSession) return;
+    let cancelled = false;
+    fetchMyListEntry(shikimoriId)
+      .then((entry) => { if (!cancelled) setListEntry(entry); })
+      .catch(() => { /* шапка покажет нейтральные кнопки */ });
+    const onProgress = (event: Event) => {
+      const detail = (event as CustomEvent<ListEntry>).detail;
+      if (detail?.shikimoriId === shikimoriId) setListEntry(detail);
+    };
+    window.addEventListener(LIST_PROGRESS_EVENT, onProgress);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(LIST_PROGRESS_EVENT, onProgress);
+    };
+  }, [hasSession, shikimoriId]);
 
   // Персонажи — отдельный ленивый чанк, запрос внутри стартует у вьюпорта:
   // страница и плеер от блока не зависят, ошибка блока страницу не роняет.
@@ -124,7 +171,7 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
     // Один якорь доводим один раз: эффект перезапускается и по тайтлу, и
     // по чанку сообщества, второй проход дёргал бы уже ушедшего читателя.
     const ready = ['#reviews', '#comments'].includes(hash)
-      ? Community
+      ? Reviews
       : ['#player', '#my-list'].includes(hash) && title;
     if (!ready || followedHash.current === key) return;
     followedHash.current = key;
@@ -142,7 +189,7 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
       cancel();
       events.forEach((event) => removeEventListener(event, cancel));
     };
-  }, [title, Community, shikimoriId]);
+  }, [title, Reviews, shikimoriId]);
 
   if (!hasSession || isUnauthorized(error)) {
     return (
@@ -195,7 +242,7 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
           </div>
         </div>
         <section aria-labelledby="player-title" className="title-section title-player-section">
-          <h2 id="player-title" className="section-title">Смотреть</h2>
+          <h2 id="player-title" className="section-title title-player-heading">Смотреть онлайн</h2>
           <div className="player-block" aria-hidden="true">
             <div className="player-frame title-skeleton-player" />
           </div>
@@ -227,35 +274,51 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
   const name = titleName(title.titles);
   const rating = visibleRating(title.rating);
   const alt = titleAltName(title.titles);
+  const episodesTotal = title.episodes && title.episodes > 0 ? title.episodes : null;
   const meta = [
     title.year ? String(title.year) : null,
     typeLabel(title.type),
     statusLabel(title.status),
-    episodesLabel(title, voices),
+    episodesTotal ? `${episodesTotal} серий` : episodesLabel(title, voices),
   ].filter(Boolean);
-  // Описание — plain text от backend; пустое блок не рендерит вовсе.
   const description = descriptionParagraphs(title.description);
+  const position = readWatchPosition(shikimoriId);
+  const continueLabel = position && position.seconds >= 5
+    ? `Продолжить серию ${position.episode} · ${formatTime(position.seconds)}`
+    : position
+      ? `Продолжить серию ${position.episode}`
+      : 'Смотреть серию 1';
+  const statusLabelText = listEntry
+    ? `✓ ${LIST_STATUS_LABELS[listEntry.status]}${episodesTotal ? ` · ${listEntry.episodes}/${episodesTotal}` : ''}`
+    : 'Мой список';
+  const tabs: { id: TitleTab; label: string }[] = [
+    { id: 'description', label: 'Описание' },
+    { id: 'characters', label: 'Персонажи' },
+    { id: 'reviews', label: `Отзывы (${counts?.reviews ?? '—'})` },
+    { id: 'comments', label: `Комментарии (${counts?.comments ?? '—'})` },
+  ];
+  const openTab = (next: TitleTab) => {
+    setTab(next);
+    const hash = next === 'description' ? '' : `#${next}`;
+    history.replaceState(null, '', `${location.pathname}${location.search}${hash}`);
+  };
 
   return (
     <main className="container page title-page">
-      <p className="small"><a className="back-link" href="/">← Каталог</a></p>
-      {/* Шапка ведёт к просмотру: крупный постер рядом с названием и
-          компактной метой, жанры и действия отдельной строкой, плеер
-          сразу следом в DOM. Описание и список ниже плеера, персонажи
-          и обсуждение сохраняют прежний порядок и якоря. */}
+      {/* Шапка по концепту владельца: обложка слева, название и мета,
+          жанры строкой, кнопки продолжить/статус/оценка из реальных
+          позиции просмотра и записи списка. */}
       <div className="title-head">
         <span className="poster title-poster">
-          {/* Постер — главный визуал первого экрана: eager с высоким
-              приоритетом, а не lazy как карточки каталога. */}
           <Poster url={title.posterUrl} name={name} priority />
-          {rating !== null ? (
-            <span className="rating-badge">★ {rating.toFixed(2)}</span>
-          ) : null}
         </span>
         <div className="title-main">
           <h1 className="page-title title-name">{name}</h1>
           {alt ? <p className="title-alt">{alt}</p> : null}
-          {meta.length ? <p className="title-meta">{meta.join(' · ')}</p> : null}
+          <p className="title-meta">
+            {rating !== null ? <span className="title-rating">★ {rating.toFixed(2)}</span> : null}
+            {meta.length ? <span>{rating !== null ? ' · ' : ''}{meta.join(' · ')}</span> : null}
+          </p>
           {title.nextEpisodeAt ? (
             <p className="title-next-episode">
               Следующая серия:{' '}
@@ -264,36 +327,42 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
               }).format(new Date(title.nextEpisodeAt))}
             </p>
           ) : null}
-        </div>
-        {title.genres.length ? (
-          <p className="badge-row title-genres">
-            {title.genres.map((genre) => (
-              <a key={genre} className="badge badge-link" href={`/?genre=${encodeURIComponent(genre)}`}>
-                {genre}
-              </a>
-            ))}
-          </p>
-        ) : null}
-        <div className="title-actions">
-          <a className="btn btn-primary title-watch-cta" href="#player">
-            <span aria-hidden="true">▶</span>
-            {hasVoices ? 'Смотреть' : 'Озвучек пока нет'}
-          </a>
-          <a className="btn btn-ghost title-list-cta" href="#my-list">
-            Мой список
-          </a>
-          {/* Ссылка на Shikimori живёт в заголовке описания; без
-              описания блока нет, и ссылка остаётся в шапке. */}
-          {!description.length ? (
-            <a
-              className="back-link title-source-link"
-              href={`https://shikimori.one/animes/${shikimoriId}`}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Открыть на Shikimori ↗
-            </a>
+          {title.genres.length ? (
+            <p className="title-genres">
+              {title.genres.map((genre, i) => (
+                <span key={genre}>
+                  {i > 0 ? <span className="title-genre-sep" aria-hidden="true"> · </span> : null}
+                  <a className="title-genre-link" href={`/?genre=${encodeURIComponent(genre)}`}>
+                    {genre}
+                  </a>
+                </span>
+              ))}
+            </p>
           ) : null}
+          <div className="title-actions">
+            <a className="btn btn-primary title-watch-cta" href="#player">
+              <span aria-hidden="true">▶</span>
+              {hasVoices ? continueLabel : 'Озвучек пока нет'}
+            </a>
+            <a className="btn btn-ghost title-list-cta" href="#my-list"
+              onClick={() => setTab('description')}>
+              {statusLabelText}
+            </a>
+            <a className="btn btn-ghost title-score-cta" href="#my-list"
+              onClick={() => setTab('description')}>
+              {listEntry?.score ? `★ ${listEntry.score}/10` : '☆ Оценить'}
+            </a>
+            {!description.length ? (
+              <a
+                className="back-link title-source-link"
+                href={`https://shikimori.one/animes/${shikimoriId}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Открыть на Shikimori ↗
+              </a>
+            ) : null}
+          </div>
         </div>
       </div>
 
@@ -303,7 +372,7 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
         aria-labelledby="player-title"
         className="title-section title-player-section"
       >
-        <h2 id="player-title" className="section-title">Смотреть</h2>
+        <h2 id="player-title" className="section-title title-player-heading">Смотреть онлайн</h2>
         {!hasVoices ? (
           <div className="empty-state" role="status" data-testid="no-voices">
             <strong>Озвучек пока нет.</strong>
@@ -340,98 +409,115 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
         )}
       </section>
 
-      <div className={`title-intro${description.length ? '' : ' title-intro-no-description'}`}>
-        {description.length ? (
-          <TitleDescriptionCard
-            key={shikimoriId}
-            shikimoriId={shikimoriId}
-            paragraphs={description}
-          />
-        ) : null}
-        {QuickLinks ? (
-          <QuickLinks key={`quick-${shikimoriId}`} shikimoriId={shikimoriId} />
-        ) : communityError ? (
-          <div className="title-quick-wrap">
-            <nav className="title-quick" aria-label="Быстрые переходы по странице">
-              <a className="title-quick-link" href="#reviews">
-                <span className="title-quick-text">
-                  <span className="title-quick-label">Отзывы</span>
-                  <span className="title-quick-hint">оценки участников</span>
-                </span>
-                <span className="title-quick-count" aria-hidden="true">—</span>
-              </a>
-              <a className="title-quick-link" href="#comments">
-                <span className="title-quick-text">
-                  <span className="title-quick-label">Комментарии</span>
-                  <span className="title-quick-hint">обсуждение тайтла</span>
-                </span>
-                <span className="title-quick-count" aria-hidden="true">—</span>
-              </a>
-            </nav>
-          </div>
-        ) : (
-          <div className="title-quick-wrap" aria-hidden="true">
-            <div className="title-quick">
-              <div className="title-quick-link title-skeleton-quick" />
-              <div className="title-quick-link title-skeleton-quick" />
-            </div>
-          </div>
-        )}
+      <div className="title-tabs" role="tablist" aria-label="Разделы страницы тайтла">
+        {tabs.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            id={`title-tab-${item.id}`}
+            aria-selected={tab === item.id}
+            aria-controls={`title-panel-${item.id}`}
+            className={tab === item.id ? 'title-tab active' : 'title-tab'}
+            onClick={() => openTab(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
       </div>
 
-      <ListControl shikimoriId={shikimoriId} episodesTotal={title.episodes} />
-
-      {Characters ? (
-        <Characters key={shikimoriId} shikimoriId={shikimoriId} />
-      ) : charactersError ? (
-        <section aria-labelledby="characters-title" className="title-section">
-          <h2 id="characters-title" className="section-title">Персонажи</h2>
-          <p className="muted character-quiet">Персонажи не загрузились. Обновите страницу и попробуйте ещё раз.</p>
-        </section>
-      ) : (
-        <section aria-labelledby="characters-title" className="title-section" aria-busy="true">
-          <h2 id="characters-title" className="section-title">Персонажи</h2>
-          <p className="sr-only" role="status">Загружаем персонажей…</p>
-          <div className="character-grid" aria-hidden="true">
-            {Array.from({ length: 6 }, (_, i) => (
-              <div key={i} className="character-card character-skeleton">
-                <span className="poster character-poster skeleton-poster" />
-                <span className="skeleton-line" />
-                <span className="skeleton-line short" />
+      {tab === 'description' ? (
+        <div role="tabpanel" id="title-panel-description" aria-labelledby="title-tab-description"
+          className="title-cards">
+          {description.length ? (
+            <TitleDescriptionCard
+              key={shikimoriId}
+              shikimoriId={shikimoriId}
+              paragraphs={description}
+            />
+          ) : (
+            <section className="title-description-card" aria-labelledby="title-description-title">
+              <div className="title-description-head">
+                <h2 id="title-description-title" className="title-description-heading">Об аниме</h2>
+                <a className="title-description-source"
+                  href={`https://shikimori.one/animes/${shikimoriId}`}
+                  target="_blank" rel="noreferrer"
+                  aria-label="Открыть на Shikimori (новая вкладка)">
+                  Shikimori ↗
+                </a>
               </div>
-            ))}
-          </div>
-        </section>
-      )}
+              <p className="muted">Описания пока нет.</p>
+            </section>
+          )}
+          <ListControl shikimoriId={shikimoriId} episodesTotal={title.episodes} />
+        </div>
+      ) : null}
 
-      {Community ? (
-        <Community shikimoriId={shikimoriId} />
-      ) : communityError ? (
-        <>
-          <section id="reviews" aria-labelledby="reviews-title" className="title-section title-anchor">
-            <h2 id="reviews-title" className="section-title">Отзывы участников</h2>
-            <div className="empty-state" role="alert">
-              <strong>Отзывы и комментарии не загрузились.</strong>
-              <span>Обновите страницу и попробуйте ещё раз.</span>
-            </div>
-          </section>
-          <section id="comments" aria-labelledby="comments-title" className="title-section title-anchor">
-            <h2 id="comments-title" className="section-title">Комментарии</h2>
-            <p className="muted">Комментарии не загрузились. Обновите страницу и попробуйте ещё раз.</p>
-          </section>
-        </>
-      ) : (
-        <>
-          <section id="reviews" aria-labelledby="reviews-title" className="title-section title-anchor" aria-busy="true">
-            <h2 id="reviews-title" className="section-title">Отзывы участников</h2>
-            <p className="muted" role="status">Загружаем отзывы и комментарии…</p>
-          </section>
-          <section id="comments" aria-labelledby="comments-title" className="title-section title-anchor" aria-busy="true">
-            <h2 id="comments-title" className="section-title">Комментарии</h2>
-            <p className="muted" role="status">Загружаем комментарии…</p>
-          </section>
-        </>
-      )}
+      {tab === 'characters' ? (
+        <div role="tabpanel" id="title-panel-characters" aria-labelledby="title-tab-characters">
+          {Characters ? (
+            <Characters key={shikimoriId} shikimoriId={shikimoriId} />
+          ) : charactersError ? (
+            <section aria-labelledby="characters-title" className="title-section">
+              <h2 id="characters-title" className="section-title">Персонажи</h2>
+              <p className="muted character-quiet">Персонажи не загрузились. Обновите страницу и попробуйте ещё раз.</p>
+            </section>
+          ) : (
+            <section aria-labelledby="characters-title" className="title-section" aria-busy="true">
+              <h2 id="characters-title" className="section-title">Персонажи</h2>
+              <p className="sr-only" role="status">Загружаем персонажей…</p>
+              <div className="character-grid" aria-hidden="true">
+                {Array.from({ length: 6 }, (_, i) => (
+                  <div key={i} className="character-card character-skeleton">
+                    <span className="poster character-poster skeleton-poster" />
+                    <span className="skeleton-line" />
+                    <span className="skeleton-line short" />
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+      ) : null}
+
+      {tab === 'reviews' ? (
+        <div role="tabpanel" id="title-panel-reviews" aria-labelledby="title-tab-reviews">
+          {Reviews ? (
+            <Reviews key={`reviews-${shikimoriId}`} shikimoriId={shikimoriId} />
+          ) : communityError ? (
+            <section id="reviews" aria-labelledby="reviews-title" className="title-section title-anchor">
+              <h2 id="reviews-title" className="section-title">Отзывы участников</h2>
+              <div className="empty-state" role="alert">
+                <strong>Отзывы и комментарии не загрузились.</strong>
+                <span>Обновите страницу и попробуйте ещё раз.</span>
+              </div>
+            </section>
+          ) : (
+            <section id="reviews" aria-labelledby="reviews-title" className="title-section title-anchor" aria-busy="true">
+              <h2 id="reviews-title" className="section-title">Отзывы участников</h2>
+              <p className="muted" role="status">Загружаем отзывы…</p>
+            </section>
+          )}
+        </div>
+      ) : null}
+
+      {tab === 'comments' ? (
+        <div role="tabpanel" id="title-panel-comments" aria-labelledby="title-tab-comments">
+          {Comments ? (
+            <Comments key={`comments-${shikimoriId}`} shikimoriId={shikimoriId} />
+          ) : communityError ? (
+            <section id="comments" aria-labelledby="comments-title" className="title-section title-anchor">
+              <h2 id="comments-title" className="section-title">Комментарии</h2>
+              <p className="muted">Комментарии не загрузились. Обновите страницу и попробуйте ещё раз.</p>
+            </section>
+          ) : (
+            <section id="comments" aria-labelledby="comments-title" className="title-section title-anchor" aria-busy="true">
+              <h2 id="comments-title" className="section-title">Комментарии</h2>
+              <p className="muted" role="status">Загружаем комментарии…</p>
+            </section>
+          )}
+        </div>
+      ) : null}
     </main>
   );
 }

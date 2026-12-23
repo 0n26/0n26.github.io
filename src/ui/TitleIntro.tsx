@@ -69,7 +69,7 @@ export function TitleDescriptionCard({
     <section className="title-description-card" aria-labelledby="title-description-title">
       <div className="title-description-head">
         <h2 id="title-description-title" className="title-description-heading" ref={headingRef} tabIndex={-1}>
-          Описание
+          Об аниме
         </h2>
         <a
           className="title-description-source"

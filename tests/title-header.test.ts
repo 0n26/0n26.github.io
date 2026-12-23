@@ -18,7 +18,8 @@ describe('шапка тайтла ведёт к просмотру', () => {
       '<TitleDescriptionCard',
       '<ListControl',
       '<Characters',
-      '<Community',
+      '<Reviews',
+      '<Comments',
     ].map((marker) => ready.indexOf(marker));
 
     expect(order.every((index) => index >= 0)).toBe(true);
