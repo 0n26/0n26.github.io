@@ -8,11 +8,12 @@ import { animePath } from '../app/router';
 import {
   FEED_FILTER_ITEMS, communityErrorMessage, feedEventIsOwn,
   feedEventMatchesFilter, feedEventTypeLabel, feedFilterEmptyText,
-  feedTitleIdsKey, fetchFeed, formatFeedEvent, formatFullDate,
+  feedTitleIdsKey, fetchFeed, formatFeedEvent, formatFullDate, mergeFeedRefresh,
   formatRelativeTime, parseFeedFilter, toggleFeedLike,
   type FeedEvent, type FeedFilter,
 } from '../app/community';
 import { catalogSnapshotStore } from '../app/catalog-cache';
+import { onDataWake, subscribeDataChange } from '../app/data-events';
 import { catalogTitleMap, type CatalogTitleRef } from '../app/social';
 import { LoginRequired, isUnauthorized } from '../ui/States';
 import { Poster } from '../ui/TitleCard';
@@ -216,6 +217,31 @@ export function FeedPage() {
     if (hasSession) void load(filter);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasSession, filter]);
+
+  // AJAX-обновление без перезагрузки: возврат на вкладку, возврат сети и
+  // действия в соседней вкладке тихо подмешивают свежие события сверху,
+  // подгруженные страницы, прокрутка и фокус сохраняются. Ошибка фона
+  // видимый список не сносит.
+  useEffect(() => {
+    if (!hasSession) return;
+    let alive = true;
+    const refresh = () => {
+      const currentFilter = filterRef.current;
+      fetchFeed(null, 20, currentFilter)
+        .then((page) => {
+          if (!alive || filterRef.current !== currentFilter) return;
+          const fresh = page.items.filter(
+            (item) => feedEventMatchesFilter(item, currentFilter),
+          );
+          setItems((prev) => (prev ? mergeFeedRefresh(prev, fresh) : fresh));
+          setItemsFilter(currentFilter);
+        })
+        .catch(() => { /* фоновая ошибка не трогает видимую ленту */ });
+    };
+    const offWake = onDataWake(refresh, 60_000);
+    const offData = subscribeDataChange(['feed'], refresh);
+    return () => { alive = false; offWake(); offData(); };
+  }, [hasSession]);
 
   // Относительное время не залипает: минутный тик перерисовывает подписи.
   useEffect(() => {

@@ -13,6 +13,7 @@ import {
   scheduleCountLabel, splitLongRunning,
 } from '../app/schedule';
 import { ErrorState, LoginRequired, isUnauthorized } from '../ui/States';
+import { onDataWake } from '../app/data-events';
 import { Poster, useTruncatedTitle } from '../ui/TitleCard';
 
 // Приоритет загрузки только у первых постеров: остальные ленивые и не
@@ -152,6 +153,13 @@ export function SchedulePage() {
   useEffect(() => {
     if (hasSession) void load();
     return () => { requestToken.current++; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasSession]);
+
+  // Возврат на вкладку или сети тихо перечитывает расписание без refresh.
+  useEffect(() => {
+    if (!hasSession) return;
+    return onDataWake(() => void load(), 120_000);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasSession]);
 

@@ -35,6 +35,7 @@ import {
   type Role, type ShikimoriAccount, type User,
 } from './api';
 import { normalizeRole } from './admin-home';
+import { emitDataChange } from './data-events';
 import { fetchCatalog, titleName, type CanonicalTitle } from './catalog';
 import {
   LIST_STATUSES, LIST_STATUS_LABELS, isListStatus, normalizeListEntries,
@@ -945,6 +946,7 @@ export async function patchMyProfile(patch: ProfilePatch): Promise<{
   });
   const root = asRecord(data);
   const profile = asRecord(root.profile ?? root);
+  emitDataChange(['profile', 'members']);
   return {
     displayName: asString(profile.displayName),
     statusLine: asString(profile.statusLine),
@@ -982,6 +984,7 @@ export async function saveShowcases(
   const root = asRecord(data);
   const profile = asRecord(root.profile ?? root);
   const returned = normalizeShowcases(profile.showcases ?? root.showcases);
+  emitDataChange(['profile', 'members']);
   const slotsRaw = profile.showcase_slots_total ?? profile.showcaseSlotsTotal
     ?? root.showcase_slots_total ?? root.showcaseSlotsTotal;
   return {
@@ -1025,7 +1028,12 @@ export async function removeFriend(userId: string): Promise<void> {
 }
 
 /** Единая точка действий дружбы для кнопок на всех экранах. */
-export function performFriendAction(action: FriendAction, userId: string): Promise<void> {
+export async function performFriendAction(action: FriendAction, userId: string): Promise<void> {
+  await friendActionRequest(action, userId);
+  emitDataChange(['members', 'profile', 'feed']);
+}
+
+function friendActionRequest(action: FriendAction, userId: string): Promise<void> {
   switch (action) {
     case 'send': return sendFriendRequest(userId);
     case 'cancel': return cancelFriendRequest(userId);
@@ -1046,6 +1054,7 @@ export async function syncMyLists(): Promise<{ sync: SyncInfo; result: Raw }> {
     method: 'POST', auth: true,
   });
   const root = asRecord(data);
+  emitDataChange(['lists', 'profile', 'feed', 'recommendations']);
   return { sync: normalizeSync(root.sync), result: asRecord(root.result) };
 }
 
