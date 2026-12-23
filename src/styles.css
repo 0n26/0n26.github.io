@@ -757,13 +757,10 @@ a, .btn, .nav-link, .overlay-item, .drawer-nav a, .input, .select-trigger,
 .player-frame {
   /* Высота нижнего контрольного бара с отступом: слои поверх видео
      (AniSkip, уведомление, ошибка) отталкиваются от неё и не перекрывают
-     контролы. Узкий экран: бар двухрядный, clearance больше. */
+     контролы. Бар однорядный и на узком экране, clearance общий. */
   --player-controls-clearance: 64px;
   position: relative; aspect-ratio: 16 / 9; width: 100%;
   background: #000; border-radius: 16px; overflow: hidden; border: 1px solid var(--border);
-}
-@media (max-width: 680px) {
-  .player-frame { --player-controls-clearance: 90px; }
 }
 /* Landscape телефона: кадр не выше видимой высоты, иначе плеер шире
    экрана по высоте и контролы уезжают под сгиб. dvh учитывает хром
@@ -981,11 +978,10 @@ a, .btn, .nav-link, .overlay-item, .drawer-nav a, .input, .select-trigger,
   margin-left: auto;
 }
 /* Узкий плеер (контейнер скина уже 56rem: телефон, планшет и landscape
-   телефона, где однорядный бар сжимал слайдер почти в ноль):
-   контрольный бар двухрядный. Первая строка: текущее время, слайдер на
-   всю ширину, оставшееся время. Вторая: play, подписанная озвучка,
-   серии, настройки, полный экран. Верхнего ряда нет: заголовок занимает
-   верх кадра целиком, а действия верхнего ряда переехали в настройки.
+   телефона): контрольный бар компактный в одну строку — play, время с
+   тонкой линией прогресса, озвучка и серия компактными подписями,
+   настройки, полный экран. Верхнего ряда нет: заголовок занимает верх
+   кадра целиком, а действия верхнего ряда переехали в настройки.
    Громкость и субтитры кнопками не показываются: звук на телефоне
    аппаратный и пунктом «Без звука» в настройках, субтитры там же. */
 @container media-root (width < 56rem) {
@@ -998,44 +994,51 @@ a, .btn, .nav-link, .overlay-item, .drawer-nav a, .input, .select-trigger,
      заголовка уступает ей место справа, а не уходит под неё. */
   .player-skin:has(.player-skip-button) .media-title { padding-right: 136px; }
   .player-skin .video-controls-primary {
-    flex-wrap: wrap; align-items: center;
+    flex-wrap: nowrap; align-items: center;
     column-gap: 2px; row-gap: 0;
-    padding: 2px 6px 4px; border-radius: 20px;
+    padding: 16px 6px 4px; border-radius: 20px;
   }
   .player-skin .player-time-group {
-    order: -1; flex: 1 1 100%; min-width: 0; min-height: 32px;
-    padding-inline: 6px; gap: 10px;
+    order: 1; flex: none; min-width: 0; min-height: 44px;
+    padding-inline: 2px; gap: 4px;
   }
-  .player-skin .media-time-slider { flex: 1 1 auto; min-width: 0; min-height: 32px; }
+  /* Прогресс — тонкая линия во всю ширину над рядом кнопок, зона
+     касания 24px; ряд под ней остаётся одной строкой. */
+  .player-skin .media-time-slider {
+    position: absolute; inset-inline: 14px; top: 0;
+    min-width: 0; min-height: 24px; height: 24px;
+  }
   .player-skin .video-controls-current-time-value,
   .player-skin .video-controls-remaining-time-value {
-    display: block; min-width: 40px; text-align: center;
-    font-size: 13px; font-variant-numeric: tabular-nums;
+    display: block; min-width: 34px; text-align: center;
+    font-size: 12px; font-variant-numeric: tabular-nums;
   }
   .player-skin .video-controls-volume-button,
   .player-skin .video-controls-captions-button { display: none; }
-  /* Кнопки ряда уже 44 по ширине при высоте 44: иначе на 320 подписи
-     озвучки и серии не остаётся места. */
-  .player-skin .media-button { min-width: 40px; }
-  .player-skin .player-play-button { order: 0; }
+  .player-skin .media-button { min-width: 44px; min-height: 44px; }
+  .player-skin .player-play-button { order: 0; flex: none; }
   .player-skin .player-voice-button {
-    order: 1; flex: 1 1 0; min-width: 0; justify-content: flex-start;
-    padding-inline: 6px;
+    order: 2; flex: 1 1 0; min-width: 44px; max-width: 118px;
+    justify-content: flex-start; padding-inline: 6px; gap: 4px;
   }
-  .player-skin .player-voice-label { display: block; max-width: none; }
+  .player-skin .player-voice-button .media-button-icon { display: none; }
+  .player-skin .player-voice-label {
+    display: block; max-width: 72px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
   .player-skin .player-episodes-button {
-    order: 2; flex: none; min-width: 0; padding-inline: 6px;
+    order: 3; flex: none; min-width: 44px; padding-inline: 6px;
   }
   .player-skin .player-episodes-button .player-menu-button-label { max-width: none; }
-  .player-skin .media-settings-menu-trigger { order: 3; }
-  .player-skin .player-fullscreen-mobile { order: 4; display: grid; }
+  .player-skin .media-settings-menu-trigger { order: 4; flex: none; }
+  .player-skin .player-fullscreen-mobile { order: 5; display: grid; flex: none; }
   .player-menu-mobile-only { display: flex !important; }
   .player-skin .player-menu-popup {
     --player-menu-max-height: min(78dvh, 420px, var(--media-menu-available-height, 78dvh));
   }
-  /* Слои в полосе между заголовком и двухрядным баром. */
+  /* Слои в полосе между заголовком и однорядным баром. */
   .player-skip-button {
-    right: 10px; bottom: 98px;
+    right: 10px; bottom: 72px;
     padding: 10px 14px; font-size: 13px;
   }
   .player-skip-label-full { display: none; }
@@ -1050,7 +1053,7 @@ a, .btn, .nav-link, .overlay-item, .drawer-nav a, .input, .select-trigger,
     min-height: 36px; display: inline-flex; align-items: center;
   }
   .player-error {
-    inset: 34px 0 90px;
+    inset: 34px 0 72px;
     flex-direction: row; flex-wrap: wrap;
     gap: 8px 14px; padding: 8px 14px;
   }
@@ -1076,6 +1079,9 @@ a, .btn, .nav-link, .overlay-item, .drawer-nav a, .input, .select-trigger,
    content уже нижний бар: там обёртка прозрачная, а primary обычный
    блок внутри неё, автоскрытие content работает как в скине. */
 @container media-root (width < 32rem) {
+  .player-skin .video-controls-remaining-time-value { display: none; }
+  .player-skin .player-voice-label { max-width: 44px; }
+  .player-skin .player-voice-button { max-width: 88px; }
   .player-skin .video-controls-primary {
     inset-inline: 8px; bottom: 8px;
   }
