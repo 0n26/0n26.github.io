@@ -507,24 +507,27 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
       if (document.visibilityState === 'visible') void syncRef.current();
       schedule();
     };
-    const triggered = () => {
+    const triggered = (force = false) => {
       const now = Date.now();
-      if (!shouldRunTriggeredVersionCheck(lastTriggeredAt, now)) return;
+      // Online не штормит и означает возврат сети после офлайна:
+      // проверка сразу, без минутной защиты от пачки focus/visible.
+      if (!force && !shouldRunTriggeredVersionCheck(lastTriggeredAt, now)) return;
       lastTriggeredAt = now;
       void syncRef.current();
       schedule();
     };
+    const onOnline = () => triggered(true);
     const onVisible = () => {
       if (document.visibilityState === 'visible') triggered();
     };
     schedule();
-    window.addEventListener('online', triggered);
-    window.addEventListener('focus', triggered);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('focus', onVisible);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       window.clearTimeout(timer);
-      window.removeEventListener('online', triggered);
-      window.removeEventListener('focus', triggered);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('focus', onVisible);
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [hasSession]);
