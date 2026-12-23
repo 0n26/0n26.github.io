@@ -162,6 +162,24 @@ export function ListControl({ shikimoriId, episodesTotal }: {
         <p className="muted list-control-loading" role="status">Загружаем список…</p>
       ) : (
         <>
+          {entry ? (
+            <div className="list-control-summary">
+              <p className="list-control-status-line">
+                {LIST_STATUS_LABELS[entry.status]}
+                {episodesTotal ? ` · ${entry.episodes}/${episodesTotal}` : ''}
+              </p>
+              {episodesTotal ? (
+                <div className="list-progress-bar" role="progressbar"
+                  aria-valuemin={0} aria-valuemax={episodesTotal} aria-valuenow={entry.episodes}
+                  aria-label={`Просмотрено ${entry.episodes} из ${episodesTotal} серий`}>
+                  <span style={{ width: `${Math.min(100, (entry.episodes / episodesTotal) * 100)}%` }} />
+                </div>
+              ) : null}
+              <p className="muted small list-control-score-line">
+                {entry.score ? `Личная оценка · ${entry.score}/10` : 'Личная оценка не поставлена'}
+              </p>
+            </div>
+          ) : null}
           <div className="list-control-row">
             <AppSelect
               label="Статус"

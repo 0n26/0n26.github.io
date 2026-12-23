@@ -3627,3 +3627,145 @@ button.character-card:hover { border-color: var(--accent); transform: translateY
 @media (min-width: 2000px) {
   .member-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+/* Концепт владельца 0N2-810: верхний nav bar и страница тайтла.
+   Тёмная тема повторяет скриншот, светлая держит те же формы на своих
+   токенах. Фиолетовый акцент здесь фирменный цвет AnHub, а не декор. */
+:root {
+  --header-bg: #FFFFFF; --header-pill: #F1F1EC; --nav-active-bg: #5B4BD6;
+  --nav-active-text: #FFFFFF; --rating: #8A6D00;
+}
+:root.dark {
+  --header-bg: #15151B; --header-pill: #1D1D24; --nav-active-bg: #3A2C66;
+  --nav-active-text: #C9BFFF; --rating: #E8C33A;
+}
+.header { background: var(--header-bg); }
+.header-inner { min-height: 56px; gap: 28px; }
+.header .logo { font-size: 20px; font-weight: 700; }
+.main-nav { gap: 6px; align-items: center; }
+.nav-link {
+  font-size: 14px; font-weight: 600; padding: 8px 14px; border-radius: 8px;
+  min-height: 38px; white-space: nowrap;
+}
+.nav-link.active { background: var(--nav-active-bg); color: var(--nav-active-text); }
+.nav-link.active:hover { background: var(--nav-active-bg); color: var(--nav-active-text); }
+.nav-menu-trigger {
+  background: transparent; border: 0; font: inherit; cursor: pointer;
+  color: var(--text-muted);
+}
+.nav-menu-label { display: inline-flex; align-items: center; gap: 5px; }
+.nav-chevron { font-size: 11px; line-height: 1; }
+.header-actions { gap: 10px; }
+.header-balance, .header-pill {
+  min-height: 38px; padding: 7px 14px; border-radius: 10px;
+  background: var(--header-pill); border: 1px solid var(--border);
+  font-size: 14px; font-weight: 650;
+}
+.header-balance .points-icon { color: var(--accent); }
+.header-pill:hover { background: var(--surface-muted); }
+.header-pill .avatar, .header-pill .avatar-fallback { width: 24px; height: 24px; font-size: 12px; }
+.theme-pill .theme-trigger-label { gap: 7px; }
+
+/* Страница тайтла: контентная колонка концепта, плеер на всю её ширину. */
+.title-page { max-width: 1560px; padding-top: 28px; }
+.title-head {
+  grid-template-columns: 148px minmax(0, 1fr);
+  grid-template-areas: "poster main";
+  column-gap: 24px; row-gap: 0; margin-top: 0; align-content: start;
+}
+.title-poster { width: 148px; border-radius: 10px; }
+.title-main { align-self: start; }
+.title-name { font-size: clamp(26px, 2.4vw, 34px); line-height: 1.15; font-weight: 750; }
+.title-alt { margin-top: 5px; font-size: 14px; }
+.title-meta { margin-top: 10px; font-size: 14px; font-weight: 650; color: var(--rating); }
+.title-rating { color: var(--rating); }
+.title-genres { margin: 8px 0 0; font-size: 13px; color: var(--text-muted); }
+.title-genre-link { color: var(--text-muted); text-decoration: none; }
+.title-genre-link:hover { color: var(--accent); }
+.title-actions { margin-top: 16px; gap: 10px; }
+.title-actions .btn {
+  min-height: 40px; padding: 8px 16px; border-radius: 9px; font-size: 14px;
+}
+.title-section.title-player-section {
+  width: min(100%, calc((100dvh - 240px) * 16 / 9)); margin-top: 30px; margin-inline: 0;
+}
+.title-player-heading { font-size: 20px; font-weight: 750; margin-bottom: 14px; }
+.title-player-section .player-frame { border-radius: 12px; }
+.title-player-section .player-hint { display: none; }
+
+/* Бейдж серии и озвучки слева сверху и центральная кнопка play. */
+.player-skin .media-title {
+  top: 14px; left: 14px; right: auto; bottom: auto; height: auto;
+  width: fit-content; max-width: calc(100% - 28px);
+  padding: 6px 12px; border-radius: 8px;
+  background: rgba(10, 10, 16, .72); color: #fff;
+  font-size: 13px; font-weight: 650; line-height: 1.35;
+}
+.player-skin .video-controls-center-seek { display: none; }
+.player-skin .video-controls-center-play {
+  width: 64px; height: 64px; border-radius: 50%;
+  background: var(--accent); color: var(--on-accent);
+}
+.player-skin .video-controls-center-play:hover { background: var(--accent-hover); }
+.player-skin .video-controls-primary {
+  margin: 0 12px 12px; padding: 4px 10px; border-radius: 12px;
+  background: rgba(12, 12, 18, .78);
+}
+
+/* Вкладки и две карточки под плеером. */
+.title-tabs {
+  display: flex; gap: 28px; margin-top: 26px; overflow-x: auto;
+  border-bottom: 1px solid var(--border); scrollbar-width: none;
+}
+.title-tab {
+  min-height: 44px; padding: 8px 2px; border: 0; background: transparent;
+  color: var(--text-muted); font: inherit; font-size: 15px; font-weight: 650;
+  cursor: pointer; white-space: nowrap; position: relative;
+}
+.title-tab:hover { color: var(--text); }
+.title-tab.active { color: var(--accent); }
+.title-tab.active::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -1px;
+  height: 2px; background: var(--accent); border-radius: 2px;
+}
+.title-cards {
+  display: grid; grid-template-columns: minmax(0, 1fr) 380px;
+  gap: 18px; margin-top: 20px; align-items: start;
+}
+.title-description-card, .title-cards .list-control {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 14px; padding: 22px; margin: 0; max-width: none;
+}
+.title-description-heading { font-size: 18px; font-weight: 750; }
+.title-description-body { max-width: none; }
+.title-cards .card-title { font-size: 18px; font-weight: 750; }
+.list-control-summary { margin: 4px 0 16px; }
+.list-control-status-line { margin: 0; font-weight: 700; font-size: 15px; }
+.list-progress-bar {
+  height: 6px; border-radius: 999px; background: var(--surface-muted);
+  overflow: hidden; margin-top: 12px;
+}
+.list-progress-bar span {
+  display: block; height: 100%; background: var(--accent); border-radius: 999px;
+}
+.list-control-score-line { margin: 12px 0 0; }
+.title-cards .list-control-row { flex-direction: column; align-items: stretch; }
+.title-cards .list-control-row .field { flex: none; }
+.title-cards .list-control-remove { margin-left: 0; }
+
+@media (max-width: 1024px) {
+  .header-inner { gap: 16px; }
+  .nav-link { padding-inline: 10px; }
+  .title-cards { grid-template-columns: minmax(0, 1fr) 320px; }
+}
+@media (max-width: 820px) {
+  .title-page { padding-top: 16px; }
+  .title-head { grid-template-columns: 104px minmax(0, 1fr); column-gap: 16px; }
+  .title-poster { width: 104px; }
+  .title-name { font-size: 24px; }
+  .title-actions { display: grid; grid-template-columns: 1fr 1fr; }
+  .title-actions .title-watch-cta { grid-column: 1 / -1; }
+  .title-actions .btn { justify-content: center; }
+  .title-cards { grid-template-columns: minmax(0, 1fr); }
+  .title-tabs { gap: 20px; }
+}

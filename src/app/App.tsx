@@ -35,11 +35,20 @@ const nav = [
   { path: '/', label: 'Каталог' },
   { path: '/recommendations', label: 'Рекомендации' },
   { path: '/schedule', label: 'Расписание' },
-  { path: '/members', label: 'Участники' },
-  { path: '/feed', label: 'Лента' },
-  { path: '/shop', label: 'Магазин' },
-  { path: '/profile', label: 'Профиль' },
 ] as const;
+
+// Верхняя панель по концепту владельца: разделы сообщества и экономики
+// сгруппированы меню с шевроном, прямые пункты остаются ссылками.
+const communityNav = [
+  { value: '/members', label: 'Участники' },
+  { value: '/feed', label: 'Лента' },
+  { value: '/profile', label: 'Профиль' },
+];
+const economyNav = [
+  { value: '/shop', label: 'Магазин очков' },
+  { value: '/inventory', label: 'Инвентарь' },
+  { value: '/market', label: 'Торговая площадка' },
+];
 
 const themeItems = [
   { value: 'light', label: 'Светлая тема' },
@@ -140,8 +149,8 @@ function PointsIcon() {
     <svg className="points-icon" width={18} height={18} viewBox="0 0 24 24"
       fill="none" stroke="currentColor" strokeWidth="2"
       strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="12" cy="12" r="9" />
-      <path d="M12 7v10M15 9.2c-.7-.8-1.8-1.2-3-1.2-1.7 0-3 .9-3 2.2 0 3 6 1.6 6 4 0 1.3-1.3 2.2-3 2.2-1.2 0-2.3-.5-3-1.3" />
+      <path d="M12 3l7 9-7 9-7-9z" />
+      <path d="M5 12h14M12 3l-3 9 3 9 3-9z" />
     </svg>
   );
 }
@@ -183,9 +192,10 @@ function Header({ path, theme, onTheme, user }: {
     if (value === 'admin' && adminHome) navigate(adminHome);
     if (value === 'logout') { await logout(); navigate('/'); }
   };
-  const navPath = path === '/anime/:shikimoriId' ? '/'
-    : path === '/members/:id' ? '/members'
-      : path === '/inventory' || path === '/market' ? '/shop' : path;
+  const navPath = path === '/anime/:shikimoriId' ? '/' : path;
+  const communityActive = path === '/members' || path === '/members/:id'
+    || path === '/feed' || path === '/profile';
+  const economyActive = path === '/shop' || path === '/inventory' || path === '/market';
   return (
     <header className="header">
       <div className="container header-inner">
@@ -223,6 +233,34 @@ function Header({ path, theme, onTheme, user }: {
               {item.label}
             </a>
           ))}
+          <AppMenu
+            trigger={(
+              <span className="nav-menu-label">
+                Сообщество
+                <span className="nav-chevron" aria-hidden="true">▾</span>
+              </span>
+            )}
+            ariaLabel="Меню раздела Сообщество"
+            items={communityNav}
+            onSelect={(v) => navigate(v)}
+            testId="nav-community-trigger"
+            triggerClassName={communityActive ? 'nav-link nav-menu-trigger active' : 'nav-link nav-menu-trigger'}
+            placement="bottom-start"
+          />
+          <AppMenu
+            trigger={(
+              <span className="nav-menu-label">
+                Экономика
+                <span className="nav-chevron" aria-hidden="true">▾</span>
+              </span>
+            )}
+            ariaLabel="Меню раздела Экономика"
+            items={economyNav}
+            onSelect={(v) => navigate(v)}
+            testId="nav-economy-trigger"
+            triggerClassName={economyActive ? 'nav-link nav-menu-trigger active' : 'nav-link nav-menu-trigger'}
+            placement="bottom-start"
+          />
         </nav>
         <div className="header-actions">
           {user && balance !== null ? (
@@ -238,7 +276,7 @@ function Header({ path, theme, onTheme, user }: {
             trigger={(
               <span className="theme-trigger-label">
                 <span aria-hidden="true">{themeLabel[theme].icon}</span>
-                <span className="theme-trigger-text">{themeLabel[theme].text}</span>
+                <span className="theme-trigger-text">Тема</span>
               </span>
             )}
             ariaLabel="Выбрать тему оформления"
@@ -246,6 +284,7 @@ function Header({ path, theme, onTheme, user }: {
             value={theme}
             onSelect={(v) => onTheme(v as ThemeChoice)}
             testId="theme-menu-trigger"
+            triggerClassName="btn header-pill theme-pill"
           />
           {user ? (
             <AppMenu
@@ -268,6 +307,7 @@ function Header({ path, theme, onTheme, user }: {
               ]}
               onSelect={onUserMenu}
               testId="user-menu-trigger"
+              triggerClassName="btn header-pill user-pill"
             />
           ) : (
             <a className="btn btn-primary header-login" href="/login">Войти</a>
