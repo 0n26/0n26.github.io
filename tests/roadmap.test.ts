@@ -43,3 +43,40 @@ describe('roadmap: источник правды и прогресс', () => {
     expect(titleFor('/roadmap')).toContain('Roadmap');
   });
 });
+
+import { mergeRoadmapLive, type RoadmapLive } from '../src/app/roadmap';
+
+describe('roadmap: живые статусы трекера', () => {
+  const live = (issues: RoadmapLive['issues']): RoadmapLive => ({
+    generatedAt: '2026-12-24T10:00:00.000Z',
+    source: 'github-mirror',
+    stale: false,
+    versions: {
+      production: { version: '2.41.0', builtAt: null },
+      beta: { version: '2.42.0-beta.1', builtAt: null },
+    },
+    issues,
+  });
+  it('закрытая задача зеркала становится done, версия production живая', () => {
+    const merged = mergeRoadmapLive(ROADMAP, live([
+      { linear: null, github: 1118, state: 'done', updatedAt: null },
+    ]));
+    const task = merged.areas.flatMap((a) => a.stages.flatMap((s) => s.tasks))
+      .find((t) => t.linear === '0N2-822');
+    expect(task?.status).toBe('done');
+    expect(merged.productionVersion).toBe('2.41.0');
+    expect(merged.updatedAt).toBe('2026-12-24');
+  });
+  it('fallback и отсутствие данных не затирают снимок', () => {
+    expect(mergeRoadmapLive(ROADMAP, null)).toBe(ROADMAP);
+    expect(mergeRoadmapLive(ROADMAP, { ...live([]), source: 'fallback' })).toBe(ROADMAP);
+  });
+  it('открытое зеркало не затирает beta снимка', () => {
+    const merged = mergeRoadmapLive(ROADMAP, live([
+      { linear: null, github: 1103, state: 'open', updatedAt: null },
+    ]));
+    const task = merged.areas.flatMap((a) => a.stages.flatMap((s) => s.tasks))
+      .find((t) => t.linear === '0N2-810');
+    expect(task?.status).toBe('beta');
+  });
+});

@@ -1,10 +1,10 @@
-// Единый источник правды roadmap AnHub (0N2-811).
-// Страница /roadmap рендерится только из этих данных: чтобы обновить план,
-// правится этот файл (статус задачи, новая задача, решение), а прогресс
-// областей и проекта пересчитывается автоматически функциями ниже.
-// Статусы честно по факту на дату updatedAt: done — в production,
-// beta — собрано и проверяется на beta, active — работа идёт,
-// planned — решено делать, idea — кандидат без решения о старте.
+// Структура roadmap AnHub (0N2-811, автономные статусы 0N2-832).
+// Здесь только план: области, этапы, задачи, решения и маппинг на трекер.
+// Статусы вручную сюда не вносятся: страница берёт живые статусы областей
+// и задач с маппингом из backend (/api/roadmap, Linear или его зеркало в
+// GitHub) и версии production/beta из release-manifest. Статусы ниже —
+// честный снимок на дату updatedAt: fallback при недоступности источника
+// и база для задач без маппинга на трекер.
 
 export type RoadmapStatus = 'done' | 'beta' | 'active' | 'planned' | 'idea';
 
@@ -29,8 +29,10 @@ export interface RoadmapTask {
   title: string;
   status: RoadmapStatus;
   note?: string;
-  /** Задача трекера, если заведена: ссылка строится по id. */
+  /** Задача трекера, если заведена: ссылка и живой статус по id. */
   linear?: string;
+  /** Номер зеркала задачи трекера в GitHub: живой статус без ключа Linear. */
+  github?: number;
 }
 
 export interface RoadmapStage {
@@ -44,6 +46,8 @@ export interface RoadmapArea {
   title: string;
   summary: string;
   linear: string;
+  /** Номер зеркала области в GitHub. */
+  github: number;
   stages: RoadmapStage[];
   decisions: string[];
   openQuestions: string[];
@@ -64,6 +68,7 @@ export const ROADMAP: RoadmapData = {
       title: 'Каталог и поиск',
       summary: 'Один тайтл, одна карточка: полнота источников, матчинг, озвучки и быстрый снимок каталога.',
       linear: '0N2-812',
+      github: 1108,
       stages: [
         {
           title: 'Каталог и поиск',
@@ -101,6 +106,7 @@ export const ROADMAP: RoadmapData = {
       title: 'Плеер и просмотр',
       summary: 'Один плеер на странице тайтла: озвучки, серии, пропуск опенинга, честный прогресс.',
       linear: '0N2-813',
+      github: 1109,
       stages: [
         {
           title: 'Просмотр',
@@ -133,6 +139,7 @@ export const ROADMAP: RoadmapData = {
       title: 'Профиль и социальное',
       summary: 'Профиль как витрина, списки, друзья, лента, отзывы и рекомендации.',
       linear: '0N2-814',
+      github: 1110,
       stages: [
         {
           title: 'Профиль и списки',
@@ -165,6 +172,7 @@ export const ROADMAP: RoadmapData = {
       title: 'Экономика',
       summary: 'Очки за активность, магазин оформления, карточки, крафт и торговая площадка.',
       linear: '0N2-815',
+      github: 1111,
       stages: [
         {
           title: 'Очки и магазин',
@@ -193,6 +201,7 @@ export const ROADMAP: RoadmapData = {
       title: 'Админка',
       summary: 'Мониторинг всего: каталог, квоты, люди, версии и безопасность.',
       linear: '0N2-816',
+      github: 1112,
       stages: [
         {
           title: 'Мониторинг',
@@ -221,6 +230,7 @@ export const ROADMAP: RoadmapData = {
       title: 'PWA и мобильный опыт',
       summary: 'Приложение на телефоне: офлайн-каталог, установка и безопасные обновления.',
       linear: '0N2-817',
+      github: 1113,
       stages: [
         {
           title: 'Полная PWA',
@@ -249,6 +259,7 @@ export const ROADMAP: RoadmapData = {
       title: 'Backend и надёжность',
       summary: 'Микросервисы на бесплатном Cloudflare, один публичный gateway, бюджеты с запасом.',
       linear: '0N2-818',
+      github: 1114,
       stages: [
         {
           title: 'Архитектура',
@@ -266,7 +277,7 @@ export const ROADMAP: RoadmapData = {
             { title: 'Независимый аудит backend: 22 дефекта исправлены', status: 'done' },
             { title: 'Last-good озвучек: недоступность источника не стирает дорожки', status: 'done' },
             { title: 'Bounded-публикация снимка микрошагами', status: 'active', note: 'Выложено, ночное наблюдение проверяет полное поколение.' },
-            { title: 'Ночное наблюдение каталога и квот', status: 'active', linear: '0N2-805' },
+            { title: 'Ночное наблюдение каталога и квот', status: 'active', linear: '0N2-805', github: 1095 },
           ],
         },
       ],
@@ -281,6 +292,7 @@ export const ROADMAP: RoadmapData = {
       title: 'Дизайн и интерфейс',
       summary: 'Чистый минимализм, широкое заполнение экрана и единый nav bar.',
       linear: '0N2-819',
+      github: 1115,
       stages: [
         {
           title: 'Волны визуального аудита',
@@ -297,9 +309,10 @@ export const ROADMAP: RoadmapData = {
           goal: 'Страница заполняет 16:9 без пустых полей.',
           tasks: [
             { title: 'Широкое заполнение страницы до 2240px', status: 'beta' },
-            { title: 'Страница тайтла и верхний nav bar по концепту', status: 'beta', linear: '0N2-810' },
+            { title: 'Страница тайтла и верхний nav bar по концепту', status: 'beta', linear: '0N2-810', github: 1103 },
             { title: 'Меню шапки открываются по одному', status: 'beta' },
-            { title: 'Страница roadmap всего проекта', status: 'beta', linear: '0N2-822' },
+            { title: 'Страница roadmap всего проекта', status: 'beta', linear: '0N2-822', github: 1118 },
+            { title: 'Roadmap сам берёт статусы из трекера и версии каналов', status: 'active', linear: '0N2-832', github: 1131 },
           ],
         },
       ],
@@ -314,6 +327,7 @@ export const ROADMAP: RoadmapData = {
       title: 'Новые функции из идей сообщества',
       summary: 'Кандидаты из разбора интерфейса: каждая функция отдельным grill.',
       linear: '0N2-820',
+      github: 1116,
       stages: [
         {
           title: 'Кандидаты',
@@ -334,6 +348,7 @@ export const ROADMAP: RoadmapData = {
       title: 'Достижения',
       summary: 'Большая система как Shikimori: сотни достижений, цепочки уровней, жанры и франшизы.',
       linear: '0N2-821',
+      github: 1117,
       stages: [
         {
           title: 'Этап 0. Данные и правила',
@@ -437,4 +452,86 @@ export function roadmapProgress(data: RoadmapData = ROADMAP): RoadmapProgress {
 
 export function linearUrl(id: string): string {
   return `https://linear.app/pyw0w/issue/${id}`;
+}
+
+/** Живые данные backend /api/roadmap: только идентификаторы и статусы. */
+export interface RoadmapLive {
+  generatedAt: string;
+  source: 'linear' | 'github-mirror' | 'cache' | 'fallback';
+  stale: boolean;
+  versions: {
+    production: { version: string; builtAt: string | null } | null;
+    beta: { version: string; builtAt: string | null } | null;
+  };
+  issues: {
+    linear: string | null;
+    github: number | null;
+    state: 'done' | 'active' | 'planned' | 'backlog' | 'open';
+    updatedAt: string | null;
+  }[];
+}
+
+export const ROADMAP_SOURCE_LABEL: Record<RoadmapLive['source'], string> = {
+  linear: 'статусы из Linear',
+  'github-mirror': 'статусы из зеркала Linear в GitHub',
+  cache: 'статусы из кэша backend',
+  fallback: 'снимок из репозитория, источник недоступен',
+};
+
+function liveState(
+  live: RoadmapLive,
+  linear: string,
+  github: number | undefined,
+): RoadmapLive['issues'][number]['state'] | null {
+  const byLinear = live.issues.find((issue) => issue.linear === linear);
+  if (byLinear) return byLinear.state;
+  if (github !== undefined) {
+    return live.issues.find((issue) => issue.github === github)?.state ?? null;
+  }
+  return null;
+}
+
+/**
+ * Слияние снимка с живыми статусами. Закрытая задача трекера — done,
+ * started — active, unstarted — planned. Backlog и открытое зеркало не
+ * затирают снимок идеи/beta: зеркало не различает этапы внутри open.
+ * Задача без маппинга сохраняет статус снимка.
+ */
+export function mergeRoadmapLive(
+  data: RoadmapData,
+  live: RoadmapLive | null,
+): RoadmapData {
+  if (!live || live.source === 'fallback' || live.issues.length === 0) return data;
+  return {
+    ...data,
+    updatedAt: live.generatedAt.slice(0, 10),
+    productionVersion: live.versions.production?.version ?? data.productionVersion,
+    areas: data.areas.map((area) => ({
+      ...area,
+      stages: area.stages.map((stage) => ({
+        ...stage,
+        tasks: stage.tasks.map((task) => {
+          if (!task.linear && task.github === undefined) return task;
+          const state = liveState(live, task.linear ?? '', task.github);
+          if (!state) return task;
+          const status: RoadmapStatus = state === 'done' ? 'done'
+            : state === 'active' ? 'active'
+            : state === 'planned' ? 'planned'
+            : task.status === 'done' ? 'beta'
+            : task.status;
+          return status === task.status ? task : { ...task, status };
+        }),
+      })),
+    })),
+  };
+}
+
+/** Живой статус области для бейджа: только однозначные состояния. */
+export function areaLiveStatus(
+  area: RoadmapArea,
+  live: RoadmapLive | null,
+): RoadmapStatus | null {
+  if (!live || live.source === 'fallback') return null;
+  const state = liveState(live, area.linear, area.github);
+  return state === 'done' ? 'done' : state === 'active' ? 'active' : null;
 }
