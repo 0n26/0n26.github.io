@@ -39,7 +39,7 @@ export interface PlayerSettings {
   anime4kDefault: boolean;
   /** Скорость, с которой плеер открывает тайтл. */
   defaultRate: PlaybackRate;
-  /** Автопропуск опенинга/эндинга по таймингам AniSkip без кнопки. */
+  /** Автопропуск опенинга/эндинга по таймингам озвучки или AniSkip без кнопки. */
   autoSkip: boolean;
   /** Автопереход к следующей серии в конце текущей (прежнее поведение). */
   autoNextEpisode: boolean;

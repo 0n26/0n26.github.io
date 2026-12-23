@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  activeSkipSegment, fetchSkipSegments, parseSkipTimes, skipTimesUrl,
+  activeSkipSegment, fetchSkipSegments, loadSkipSegments, parseSkipTimes,
+  skipTimesUrl,
 } from '../src/ui/player/aniskip';
 
 // Живой ответ AniSkip для Фрирен (52991) серии 1, снят 2026-12-20.
@@ -45,6 +46,33 @@ describe('parseSkipTimes', () => {
         { skipType: 'recap', interval: { startTime: 0, endTime: 900 } },
       ],
     })).toEqual([]);
+  });
+});
+
+describe('loadSkipSegments: приоритет родных таймингов озвучки', () => {
+  it('родные сегменты выигрывают без внешнего запроса', async () => {
+    const external = vi.fn(async () => [
+      { kind: 'op' as const, start: 3, end: 93 },
+    ]);
+    const native = [
+      { kind: 'op' as const, start: 12, end: 102, origin: 'episode' as const },
+      { kind: 'ed' as const, start: 1320, end: 1410, origin: 'episode' as const },
+    ];
+    await expect(loadSkipSegments(native, external)).resolves.toEqual(native);
+    expect(external).not.toHaveBeenCalled();
+  });
+
+  it('без родных сегментов — прежний внешний путь', async () => {
+    const external = vi.fn(async () => [
+      { kind: 'op' as const, start: 3, end: 93 },
+    ]);
+    await expect(loadSkipSegments(undefined, external)).resolves.toEqual([
+      { kind: 'op', start: 3, end: 93 },
+    ]);
+    await expect(loadSkipSegments([], external)).resolves.toEqual([
+      { kind: 'op', start: 3, end: 93 },
+    ]);
+    expect(external).toHaveBeenCalledTimes(2);
   });
 });
 

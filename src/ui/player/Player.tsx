@@ -69,7 +69,8 @@ import {
   rateAfterHold, shouldStartHold,
 } from './mobile-gestures';
 import {
-  activeSkipSegment, fetchSkipSegments, SKIP_LABELS, type SkipSegment,
+  activeSkipSegment, fetchSkipSegments, loadSkipSegments, SKIP_LABELS,
+  type SkipSegment,
 } from './aniskip';
 
 const { I18nProvider } = createI18n();
@@ -430,20 +431,31 @@ export function Player({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Тайминги AniSkip на серию: озвучка не влияет, смена серии перезапрашивает
-  // (кэш в aniskip.ts), смена озвучки сегменты не трогает.
+  // Сегменты пропуска серии: родные тайминги озвучки из списка серий
+  // в приоритете и без внешнего запроса, при их отсутствии — прежний
+  // AniSkip (кэш в aniskip.ts). Смена озвучки и серии пересчитывает
+  // сегменты по списку именно текущей озвучки; пока список не пришёл,
+  // внешний запрос не делаем — иначе родные тайминги не успели бы
+  // отменить AniSkip. Ошибка списка серий — честный запасной путь.
   useEffect(() => {
     let cancelled = false;
     setSkipSegments([]);
     skipSegmentsRef.current = [];
     setActiveSkip(null);
-    void fetchSkipSegments(shikimoriId, episode).then((segments) => {
+    if (!episodes && !episodesError) return;
+    const native = episodes
+      ?.find((item) => item.number === episode)?.skipSegments
+      ?.map((segment) => ({ ...segment, origin: 'episode' as const }));
+    void loadSkipSegments(
+      native,
+      () => fetchSkipSegments(shikimoriId, episode),
+    ).then((segments) => {
       if (cancelled) return;
       skipSegmentsRef.current = segments;
       setSkipSegments(segments);
     });
     return () => { cancelled = true; };
-  }, [shikimoriId, episode]);
+  }, [shikimoriId, episode, voiceId, episodes, episodesError]);
 
   // Активный сегмент по секунде просмотра; автопропуск из профиля — один
   // раз на сегмент серии: перемотка обратно в опенинг вручную его не
@@ -471,7 +483,10 @@ export function Player({
             segment.end,
             Number.isFinite(video.duration) ? video.duration : segment.end,
           );
-          setNotice(`${SKIP_LABELS[segment.kind].replace('Пропустить', 'Пропущен')}: AniSkip`);
+          // Родной сегмент озвучки внешнему источнику не приписываем.
+          setNotice(segment.origin === 'episode'
+            ? SKIP_LABELS[segment.kind].replace('Пропустить', 'Пропущен')
+            : `${SKIP_LABELS[segment.kind].replace('Пропустить', 'Пропущен')}: AniSkip`);
         }
       }
     };
@@ -546,6 +561,9 @@ export function Player({
     voiceRef.current = nextVoiceId;
     setVoiceId(nextVoiceId);
     setEpisodes(episodesCache.current.get(nextVoiceId) ?? null);
+    // Ошибка списка прежней озвучки не должна открывать запасной путь
+    // сегментов до прихода списка новой (родные тайминги в приоритете).
+    setEpisodesError(false);
     saveWatchPosition({
       shikimoriId,
       voiceId: nextVoiceId,

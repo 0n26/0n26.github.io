@@ -139,9 +139,49 @@ export interface Stream {
 }
 
 /** Серия выбранной озвучки; потоки запрашиваются отдельно на серию. */
+/**
+ * Родной сегмент пропуска опенинга/эндинга серии этой озвучки
+ * (0N2-403): секунды разреза озвучки из ответа серий backend.
+ * Опционально: старый backend поля не отдаёт, плеер идёт прежним
+ * запасным путём AniSkip.
+ */
+export interface EpisodeSkipSegment {
+  kind: 'op' | 'ed';
+  start: number;
+  end: number;
+}
+
 export interface VoiceEpisode {
   number: number;
   title: string | null;
+  skipSegments?: EpisodeSkipSegment[];
+}
+
+/**
+ * Нормализация родных сегментов из ответа серий: те же границы, что
+ * у AniSkip-нормализации плеера (конечные числа, 0 <= start < end,
+ * длина не больше 600 с), только op/ed, дубль kind — первый валидный.
+ * Битые интервалы отбрасываются: кнопки по ним не будет. Живёт здесь,
+ * а не в плеере: клиент каталога в главном чанке, плеер ленивый.
+ */
+export function normalizeEpisodeSkipSegments(
+  raw: unknown,
+): EpisodeSkipSegment[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const byKind = new Map<'op' | 'ed', EpisodeSkipSegment>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const { kind, start, end } = item as {
+      kind?: unknown; start?: unknown; end?: unknown;
+    };
+    if (kind !== 'op' && kind !== 'ed') continue;
+    if (typeof start !== 'number' || typeof end !== 'number') continue;
+    if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
+    if (start < 0 || end <= start || end - start > 600) continue;
+    if (!byKind.has(kind)) byKind.set(kind, { kind, start, end });
+  }
+  const segments = [...byKind.values()].sort((a, b) => a.start - b.start);
+  return segments.length > 0 ? segments : undefined;
 }
 
 /** Сырой поток контракта stream: тип в поле type, качество числом или строкой. */
@@ -893,7 +933,9 @@ export async function fetchVoiceEpisodes(
   shikimoriId: number,
   voiceId: string,
 ): Promise<VoiceEpisode[]> {
-  const data = await apiRequest<{ episodes?: { number?: unknown; title?: unknown }[] }>(
+  const data = await apiRequest<{
+    episodes?: { number?: unknown; title?: unknown; skipSegments?: unknown }[];
+  }>(
     `/api/catalog/title/${shikimoriId}/voice/${encodeURIComponent(voiceId)}/episodes`,
     { auth: true },
   );
@@ -901,9 +943,11 @@ export async function fetchVoiceEpisodes(
   for (const item of data.episodes ?? []) {
     const number = typeof item?.number === 'number' ? item.number : Number(item?.number);
     if (!Number.isSafeInteger(number) || number <= 0 || byNumber.has(number)) continue;
+    const skipSegments = normalizeEpisodeSkipSegments(item.skipSegments);
     byNumber.set(number, {
       number,
       title: typeof item.title === 'string' && item.title.trim() ? item.title.trim() : null,
+      ...(skipSegments ? { skipSegments } : {}),
     });
   }
   return [...byNumber.values()].sort((a, b) => a.number - b.number);
