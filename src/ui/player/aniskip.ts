@@ -2,8 +2,9 @@
 // (api.aniskip.com/v2). API ключуются MyAnimeList ID; каталог AnHub —
 // Shikimori ID, и матчер backend уже опирается на то, что для аниме эти
 // ID совпадают (externalIds.mal ищется в Shikimori как есть), поэтому
-// сюда уходит shikimoriId. Озвучка на тайминги не влияет: сегменты одни
-// на серию, кнопка пропуска живёт в плеере поверх любого потока.
+// сюда уходит shikimoriId. Это запасной путь: родные тайминги серии
+// озвучки из ответа серий backend в приоритете (loadSkipSegments),
+// AniSkip запрашивается только когда их нет.
 //
 // episodeLength в запрос не передаём (0 — любая длина): у озвучек длина
 // серии плавает на минуты против разреза, по которому размечали тайминги,
@@ -22,6 +23,27 @@ export interface SkipSegment {
   end: number;
   /** Длина разреза, по которому размечали сегмент, если API её дал. */
   episodeLength?: number;
+  /**
+   * Откуда сегмент: родные тайминги серии озвучки из ответа серий
+   * backend ('episode', 0N2-403) или внешний AniSkip. Отсутствие —
+   * AniSkip (старый кэш localStorage поля не несёт). Уведомление
+   * автопропуска родной сегмент AniSkip не приписывает.
+   */
+  origin?: 'episode' | 'aniskip';
+}
+
+/**
+ * Приоритет сегментов серии: родные тайминги озвучки выигрывают без
+ * внешнего запроса; нет родных (старый backend, озвучка без
+ * таймингов, битые интервалы отброшены нормализацией клиента серий) —
+ * прежний запасной путь AniSkip как есть.
+ */
+export async function loadSkipSegments(
+  native: readonly SkipSegment[] | undefined,
+  loadExternal: () => Promise<SkipSegment[]>,
+): Promise<SkipSegment[]> {
+  if (native && native.length > 0) return [...native];
+  return loadExternal();
 }
 
 export const SKIP_LABELS: Record<SkipKind, string> = {

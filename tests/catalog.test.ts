@@ -193,6 +193,34 @@ describe('catalog client', () => {
     );
   });
 
+  it('voice episodes: родные сегменты нормализуются, битые отбрасываются', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({
+      episodes: [
+        { number: 1, title: null, skipSegments: [
+          { kind: 'ed', start: 1320, end: 1410 },
+          { kind: 'op', start: 12, end: 102 },
+          { kind: 'op', start: 1, end: 91 },
+        ] },
+        { number: 2, title: null, skipSegments: [
+          { kind: 'op', start: 90, end: 10 },
+          { kind: 'recap', start: 0, end: 90 },
+          { kind: 'ed', start: -5, end: 90 },
+          { kind: 'ed', start: 0, end: 601 },
+          { kind: 'op', start: '12', end: 102 },
+        ] },
+        { number: 3, title: null },
+      ],
+    }));
+    await expect(fetchVoiceEpisodes(52991, 'v1')).resolves.toEqual([
+      { number: 1, title: null, skipSegments: [
+        { kind: 'op', start: 12, end: 102 },
+        { kind: 'ed', start: 1320, end: 1410 },
+      ] },
+      { number: 2, title: null },
+      { number: 3, title: null },
+    ]);
+  });
+
   it('stream: voice and episode in query, streams normalized', async () => {
     fetchMock.mockResolvedValue(jsonResponse({
       streams: [
