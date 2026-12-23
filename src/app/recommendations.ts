@@ -826,7 +826,7 @@ const RELEASE_AVAILABILITY = Array.from(
 function availabilityComponent(title: CanonicalTitle): number {
   // Релизы — только внутренний сигнал «есть что смотреть»; источник и
   // число релизов в UI не показываются.
-  const releases = title.releases?.length ?? 0;
+  const releases = title.releaseCount ?? title.releases?.length ?? 0;
   let score = releases > 0 ? RELEASE_AVAILABILITY[Math.min(releases, 64)] : -1.2;
   if (title.status === 'ongoing') score += 0.15;
   if (title.status === 'anons') score -= 1.2;
@@ -1035,7 +1035,7 @@ function computeRecommendations(
     // доступное к просмотру: без релизов смотреть нечего, каким бы
     // свежим ни был год.
     if (title.year !== null && Number.isFinite(title.year)
-      && (title.releases?.length ?? 0) > 0) {
+      && (title.releaseCount ?? title.releases?.length ?? 0) > 0) {
       newPool.offer(
         title,
         title.year + rating * 0.4 + availability * 0.5,

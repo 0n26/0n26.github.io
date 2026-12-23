@@ -15,9 +15,9 @@
 // интерфейс его не показывает и не читает.
 import { ApiError } from './api';
 import {
-  fetchCatalogDelta, fetchCatalogSnapshot, fetchCatalogVersion,
+  CATALOG_LITE_FORMAT, fetchCatalogDelta, fetchCatalogSnapshot, fetchCatalogVersion,
   type CanonicalTitle, type CatalogDeltaResponse, type CatalogSnapshotResponse,
-  type CatalogVersionResponse,
+  type CatalogVersionResponse, type LiteDict,
 } from './catalog';
 import { CATALOG_DB_NAME, CATALOG_DB_VERSION } from './schemas';
 
@@ -27,6 +27,12 @@ export interface CatalogSnapshotData {
   builtAt: string | null;
   sources: string[];
   degraded: string[];
+  /** Lite-копия имён источников не хранит, только число деградировавших. */
+  degradedCount?: number;
+  /** Формат, которым копия скачана; нет — копия прежнего формата. */
+  format?: string | null;
+  /** Append-only словарь lite: размеры уходят в запрос дельты. */
+  liteDict?: LiteDict | null;
   total: number;
   items: CanonicalTitle[];
   /** Когда копия записана в этот браузер (ISO). */
@@ -81,6 +87,9 @@ export function snapshotFromResponse(
     builtAt: typeof raw.builtAt === 'string' ? raw.builtAt : null,
     sources: Array.isArray(raw.sources) ? raw.sources.filter((s) => typeof s === 'string') : [],
     degraded: Array.isArray(raw.degraded) ? raw.degraded.filter((s) => typeof s === 'string') : [],
+    degradedCount: typeof raw.degradedCount === 'number' ? raw.degradedCount : undefined,
+    format: typeof raw.format === 'string' ? raw.format : null,
+    liteDict: raw.liteDict ?? null,
     total: typeof raw.total === 'number' && raw.total >= items.length ? raw.total : items.length,
     items,
     storedAt,
@@ -169,6 +178,10 @@ export function applyCatalogDelta(
       ? delta.sources.filter((source) => typeof source === 'string') : local.sources,
     degraded: Array.isArray(delta.degraded)
       ? delta.degraded.filter((source) => typeof source === 'string') : local.degraded,
+    degradedCount: typeof delta.degradedCount === 'number'
+      ? delta.degradedCount : local.degradedCount,
+    format: typeof delta.format === 'string' ? delta.format : local.format ?? null,
+    liteDict: delta.liteDict ?? local.liteDict ?? null,
     total: delta.total,
     items,
     storedAt,
@@ -187,6 +200,9 @@ interface CatalogMetaRecord {
   builtAt: string | null;
   sources: string[];
   degraded: string[];
+  degradedCount?: number;
+  format?: string | null;
+  liteDict?: LiteDict | null;
   total: number;
   order: number[];
   storedAt: string;
@@ -198,6 +214,9 @@ function metaOf(snapshot: CatalogSnapshotData): CatalogMetaRecord {
     builtAt: snapshot.builtAt,
     sources: snapshot.sources,
     degraded: snapshot.degraded,
+    degradedCount: snapshot.degradedCount,
+    format: snapshot.format ?? null,
+    liteDict: snapshot.liteDict ?? null,
     total: snapshot.total,
     order: snapshot.items.map((item) => item.shikimoriId),
     storedAt: snapshot.storedAt,
@@ -451,7 +470,7 @@ export interface CatalogSyncDeps {
   store: CatalogSnapshotStore;
   fetchVersion?: () => Promise<CatalogVersionResponse>;
   fetchSnapshot?: () => Promise<CatalogSnapshotResponse>;
-  fetchDelta?: (fromVersion: number) => Promise<CatalogDeltaResponse>;
+  fetchDelta?: (fromVersion: number, dict?: LiteDict | null) => Promise<CatalogDeltaResponse>;
   /** navigator.onLine в момент сбоя: отличает офлайн от ошибки сервера. */
   isOnline?: () => boolean;
   onStatus?: (status: CatalogCacheStatus) => void;
@@ -527,7 +546,14 @@ export async function syncCatalogSnapshot(
   }
 
   const remoteVersion = normalizeCatalogVersion(remote?.version);
-  if (local && (remoteVersion === null || remoteVersion <= local.version)) {
+  // Копия прежнего формата при опубликованном lite один раз перекачивается
+  // полностью даже на той же версии: в ней лежат релизы с источниками, а
+  // lite-дельта от неё не строится. Дальше живут lite-дельты.
+  const formatMigration = Boolean(local)
+    && remote?.format === CATALOG_LITE_FORMAT
+    && local!.format !== CATALOG_LITE_FORMAT;
+  if (local && !formatMigration
+    && (remoteVersion === null || remoteVersion <= local.version)) {
     // Серверная версия та же (или ниже из-за eventual consistency):
     // локальная копия актуальна, тяжёлый снимок не качаем.
     const status = statusOf('current', local, remoteVersion);
@@ -539,10 +565,10 @@ export async function syncCatalogSnapshot(
   // Сначала дельта: изменившиеся карточки вместо всего снимка. Любой
   // отказ дельты (история кончилась, слишком большая, битая форма) —
   // честный откат на полную загрузку частями ниже.
-  if (local && typeof remote.deltaFromVersion === 'number'
+  if (local && !formatMigration && typeof remote.deltaFromVersion === 'number'
     && remote.deltaFromVersion <= local.version) {
     try {
-      const delta = await fetchDelta(local.version);
+      const delta = await fetchDelta(local.version, local.liteDict ?? null);
       const applied = applyCatalogDelta(local, delta);
       if (applied && applied.version >= (remoteVersion ?? applied.version)) {
         if (deps.store.writeDelta) await deps.store.writeDelta(applied, delta);
@@ -570,7 +596,7 @@ export async function syncCatalogSnapshot(
     emit(status);
     return { snapshot: local, status, error };
   }
-  if (!downloaded || (local && downloaded.version < local.version)) {
+  if (!downloaded || (local && !formatMigration && downloaded.version < local.version)) {
     // Битый ответ или снимок старше локального (гонка фаз): копию не трогаем.
     const status = statusOf(local ? 'stale' : 'unavailable', local, remoteVersion);
     emit(status);

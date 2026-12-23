@@ -72,6 +72,12 @@ export interface CanonicalTitle {
    * ещё не проверен, карточка показывает родные студии релизов.
    */
   voiceKeys?: string[];
+  /** Счётчики серий по voiceKeys тем же порядком; нет — прежний backend. */
+  voiceEpisodeCounts?: number[];
+  /** Число релизов агрегатом: сами релизы lite-клиенту не отдаются. */
+  releaseCount?: number;
+  /** Дни выхода 0..6 агрегатом расписания. */
+  scheduleDays?: number[];
   /**
    * Кадры Shikimori (абсолютные URL) для заставки плеера до первого старта;
    * может отсутствовать или быть пустым до деплоя backend.
@@ -82,8 +88,11 @@ export interface CanonicalTitle {
 export interface CatalogPage {
   version: number | string;
   builtAt: string | null;
+  format?: string | null;
   sources?: string[];
   degraded?: string[];
+  /** Lite-ответ имён источников не несёт, только число деградировавших. */
+  degradedCount?: number;
   total: number;
   limit: number;
   offset: number;
@@ -431,13 +440,159 @@ function queryString(filters: CatalogFilters): string {
   return params.toString();
 }
 
+/**
+ * Lite-формат снимка (format=lite1): короткие ключи, omit null, словари
+ * жанров/типов/статусов/озвучек/префиксов постеров. Релизов и имён
+ * источников в payload нет — карточка несёт агрегаты voiceKeys со
+ * счётчиками, releaseCount и scheduleDays. Декодирование на приёме в те
+ * же объекты CanonicalTitle, схема IndexedDB не меняется. Словарь
+ * append-only: дельта несёт хвост от размеров, известных клиенту.
+ */
+export const CATALOG_LITE_FORMAT = 'lite1';
+
+export interface LiteDict {
+  g: string[];
+  t: string[];
+  s: string[];
+  v: string[];
+  p: string[];
+}
+
+export function normalizeLiteDict(raw: unknown): LiteDict | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const dict: LiteDict = { g: [], t: [], s: [], v: [], p: [] };
+  for (const key of ['g', 't', 's', 'v', 'p'] as const) {
+    const value = (raw as Record<string, unknown>)[key];
+    if (!Array.isArray(value)
+      || value.some((item) => typeof item !== 'string' || !item)) return null;
+    dict[key] = [...value];
+  }
+  return dict;
+}
+
+export function liteDictSizes(dict: LiteDict): number[] {
+  return [dict.g.length, dict.t.length, dict.s.length, dict.v.length, dict.p.length];
+}
+
+/** Хвост словаря дельты дописывается к локальному; битый хвост — null. */
+export function mergeLiteDictTail(
+  local: LiteDict | null | undefined,
+  tail: unknown,
+): LiteDict | null {
+  const normalized = normalizeLiteDict(tail);
+  if (!normalized) return null;
+  if (!local) return normalized;
+  return {
+    g: [...local.g, ...normalized.g],
+    t: [...local.t, ...normalized.t],
+    s: [...local.s, ...normalized.s],
+    v: [...local.v, ...normalized.v],
+    p: [...local.p, ...normalized.p],
+  };
+}
+
+/**
+ * Lite-карточка → CanonicalTitle. Битый индекс словаря или форма — null,
+ * вызывающий честно уходит в полную загрузку, локальная копия не трогается.
+ */
+export function decodeLiteCard(raw: unknown, dict: LiteDict): CanonicalTitle | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const card = raw as Record<string, unknown>;
+  const id = card.i;
+  if (!Number.isInteger(id) || (id as number) <= 0) return null;
+  const text = (value: unknown): string | null =>
+    typeof value === 'string' && value ? value : null;
+  const num = (value: unknown): number | null =>
+    typeof value === 'number' && Number.isFinite(value) ? value : null;
+  const dictValue = (values: string[], at: unknown): string | null | undefined => {
+    if (at === undefined) return null;
+    if (!Number.isInteger(at) || (at as number) < 0 || (at as number) >= values.length) {
+      return undefined;
+    }
+    return values[at as number];
+  };
+  const type = dictValue(dict.t, card.t);
+  const status = dictValue(dict.s, card.st);
+  if (type === undefined || status === undefined) return null;
+  const genres: string[] = [];
+  if (card.g !== undefined) {
+    if (!Array.isArray(card.g)) return null;
+    for (const at of card.g) {
+      const genre = dictValue(dict.g, at);
+      if (!genre) return null;
+      genres.push(genre);
+    }
+  }
+  let posterUrl: string | null = null;
+  if (typeof card.p === 'string') {
+    posterUrl = card.p;
+  } else if (Array.isArray(card.p) && card.p.length === 2) {
+    const prefix = dictValue(dict.p, card.p[0]);
+    const suffix = card.p[1];
+    if (!prefix || typeof suffix !== 'string') return null;
+    posterUrl = suffix.startsWith('#')
+      ? `${prefix}${id}/main-${suffix.slice(1)}.webp`
+      : `${prefix}${suffix}`;
+  } else if (card.p !== undefined) {
+    return null;
+  }
+  const voiceKeys: string[] = [];
+  if (card.vk !== undefined) {
+    if (!Array.isArray(card.vk)) return null;
+    for (const at of card.vk) {
+      const key = dictValue(dict.v, at);
+      if (!key) return null;
+      voiceKeys.push(key);
+    }
+  }
+  const voiceEpisodeCounts = voiceKeys.map((_, i) => {
+    const count = Array.isArray(card.vc) ? card.vc[i] : undefined;
+    return Number.isInteger(count) && (count as number) > 0 ? count as number : 0;
+  });
+  const rating100 = num(card.rt);
+  const nextEpoch = num(card.nx);
+  return {
+    shikimoriId: id as number,
+    titles: { ru: text(card.r), en: text(card.e), original: text(card.o) },
+    posterUrl,
+    year: num(card.y),
+    type,
+    genres,
+    rating: rating100 === null ? null : rating100 / 100,
+    status,
+    episodes: num(card.ep),
+    episodesAired: num(card.ea) ?? 0,
+    nextEpisodeAt: nextEpoch === null ? null : new Date(nextEpoch * 1000).toISOString(),
+    releases: [],
+    ...(voiceKeys.length > 0 ? { voiceKeys, voiceEpisodeCounts } : {}),
+    releaseCount: num(card.rc) ?? 0,
+    ...(Array.isArray(card.sd) && card.sd.length > 0
+      ? { scheduleDays: card.sd.filter((day): day is number => Number.isInteger(day)) }
+      : {}),
+  };
+}
+
+function decodeLiteItems(raw: unknown, dict: LiteDict): CanonicalTitle[] | null {
+  if (!Array.isArray(raw)) return null;
+  const items: CanonicalTitle[] = [];
+  for (const item of raw) {
+    const decoded = decodeLiteCard(item, dict);
+    if (!decoded) return null;
+    items.push(decoded);
+  }
+  return items;
+}
+
 /** Лёгкая версия снимка каталога для локального кэша браузера. */
 export interface CatalogVersionResponse {
   version: number | string | null;
   builtAt: string | null;
   total: number;
+  /** lite1 — lite опубликован; null — backend lite ещё не отдаёт. */
+  format?: string | null;
   sources?: string[];
   degraded?: string[];
+  degradedCount?: number;
   /** Число частей снимка ~512 КБ; null/нет — старый backend одним ответом. */
   parts?: number | null;
   /** Самая старая версия, от которой backend может отдать цепочку дельт. */
@@ -455,6 +610,10 @@ export interface CatalogDeltaStep {
 
 export interface CatalogDeltaResponse {
   status: 'ok' | 'up_to_date' | 'full_required' | string;
+  format?: string | null;
+  degradedCount?: number;
+  /** Словарь после применения дельты: локальный + хвост, клиент хранит его. */
+  liteDict?: LiteDict | null;
   fromVersion: number;
   toVersion: number;
   version: number;
@@ -473,8 +632,12 @@ export interface CatalogDeltaResponse {
 export interface CatalogSnapshotResponse {
   version: number | string;
   builtAt: string | null;
+  format?: string | null;
   sources?: string[];
   degraded?: string[];
+  degradedCount?: number;
+  /** Словарь lite-снимка: клиент хранит его рядом с локальной копией. */
+  liteDict?: LiteDict | null;
   total: number;
   items: CanonicalTitle[];
   part?: number;
@@ -486,28 +649,84 @@ export interface CatalogSnapshotResponse {
  * `anhub-catalog-v<version>`. Качается при открытии каталога и периодически
  * фоном; сам снимок — только при смене версии (catalog-cache.ts).
  */
-export function fetchCatalogVersion(): Promise<CatalogVersionResponse> {
+export async function fetchCatalogVersion(): Promise<CatalogVersionResponse> {
+  const lite = await apiRequest<CatalogVersionResponse>(
+    `/api/catalog/version?format=${CATALOG_LITE_FORMAT}`, { auth: true },
+  );
+  // format=null: lite ещё не опубликован (откат backend) — прежний ответ
+  // без параметра, клиент работает по старому формату и не зацикливается.
+  // Старший backend параметр игнорирует и поля format не отдаёт: его
+  // ответ и так прежнего формата, второй запрос не нужен.
+  if (lite.format !== null) return lite;
   return apiRequest<CatalogVersionResponse>('/api/catalog/version', { auth: true });
 }
 
 /** Дельта снимка от локальной версии: только изменившиеся карточки. */
-export function fetchCatalogDelta(fromVersion: number): Promise<CatalogDeltaResponse> {
-  return apiRequest<CatalogDeltaResponse>(
-    `/api/catalog/delta?fromVersion=${encodeURIComponent(String(fromVersion))}`,
-    { auth: true },
-  );
+interface RawCatalogDelta extends Omit<CatalogDeltaResponse, 'steps'> {
+  dict?: unknown;
+  dictTail?: unknown;
+  steps: {
+    fromVersion: number; toVersion: number;
+    upsertCount: number; deletedCount: number;
+    upserts: unknown[]; deletedIds: number[];
+  }[];
 }
 
-async function fetchSnapshotPart(part: number, version?: number | string): Promise<CatalogSnapshotResponse> {
-  const query = version === undefined
-    ? `?part=${part}`
-    : `?part=${part}&version=${encodeURIComponent(String(version))}`;
+/**
+ * Дельта снимка: lite-шаги декодируются словарём локальной копии плюс
+ * хвост из ответа (или весь словарь, если размеры клиента вне словаря).
+ * Ответ прежнего формата (откат backend) принимается как есть.
+ */
+export async function fetchCatalogDelta(
+  fromVersion: number,
+  localDict?: LiteDict | null,
+): Promise<CatalogDeltaResponse> {
+  const params = new URLSearchParams({
+    fromVersion: String(fromVersion),
+    format: CATALOG_LITE_FORMAT,
+  });
+  if (localDict) params.set('dict', liteDictSizes(localDict).join(','));
+  const raw = await apiRequest<RawCatalogDelta>(
+    `/api/catalog/delta?${params.toString()}`, { auth: true },
+  );
+  if (raw.format !== CATALOG_LITE_FORMAT || raw.status !== 'ok') {
+    return raw as CatalogDeltaResponse;
+  }
+  const dict = raw.dict !== undefined
+    ? normalizeLiteDict(raw.dict)
+    : mergeLiteDictTail(localDict, raw.dictTail);
+  if (!dict || !Array.isArray(raw.steps)) {
+    throw new Error('lite delta dictionary invalid');
+  }
+  const steps: CatalogDeltaStep[] = [];
+  for (const step of raw.steps) {
+    const upserts = decodeLiteItems(step?.upserts, dict);
+    if (!upserts) throw new Error('lite delta card invalid');
+    steps.push({ ...step, upserts });
+  }
+  return { ...raw, steps, liteDict: dict };
+}
+
+interface RawSnapshotPart extends Omit<CatalogSnapshotResponse, 'items'> {
+  dict?: unknown;
+  items: unknown[];
+}
+
+async function fetchSnapshotPart(
+  part: number,
+  version?: number | string,
+  lite = true,
+): Promise<RawSnapshotPart> {
+  const params = new URLSearchParams({ part: String(part) });
+  if (version !== undefined) params.set('version', String(version));
+  if (lite) params.set('format', CATALOG_LITE_FORMAT);
+  const query = `?${params.toString()}`;
   // Одна повторная попытка части при 502/сети: часть маленькая, повтор
   // дешевле перезагрузки всего снимка, а локальная копия в IndexedDB
   // при итоговом сбое всё равно остаётся на экране (catalog-cache.ts).
   for (let attempt = 0; ; attempt += 1) {
     try {
-      return await apiRequest<CatalogSnapshotResponse>(`/api/catalog/snapshot${query}`, { auth: true });
+      return await apiRequest<RawSnapshotPart>(`/api/catalog/snapshot${query}`, { auth: true });
     } catch (error) {
       const retryable = error instanceof ApiError
         && (error.status >= 500 || error.code === 'network_error');
@@ -527,14 +746,32 @@ async function fetchSnapshotPart(part: number, version?: number | string): Promi
  */
 export async function fetchCatalogSnapshot(): Promise<CatalogSnapshotResponse> {
   for (let restart = 0; ; restart += 1) {
-    const first = await fetchSnapshotPart(0);
+    let first: RawSnapshotPart;
+    try {
+      first = await fetchSnapshotPart(0);
+    } catch (error) {
+      // Lite ещё не опубликован (откат backend): прежний снимок частями.
+      if (!(error instanceof ApiError && error.code === 'lite_unavailable')) throw error;
+      first = await fetchSnapshotPart(0, undefined, false);
+    }
+    const liteDict = first.format === CATALOG_LITE_FORMAT
+      ? normalizeLiteDict(first.dict) : null;
+    if (first.format === CATALOG_LITE_FORMAT && !liteDict) {
+      throw new Error('lite snapshot dictionary invalid');
+    }
+    const decodePart = (chunk: RawSnapshotPart): CanonicalTitle[] => {
+      if (!liteDict) return chunk.items as CanonicalTitle[];
+      const items = decodeLiteItems(chunk.items, liteDict);
+      if (!items) throw new Error('lite snapshot card invalid');
+      return items;
+    };
     if (first.part !== 0 || typeof first.parts !== 'number' || first.parts < 1) {
-      return first; // старый backend: весь снимок одним ответом
+      return { ...first, items: decodePart(first), liteDict };
     }
     // Части качаем ограниченно параллельно: последовательные 38 запросов
     // платили RTT каждой части, а безлимитная параллельность устроила бы
     // шторм воркеру. Порядок сборки сохраняется по номеру части.
-    const chunks: CatalogSnapshotResponse[] = [first];
+    const chunks: RawSnapshotPart[] = [first];
     let changed = false;
     let nextPart = 1;
     const worker = async () => {
@@ -542,7 +779,7 @@ export async function fetchCatalogSnapshot(): Promise<CatalogSnapshotResponse> {
         const part = nextPart;
         nextPart += 1;
         try {
-          const chunk = await fetchSnapshotPart(part, first.version);
+          const chunk = await fetchSnapshotPart(part, first.version, Boolean(liteDict));
           if (chunk.part !== part || chunk.parts !== first.parts
             || String(chunk.version) !== String(first.version)
             || !Array.isArray(chunk.items)) {
@@ -564,20 +801,27 @@ export async function fetchCatalogSnapshot(): Promise<CatalogSnapshotResponse> {
       () => worker(),
     ));
     if (!changed) {
-      const items = chunks.flatMap((chunk) => chunk.items);
+      const items = chunks.flatMap((chunk) => decodePart(chunk));
       if (typeof first.total === 'number' && items.length !== first.total) {
         throw new Error('snapshot parts total mismatch');
       }
-      return { ...first, items };
+      return { ...first, items, liteDict };
     }
     if (restart >= 1) throw new Error('snapshot version changed during download');
   }
 }
 
 /** Каталог или поиск: q непустой — /search, иначе /index. Фильтры общие. */
-export function fetchCatalog(filters: CatalogFilters): Promise<CatalogPage> {
+export async function fetchCatalog(filters: CatalogFilters): Promise<CatalogPage> {
   const path = filters.q?.trim() ? '/api/catalog/search' : '/api/catalog/index';
-  return apiRequest<CatalogPage>(`${path}?${queryString(filters)}`, { auth: true });
+  const raw = await apiRequest<CatalogPage & { dict?: unknown; items: unknown[] }>(
+    `${path}?${queryString(filters)}&format=${CATALOG_LITE_FORMAT}`, { auth: true },
+  );
+  if (raw.format !== CATALOG_LITE_FORMAT) return raw as CatalogPage;
+  const dict = normalizeLiteDict(raw.dict);
+  const items = dict ? decodeLiteItems(raw.items, dict) : null;
+  if (!items) throw new Error('lite catalog page invalid');
+  return { ...raw, items };
 }
 
 export function fetchSchedule(): Promise<ScheduleResponse> {
@@ -627,14 +871,21 @@ export async function fetchTitle(shikimoriId: number): Promise<CanonicalTitle> {
     title: CanonicalTitle;
     screenshots?: unknown;
   }>(
-    `/api/catalog/title/${shikimoriId}`,
+    `/api/catalog/title/${shikimoriId}?format=${CATALOG_LITE_FORMAT}`,
     { auth: true },
   );
   const screenshots = normalizeScreenshots([
     ...normalizeScreenshots(data.title.screenshots),
     ...normalizeScreenshots(data.screenshots),
   ]);
-  return { ...data.title, description: normalizeDescription(data.title.description), screenshots };
+  return {
+    ...data.title,
+    // Lite-ответ релизов не несёт: плеер ходит за озвучками отдельными
+    // ручками, карточка несёт агрегаты.
+    releases: data.title.releases ?? [],
+    description: normalizeDescription(data.title.description),
+    screenshots,
+  };
 }
 
 /** Серии озвучки: сортировка по номеру, дубли номеров отбрасываются. */
@@ -945,11 +1196,11 @@ export function subscribeVoiceDictionary(listener: () => void): () => void {
  * словарь недоступен — тот же агрегат по родным релизам снимка.
  */
 export function cardVoices(
-  title: Pick<CanonicalTitle, 'releases' | 'voiceKeys'>,
+  title: Pick<CanonicalTitle, 'releases' | 'voiceKeys' | 'voiceEpisodeCounts'>,
   dictionary: Map<string, VoiceDictionaryEntry> | null | undefined,
 ): Voice[] {
   if (title.voiceKeys?.length && dictionary?.size) {
-    const voices = title.voiceKeys.flatMap((key) => {
+    const voices = title.voiceKeys.flatMap((key, index) => {
       const entry = dictionary.get(key);
       if (!entry) return [];
       return [{
@@ -957,7 +1208,7 @@ export function cardVoices(
         name: entry.name,
         studio: entry.studio,
         trackType: entry.trackType,
-        episodeCount: 0,
+        episodeCount: title.voiceEpisodeCounts?.[index] ?? 0,
       }];
     });
     if (voices.length > 0) return voices;

@@ -254,7 +254,7 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
   // не теряла уже загруженное и не смешивалась с локальным снимком.
   const [fallbackItems, setFallbackItems] = useState<CanonicalTitle[] | null>(null);
   const [fallbackTotal, setFallbackTotal] = useState(0);
-  const [fallbackDegraded, setFallbackDegraded] = useState<string[]>([]);
+  const [fallbackDegraded, setFallbackDegraded] = useState(0);
   const [error, setError] = useState<unknown>(null);
   const [appendError, setAppendError] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -402,7 +402,7 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
       const page = await fetchCatalog(toApiFilters(filtersRef.current, offset));
       if (seq !== requestSeq.current) return null;
       setFallbackTotal(page.total);
-      setFallbackDegraded(page.degraded ?? []);
+      setFallbackDegraded(page.degradedCount ?? page.degraded?.length ?? 0);
       setError(null);
       setAppendError(false);
       setFallbackItems((prev) => (append && prev ? [...prev, ...page.items] : page.items));
@@ -687,7 +687,9 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
   // только верхняя граница: скрытые промо-типы в них ещё не видны.
   const totalIsUpperBound = phase === 'fallback' && filters.preset
     && fallbackHasMore;
-  const degraded = phase === 'fallback' ? fallbackDegraded : (snapshot?.degraded ?? []);
+  const degraded = phase === 'fallback'
+    ? fallbackDegraded
+    : (snapshot?.degradedCount ?? snapshot?.degraded.length ?? 0);
   fallbackCountRef.current = fallbackItems?.length ?? 0;
 
   // Число подгруженных карточек — часть состояния возврата.
@@ -1025,7 +1027,7 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
         </p>
       ) : null}
 
-      {degraded.length > 0 ? (
+      {degraded > 0 ? (
         <p className="alert" role="status">
           Каталог временно может быть неполным.
         </p>
