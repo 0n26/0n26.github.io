@@ -120,9 +120,9 @@ try {
   check('v1 grid', await page.locator('[data-testid="catalog-grid"] >> text=Фрирен').first().isVisible());
   check('v1 indicator current', (await waitIndicator('v1')).includes('актуален'), await indicator.textContent());
   const idbVersion = () => page.evaluate(() => new Promise((resolve) => {
-    const open = indexedDB.open('anhub-catalog', 1);
+    const open = indexedDB.open('anhub-catalog');
     open.onsuccess = () => {
-      const get = open.result.transaction('snapshot', 'readonly').objectStore('snapshot').get('current');
+      const get = open.result.transaction('meta', 'readonly').objectStore('meta').get('current');
       get.onsuccess = () => resolve(get.result?.version ?? null);
       get.onerror = () => resolve(null);
     };
