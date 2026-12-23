@@ -16,7 +16,7 @@ describe('mobile-nav: нижняя панель', () => {
     const bottom = new Set(MOBILE_NAV_ITEMS.map((item) => item.path));
     expect(DRAWER_NAV_ITEMS.every((item) => !bottom.has(item.path as never))).toBe(true);
     expect(DRAWER_NAV_ITEMS.map((item) => item.path)).toEqual([
-      '/members', '/shop', '/inventory', '/market', '/about', '/changelog',
+      '/members', '/shop', '/inventory', '/market', '/about', '/changelog', '/roadmap',
     ]);
   });
 

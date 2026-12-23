@@ -1,0 +1,185 @@
+import { useMemo, useState } from 'preact/hooks';
+import {
+  ROADMAP, ROADMAP_STATUS_LABEL, areaProgress, linearUrl, roadmapProgress,
+  type RoadmapArea, type RoadmapStatus,
+} from '../app/roadmap';
+
+const STATUS_ORDER: RoadmapStatus[] = ['done', 'beta', 'active', 'planned', 'idea'];
+
+function ProgressBar({ percent, label }: { percent: number; label: string }) {
+  return (
+    <div
+      className="roadmap-progress"
+      role="img"
+      aria-label={`${label}: ${percent}%`}
+    >
+      <span style={{ width: `${percent}%` }} />
+    </div>
+  );
+}
+
+function AreaCard({ area, status, query }: {
+  area: RoadmapArea;
+  status: RoadmapStatus | 'all';
+  query: string;
+}) {
+  const progress = areaProgress(area);
+  const needle = query.trim().toLowerCase();
+  const stages = area.stages
+    .map((stage) => ({
+      ...stage,
+      tasks: stage.tasks.filter((task) =>
+        (status === 'all' || task.status === status)
+        && (!needle || `${task.title} ${task.note ?? ''}`.toLowerCase().includes(needle))),
+    }))
+    .filter((stage) => stage.tasks.length > 0);
+  if (!stages.length) return null;
+  return (
+    <section className="card roadmap-area" aria-labelledby={`roadmap-${area.id}`}>
+      <div className="roadmap-area-head">
+        <h2 id={`roadmap-${area.id}`} className="card-title">{area.title}</h2>
+        <span className="roadmap-percent">{progress.percent}%</span>
+      </div>
+      <p className="muted">{area.summary}</p>
+      <ProgressBar percent={progress.percent} label={`Прогресс области ${area.title}`} />
+      <p className="hint">
+        Готово {progress.done} из {progress.total}
+        {progress.beta ? `, в beta ${progress.beta}` : ''}
+        {progress.active ? `, в работе ${progress.active}` : ''}
+        {' · '}
+        <a href={linearUrl(area.linear)} target="_blank" rel="noreferrer">
+          {area.linear}
+        </a>
+      </p>
+      {stages.map((stage) => (
+        <div key={stage.title} className="roadmap-stage">
+          <h3>{stage.title}</h3>
+          <p className="hint">{stage.goal}</p>
+          <ul className="roadmap-tasks">
+            {stage.tasks.map((task) => (
+              <li key={task.title} className="roadmap-task">
+                <span className={`roadmap-badge roadmap-badge-${task.status}`}>
+                  {ROADMAP_STATUS_LABEL[task.status]}
+                </span>
+                <span>
+                  {task.title}
+                  {task.note ? <span className="hint"> {task.note}</span> : null}
+                  {task.linear ? (
+                    <>
+                      {' '}
+                      <a href={linearUrl(task.linear)} target="_blank" rel="noreferrer">
+                        {task.linear}
+                      </a>
+                    </>
+                  ) : null}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+      <details className="roadmap-details">
+        <summary>Решения и открытые вопросы</summary>
+        <h3>Решения</h3>
+        <ul>
+          {area.decisions.map((decision) => <li key={decision}>{decision}</li>)}
+        </ul>
+        <h3>Открытые вопросы</h3>
+        <ul>
+          {area.openQuestions.map((question) => <li key={question}>{question}</li>)}
+        </ul>
+      </details>
+    </section>
+  );
+}
+
+export function RoadmapPage() {
+  const [status, setStatus] = useState<RoadmapStatus | 'all'>('all');
+  const [query, setQuery] = useState('');
+  const total = useMemo(() => roadmapProgress(), []);
+  const visibleAreas = ROADMAP.areas.filter((area) =>
+    area.stages.some((stage) => stage.tasks.some((task) =>
+      (status === 'all' || task.status === status)
+      && (!query.trim()
+        || `${task.title} ${task.note ?? ''}`.toLowerCase().includes(query.trim().toLowerCase())))));
+
+  return (
+    <main className="container page">
+      <h1 className="display-title">Roadmap AnHub</h1>
+      <p className="muted roadmap-lead">
+        План всего проекта по областям: что готово, что проверяется в beta,
+        что в работе и что дальше. Достижения здесь один раздел из десяти.
+        Страница собирается из одного источника правды в репозитории,
+        прогресс считается автоматически из статусов задач.
+      </p>
+      <section className="card roadmap-summary" aria-label="Общий прогресс проекта">
+        <div className="roadmap-area-head">
+          <h2 className="card-title">Проект целиком</h2>
+          <span className="roadmap-percent">{total.percent}%</span>
+        </div>
+        <ProgressBar percent={total.percent} label="Общий прогресс проекта" />
+        <p className="hint">
+          Задач {total.total}: готово {total.done}, в beta {total.beta},
+          в работе {total.active}, запланировано {total.planned}, идей {total.idea}.
+          Production {ROADMAP.productionVersion}, данные на {ROADMAP.updatedAt}.
+          Beta считается почти готовой, работа наполовину.
+        </p>
+        <div className="roadmap-filters" role="group" aria-label="Фильтр по статусу">
+          <button
+            type="button"
+            className={status === 'all' ? 'btn btn-primary' : 'btn btn-ghost'}
+            aria-pressed={status === 'all'}
+            onClick={() => setStatus('all')}
+          >
+            Все
+          </button>
+          {STATUS_ORDER.map((item) => (
+            <button
+              key={item}
+              type="button"
+              className={status === item ? 'btn btn-primary' : 'btn btn-ghost'}
+              aria-pressed={status === item}
+              onClick={() => setStatus(item)}
+            >
+              {ROADMAP_STATUS_LABEL[item]} · {total[item]}
+            </button>
+          ))}
+          <label className="roadmap-search">
+            <span className="field-label">Поиск по задачам</span>
+            <input
+              className="input"
+              type="search"
+              value={query}
+              placeholder="Например, озвучки"
+              onInput={(event) => setQuery((event.target as HTMLInputElement).value)}
+            />
+          </label>
+        </div>
+      </section>
+      {visibleAreas.length ? (
+        <div className="roadmap-grid">
+          {ROADMAP.areas.map((area) => (
+            <AreaCard key={area.id} area={area} status={status} query={query} />
+          ))}
+        </div>
+      ) : (
+        <div className="empty-state" role="status">
+          <strong>Ничего не нашлось.</strong>
+          <span>Попробуйте другой запрос или сбросьте фильтр статуса.</span>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => { setStatus('all'); setQuery(''); }}
+          >
+            Показать всё
+          </button>
+        </div>
+      )}
+      <p className="hint roadmap-foot">
+        Как обновляется: статус меняется в одном файле источника правды,
+        страница и прогресс пересобираются сами при следующем релизе beta.
+        Задачи областей ведутся в Linear, ссылки на них в карточках.
+      </p>
+    </main>
+  );
+}
