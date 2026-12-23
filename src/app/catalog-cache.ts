@@ -62,8 +62,35 @@ export interface CatalogCacheStatus {
   remoteVersion?: number | null;
 }
 
-/** Период фоновой проверки версии, пока открыт каталог. */
-export const CATALOG_VERSION_CHECK_MS = 5 * 60_000;
+/**
+ * Период фоновой проверки версии, пока открыт каталог: 15 минут вместо
+ * прежних 5 — version poll был крупнейшей отдельной статьёй Workers
+ * requests в модели 1000 DAU. Открытие, возврат фокуса/видимости и
+ * online проверяют сразу, поэтому свежесть для активного участника
+ * не страдает; в hidden таймер не срабатывает.
+ */
+export const CATALOG_VERSION_CHECK_MS = 15 * 60_000;
+
+/** Задержка следующей периодической проверки: период ±20% jitter. */
+export function catalogVersionCheckDelayMs(random: () => number = Math.random): number {
+  const value = Math.min(1, Math.max(0, random()));
+  return Math.round(CATALOG_VERSION_CHECK_MS * (0.8 + 0.4 * value));
+}
+
+/**
+ * Защита от шторма триггеров: focus/visible/online могут прийти пачкой,
+ * проверка не чаще раза в минуту по триггерам (периодическая и при
+ * открытии идут своим путём, параллельный sync и так отсекается).
+ */
+export const CATALOG_VERSION_TRIGGER_MIN_GAP_MS = 60_000;
+
+export function shouldRunTriggeredVersionCheck(
+  lastCheckAt: number | null,
+  now: number,
+): boolean {
+  return lastCheckAt === null
+    || now - lastCheckAt >= CATALOG_VERSION_TRIGGER_MIN_GAP_MS;
+}
 
 /** Версия из ответа backend: число или цифровая строка; мусор — null. */
 export function normalizeCatalogVersion(raw: unknown): number | null {

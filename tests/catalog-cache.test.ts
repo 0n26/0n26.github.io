@@ -4,8 +4,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../src/app/api';
 import type { CanonicalTitle } from '../src/app/catalog';
 import {
-  applyCatalogDelta, catalogCacheStatusLabel, normalizeCatalogVersion,
-  normalizeStoredSnapshot, snapshotFromResponse, syncCatalogSnapshot,
+  applyCatalogDelta, catalogCacheStatusLabel, catalogVersionCheckDelayMs,
+  CATALOG_VERSION_CHECK_MS, normalizeCatalogVersion,
+  normalizeStoredSnapshot, shouldRunTriggeredVersionCheck, snapshotFromResponse,
+  syncCatalogSnapshot,
   type CatalogSnapshotData, type CatalogSnapshotStore,
 } from '../src/app/catalog-cache';
 import { filterCatalogItems } from '../src/app/catalog-search';
@@ -299,5 +301,30 @@ describe('catalog-cache: дельты снимка', () => {
       fetchSnapshot: async () => snapshotResponse(111),
     });
     expect(result.snapshot?.version).toBe(111);
+  });
+});
+
+
+describe('catalog-cache: version poll 15 минут с jitter', () => {
+  it('период 15 минут, jitter в пределах ±20%', () => {
+    expect(CATALOG_VERSION_CHECK_MS).toBe(15 * 60_000);
+    expect(catalogVersionCheckDelayMs(() => 0)).toBe(12 * 60_000);
+    expect(catalogVersionCheckDelayMs(() => 0.5)).toBe(15 * 60_000);
+    expect(catalogVersionCheckDelayMs(() => 1)).toBe(18 * 60_000);
+    // Мусорный random не уводит задержку за границы.
+    expect(catalogVersionCheckDelayMs(() => 5)).toBe(18 * 60_000);
+    expect(catalogVersionCheckDelayMs(() => -1)).toBe(12 * 60_000);
+  });
+
+  it('триггеры focus/visible/online не чаще раза в минуту', () => {
+    expect(shouldRunTriggeredVersionCheck(null, 1_000)).toBe(true);
+    expect(shouldRunTriggeredVersionCheck(1_000, 30_000)).toBe(false);
+    expect(shouldRunTriggeredVersionCheck(1_000, 61_000)).toBe(true);
+  });
+
+  it('модель: 3 часа активного каталога — 12 polls вместо 36, hidden — 0', () => {
+    const activeMs = 3 * 60 * 60_000;
+    expect(Math.floor(activeMs / CATALOG_VERSION_CHECK_MS)).toBe(12);
+    expect(Math.floor(activeMs / (5 * 60_000))).toBe(36);
   });
 });

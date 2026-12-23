@@ -17,7 +17,8 @@ import {
   fetchCatalog, type CanonicalTitle, type CatalogFilters,
 } from '../app/catalog';
 import {
-  CATALOG_VERSION_CHECK_MS, catalogCacheStatusLabel, catalogSnapshotStore,
+  catalogCacheStatusLabel, catalogSnapshotStore,
+  catalogVersionCheckDelayMs, shouldRunTriggeredVersionCheck,
   filterCatalogItemsByFacets, syncCatalogSnapshot,
   type CatalogCacheStatus, type CatalogSnapshotData, type LocalCatalogFilters,
 } from '../app/catalog-cache';
@@ -489,21 +490,41 @@ export function CatalogPage({ restorePlace }: { restorePlace: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasSession]);
 
-  // Контроль актуальности: периодически, при возврате фокуса и сети.
+  // Контроль актуальности: каждые 15 минут с jitter, при возврате
+  // фокуса/видимости и сети. В hidden таймер не дёргает version:
+  // вкладка, открытая часами, не должна жечь Workers requests.
   // Ошибка проверки (500/офлайн) копию не ломает — sync честно ставит
   // stale/offline и следующая проверка повторяет.
   useEffect(() => {
     if (!hasSession) return;
-    const check = () => { void syncRef.current(); };
-    const timer = window.setInterval(check, CATALOG_VERSION_CHECK_MS);
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') check();
+    let timer = 0;
+    let lastTriggeredAt: number | null = null;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(tick, catalogVersionCheckDelayMs());
     };
-    window.addEventListener('online', check);
+    const tick = () => {
+      if (document.visibilityState === 'visible') void syncRef.current();
+      schedule();
+    };
+    const triggered = () => {
+      const now = Date.now();
+      if (!shouldRunTriggeredVersionCheck(lastTriggeredAt, now)) return;
+      lastTriggeredAt = now;
+      void syncRef.current();
+      schedule();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') triggered();
+    };
+    schedule();
+    window.addEventListener('online', triggered);
+    window.addEventListener('focus', triggered);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
-      window.clearInterval(timer);
-      window.removeEventListener('online', check);
+      window.clearTimeout(timer);
+      window.removeEventListener('online', triggered);
+      window.removeEventListener('focus', triggered);
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [hasSession]);

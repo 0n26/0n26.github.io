@@ -233,7 +233,8 @@ Vite + Preact + TypeScript, Chakra UI 3 и Video.js React через `preact/com
   Локальный кэш каталога: карточки по shikimoriId и метаданные с порядком в IndexedDB v2
   (`src/app/catalog-cache.ts`, база `anhub-catalog`, миграция одной записи v1), копия держится
   в памяти вкладки между разделами. Контроль версии лёгким `GET /api/catalog/version?format=lite1`
-  при открытии каталога, по фокусу/online и каждые 5 минут; при новой версии сначала
+  при открытии каталога, по фокусу/видимости/online и каждые 15 минут
+  с jitter ±20% (в hidden таймер version не дёргает, триггеры — не чаще раза в минуту); при новой версии сначала
   lite-дельта `GET /api/catalog/delta?fromVersion=N&format=lite1&dict=<размеры>` (только
   изменившиеся карточки, одна транзакция, битая/слишком старая дельта — откат на полный
   снимок), полный lite-снимок `GET /api/catalog/snapshot?part=N&format=lite1` частями
