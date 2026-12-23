@@ -16,7 +16,7 @@ import { ListControl } from '../ui/ListControl';
 import {
   LIST_PROGRESS_EVENT, LIST_STATUS_LABELS, fetchMyListEntry, type ListEntry,
 } from '../app/list-entry';
-import { formatTime, readWatchPosition } from '../app/positions';
+import { WATCH_POSITION_EVENT, formatTime, readWatchPosition } from '../app/positions';
 import {
   currentConnection, shouldPreloadPlayerChunk,
 } from '../ui/player/buffering';
@@ -49,6 +49,7 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
   ));
   const [counts, setCounts] = useState<{ reviews: number; comments: number } | null>(null);
   const [listEntry, setListEntry] = useState<ListEntry | null>(null);
+  const [, setPositionTick] = useState(0);
   const [communityError, setCommunityError] = useState(false);
   const [Characters, setCharacters] = useState<ComponentType<CharactersProps> | null>(null);
   const [charactersError, setCharactersError] = useState(false);
@@ -139,10 +140,16 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
       const detail = (event as CustomEvent<ListEntry>).detail;
       if (detail?.shikimoriId === shikimoriId) setListEntry(detail);
     };
+    const onPosition = (event: Event) => {
+      const detail = (event as CustomEvent<{ shikimoriId: number }>).detail;
+      if (detail?.shikimoriId === shikimoriId) setPositionTick((v) => v + 1);
+    };
     window.addEventListener(LIST_PROGRESS_EVENT, onProgress);
+    window.addEventListener(WATCH_POSITION_EVENT, onPosition);
     return () => {
       cancelled = true;
       window.removeEventListener(LIST_PROGRESS_EVENT, onProgress);
+      window.removeEventListener(WATCH_POSITION_EVENT, onPosition);
     };
   }, [hasSession, shikimoriId]);
 

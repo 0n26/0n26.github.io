@@ -34,6 +34,8 @@ const MAX_ENTRIES = 200;
 const END_MARGIN_SECONDS = 20;
 const MIN_SAVE_SECONDS = 5;
 
+export const WATCH_POSITION_EVENT = 'anhub:watch-position';
+
 export function positionKey(shikimoriId: number): string {
   return `${PREFIX}${shikimoriId}`;
 }
@@ -254,6 +256,7 @@ export function saveWatchPosition(input: SavePositionInput): void {
     } else {
       episodeSeconds[String(input.episode)] = seconds;
     }
+    const episodeChanged = previous?.episode !== input.episode;
     write(store, {
       shikimoriId: input.shikimoriId,
       voiceId: input.voiceId,
@@ -265,6 +268,13 @@ export function saveWatchPosition(input: SavePositionInput): void {
       updatedAt: Date.now(),
       episodeSeconds,
     });
+    // Шапка тайтла («Продолжить серию N») обновляется при смене серии
+    // без перезагрузки; секунды той же серии событие не плодят.
+    if (episodeChanged && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(WATCH_POSITION_EVENT, {
+        detail: { shikimoriId: input.shikimoriId, episode: input.episode },
+      }));
+    }
   } catch {
     /* квота/запрет storage не ломают просмотр */
   }

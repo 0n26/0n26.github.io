@@ -11,6 +11,7 @@ import {
   fetchProfileEconomy, type ProfileEconomy,
 } from '../app/economy';
 import { ErrorState, LoginRequired, isUnauthorized } from '../ui/States';
+import { onDataWake, subscribeDataChange } from '../app/data-events';
 import {
   ActivityList, ClosedSection, FriendshipButtons, ListsGrouped,
   MemberRow, StatsView, useCatalogTitles,
@@ -48,6 +49,15 @@ export function MembersPage() {
 
   useEffect(() => {
     if (hasSession) void load(search);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search, hasSession]);
+
+  useEffect(() => {
+    if (!hasSession) return;
+    const refresh = () => void load(search);
+    const offWake = onDataWake(refresh, 60_000);
+    const offData = subscribeDataChange(['members'], refresh);
+    return () => { offWake(); offData(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search, hasSession]);
 
@@ -156,6 +166,15 @@ export function MemberProfilePage({ memberId }: { memberId: string }) {
         .then(setEconomyProfile)
         .catch(() => setEconomyProfile(null));
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [memberId, hasSession]);
+
+  useEffect(() => {
+    if (!hasSession) return;
+    const refresh = () => void load();
+    const offWake = onDataWake(refresh, 60_000);
+    const offData = subscribeDataChange(['members', 'profile', 'lists'], refresh);
+    return () => { offWake(); offData(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [memberId, hasSession]);
 

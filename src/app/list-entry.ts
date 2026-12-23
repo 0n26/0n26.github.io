@@ -4,6 +4,7 @@
 // social.ts: импорт оттуда поднимал его целиком в главный чанк как общий
 // с ленивыми профилем и участниками (бюджет главного чанка 150 KiB gzip).
 import { ApiError, apiRequest, friendlyError } from './api';
+import { emitDataChange } from './data-events';
 
 export type ListStatus = 'watching' | 'planned' | 'completed' | 'on_hold' | 'dropped';
 
@@ -190,11 +191,13 @@ export async function putMyListEntry(
     method: 'PUT', auth: true, body: patch,
   });
   const root = asRecord(data);
+  emitDataChange(['lists', 'profile', 'feed', 'recommendations']);
   return normalizeListEntry(root.entry ?? data);
 }
 
 export async function deleteMyListEntry(shikimoriId: number): Promise<void> {
   await apiRequest(`/api/me/lists/${shikimoriId}`, { method: 'DELETE', auth: true });
+  emitDataChange(['lists', 'profile', 'feed', 'recommendations']);
 }
 
 
@@ -212,6 +215,7 @@ export async function reportPlayerProgress(
   const entry = normalizeListEntry(root.entry ?? data);
   if (entry) {
     window.dispatchEvent(new CustomEvent<ListEntry>(LIST_PROGRESS_EVENT, { detail: entry }));
+    emitDataChange(['lists', 'profile', 'feed', 'recommendations', 'economy']);
   }
   return entry;
 }

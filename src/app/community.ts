@@ -41,6 +41,9 @@ import { apiRequest, friendlyError, type Role } from './api';
 import { normalizeRole } from './admin-home';
 import { listStatusLabel } from './list-entry';
 import { shopItemLabel } from './shop-labels';
+import { emitDataChange } from './data-events';
+
+const communityChanged = () => emitDataChange(['feed', 'community', 'profile']);
 
 export interface CommunityActor {
   id: string;
@@ -140,6 +143,18 @@ export function feedEventIsOwn(
  * а не от массива событий. Лайк меняет события, но не набор, поэтому
  * чтение снимка каталога лайком не отменяется и не перезапускается.
  */
+/** Тихий merge фонового обновления ленты: новые события сверху в порядке
+ * сервера, уже видимые обновляются на месте (лайки), подгруженные страницы
+ * и прокрутка не теряются. */
+export function mergeFeedRefresh(
+  existing: readonly FeedEvent[], fresh: readonly FeedEvent[],
+): FeedEvent[] {
+  const freshById = new Map(fresh.map((item) => [item.id, item]));
+  const known = new Set(existing.map((item) => item.id));
+  const added = fresh.filter((item) => !known.has(item.id));
+  return [...added, ...existing.map((item) => freshById.get(item.id) ?? item)];
+}
+
 export function feedTitleIdsKey(
   items: readonly Pick<FeedEvent, 'titleId'>[] | null | undefined,
 ): string {
@@ -1069,6 +1084,7 @@ export async function createReview(titleId: number, input: ReviewInput): Promise
     method: 'POST', auth: true, body: input,
   });
   const record = asRecord(unwrap(data));
+  communityChanged();
   return normalizeReview(record.review ?? data);
 }
 
@@ -1077,6 +1093,7 @@ export async function updateReview(id: string, input: ReviewInput): Promise<Revi
     method: 'PATCH', auth: true, body: input,
   });
   const record = asRecord(unwrap(data));
+  communityChanged();
   return normalizeReview(record.review ?? data);
 }
 
@@ -1134,6 +1151,7 @@ export async function createComment(
     method: 'POST', auth: true, body: messageBody(input),
   });
   const record = asRecord(unwrap(data));
+  communityChanged();
   return normalizeComment(record.comment ?? data);
 }
 
@@ -1145,6 +1163,7 @@ export async function updateComment(
     method: 'PATCH', auth: true, body: { body: input.body, spoiler: input.spoiler },
   });
   const record = asRecord(unwrap(data));
+  communityChanged();
   return normalizeComment(record.comment ?? data);
 }
 
@@ -1184,6 +1203,7 @@ export async function createReviewReply(
     { method: 'POST', auth: true, body: messageBody(input) },
   );
   const record = asRecord(unwrap(data));
+  communityChanged();
   return normalizeReviewReply(record.reply ?? data);
 }
 
@@ -1196,6 +1216,7 @@ export async function updateReviewReply(
     { method: 'PATCH', auth: true, body: { body: input.body, spoiler: input.spoiler } },
   );
   const record = asRecord(unwrap(data));
+  communityChanged();
   return normalizeReviewReply(record.reply ?? data);
 }
 

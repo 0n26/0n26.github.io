@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { onDataWake, subscribeDataChange } from '../app/data-events';
 import {
   friendlyError, getSession, logout, me, startShikimori, unlinkShikimori,
   updateSessionUser, type User,
@@ -502,19 +503,33 @@ export function ProfilePage() {
     ...profile.showcases.flatMap((showcase) => favoriteTitleIds(showcase)),
   ] : []);
 
-  const loadProfile = async () => {
-    setProfileLoading(true);
+  const editingRef = useRef(false);
+  editingRef.current = editingShowcases;
+  const loadProfile = async (silent = false) => {
+    if (!silent) setProfileLoading(true);
     try {
       const data = await fetchMyProfile();
       setProfile(data);
       setProfileError('');
       if (data.user) setUser((prev) => (prev ? { ...prev, ...data.user } : data.user));
     } catch (e) {
-      setProfileError(socialErrorMessage(e));
+      // Фоновая ошибка видимый профиль не сносит.
+      if (!silent) setProfileError(socialErrorMessage(e));
     } finally {
-      setProfileLoading(false);
+      if (!silent) setProfileLoading(false);
     }
   };
+
+  // AJAX-обновление: возврат на вкладку и действия в соседней вкладке
+  // тихо перечитывают профиль; открытая настройка витрин не сбрасывается.
+  useEffect(() => {
+    if (!getSession()) return;
+    const refresh = () => { if (!editingRef.current) void loadProfile(true); };
+    const offWake = onDataWake(refresh, 60_000);
+    const offData = subscribeDataChange(['profile', 'lists', 'economy'], refresh);
+    return () => { offWake(); offData(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     let cancelled = false;

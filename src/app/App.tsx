@@ -29,6 +29,7 @@ import {
 import { displayNameOf } from './display-name';
 import type { ComponentType } from 'preact';
 import { MobileNav } from '../ui/MobileNav';
+import { onDataWake } from './data-events';
 import { DRAWER_NAV_ITEMS } from './mobile-nav';
 
 const nav = [
@@ -171,9 +172,11 @@ function useHeaderBalance(active: boolean): number | null {
     };
     load();
     window.addEventListener(ECONOMY_EVENT, load);
+    const offWake = onDataWake(load, 30_000);
     return () => {
       alive = false;
       window.removeEventListener(ECONOMY_EVENT, load);
+      offWake();
     };
   }, [active]);
   return balance;
