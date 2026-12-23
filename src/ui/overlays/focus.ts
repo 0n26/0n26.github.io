@@ -100,13 +100,26 @@ interface OverlayGuardOptions {
 }
 
 /**
+ * Закрыть все открытые Menu/Select, кроме указанного триггера. Под
+ * preact/compat dismissable-слой Zag не закрывает предыдущее меню при
+ * открытии следующего: в шапке все меню висели открытыми одновременно.
+ * Открытие одного оверлея кликом закрывает остальные их триггерами.
+ */
+export function closeOtherOverlays(current: HTMLElement | null, doc: Document = document): void {
+  doc.querySelectorAll<HTMLElement>('[aria-expanded="true"][aria-controls]').forEach((trigger) => {
+    if (trigger !== current) trigger.click();
+  });
+}
+
+/**
  * Стражи открытого Menu/Select. Под preact/compat dismissable-слой Zag не
- * ловит Escape, а позиционер в координатах документа при прокрутке уезжает
- * от триггера в sticky-шапке: меню остаётся открытым вне экрана с фокусом
- * внутри. Поэтому Escape и прокрутка вне самого меню закрывают оверлей
- * кликом по триггеру (без state/controlled open — ре-рендер при открытии
- * ломает popper), фокус возвращается на триггер, если он был внутри меню
- * и триггер виден; resize перепозиционирует оверлей у триггера.
+ * ловит Escape и клик вне, а позиционер в координатах документа при
+ * прокрутке уезжает от триггера в sticky-шапке: меню остаётся открытым
+ * вне экрана с фокусом внутри. Поэтому Escape, клик вне, смена маршрута
+ * и прокрутка вне самого меню закрывают оверлей кликом по триггеру
+ * (без state/controlled open — ре-рендер при открытии ломает popper),
+ * фокус возвращается на триггер, если он был внутри меню и триггер
+ * виден; resize перепозиционирует оверлей у триггера.
  * Возвращает функцию снятия слушателей.
  */
 export function attachOverlayGuards({
@@ -150,15 +163,36 @@ export function attachOverlayGuards({
     const trigger = openTrigger();
     if (trigger) onResize(trigger);
   };
+  const onPointerDown = (event: PointerEvent) => {
+    const trigger = openTrigger();
+    if (!trigger) return;
+    const target = event.target as Node | null;
+    if (!target) return;
+    if (trigger.contains(target)) return;
+    const contentId = trigger.getAttribute('aria-controls');
+    const content = contentId ? doc.getElementById(contentId) : null;
+    if (content?.contains(target)) return;
+    // Клик по другому триггеру: это меню закрываем сейчас, следующее
+    // откроется тем же кликом — открытым останется ровно одно.
+    close(trigger, false);
+  };
+  const onPopState = () => {
+    const trigger = openTrigger();
+    if (trigger) close(trigger, false);
+  };
   doc.addEventListener('keydown', onKeyDown, true);
+  doc.addEventListener('pointerdown', onPointerDown, true);
+  win.addEventListener('popstate', onPopState);
   // Capture: прокрутка любого предка (страница, диалог) закрывает оверлей,
   // а не только прокрутка документа.
   doc.addEventListener('scroll', onScroll, true);
   win.addEventListener('resize', onWindowResize);
   return () => {
     doc.removeEventListener('keydown', onKeyDown, true);
+    doc.removeEventListener('pointerdown', onPointerDown, true);
     doc.removeEventListener('scroll', onScroll, true);
     win.removeEventListener('resize', onWindowResize);
+    win.removeEventListener('popstate', onPopState);
   };
 }
 

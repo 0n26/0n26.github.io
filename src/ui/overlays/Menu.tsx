@@ -1,7 +1,7 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 import { Button, Menu as ChakraMenu, Portal } from '@chakra-ui/react';
-import { attachOverlayGuards, focusOnOpen, OPEN_MENU, positionOverlay, scheduleOverlayPosition } from './focus';
+import { attachOverlayGuards, closeOtherOverlays, focusOnOpen, OPEN_MENU, positionOverlay, scheduleOverlayPosition } from './focus';
 
 export interface MenuItemDef {
   value: string;
@@ -38,6 +38,14 @@ export function AppMenu({
   value, placement = 'bottom-end', portal = true, contentClassName, disabled,
 }: Props) {
   const triggerRef = useRef<HTMLButtonElement>(null);
+  // Выбор пункта сам меню не закрывает под preact/compat: после select
+  // закрываем триггером отложенно, когда Zag закончит обработку клика.
+  const closeAfterSelect = () => {
+    window.setTimeout(() => {
+      const trigger = triggerRef.current;
+      if (trigger?.getAttribute('aria-expanded') === 'true') trigger.click();
+    }, 0);
+  };
 
   // Escape/прокрутка/resize: см. attachOverlayGuards в focus.ts. Меню в
   // координатах документа при прокрутке уезжает от sticky-шапки, поэтому
@@ -50,7 +58,7 @@ export function AppMenu({
     <ChakraMenu.Positioner>
       <ChakraMenu.Content className={`overlay-surface${contentClassName ? ` ${contentClassName}` : ''}`}>
         {value !== undefined ? (
-          <ChakraMenu.RadioItemGroup value={value} onValueChange={(d) => onSelect(d.value)}>
+          <ChakraMenu.RadioItemGroup value={value} onValueChange={(d) => { onSelect(d.value); closeAfterSelect(); }}>
             {items.map((item) => (
               <ChakraMenu.RadioItem
                 key={item.value}
@@ -81,10 +89,11 @@ export function AppMenu({
   return (
     <ChakraMenu.Root
       onOpenChange={(details) => {
+        if (details.open) closeOtherOverlays(triggerRef.current);
         focusOnOpen(OPEN_MENU)(details);
         if (details.open) scheduleOverlayPosition(triggerRef.current, placement);
       }}
-      onSelect={value === undefined ? (d) => onSelect(d.value) : undefined}
+      onSelect={value === undefined ? (d) => { onSelect(d.value); closeAfterSelect(); } : undefined}
       positioning={{ placement }}
     >
       <ChakraMenu.Trigger asChild>
