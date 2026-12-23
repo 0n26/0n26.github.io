@@ -113,9 +113,20 @@ export function RoadmapPage() {
   const [live, setLive] = useState<RoadmapLive | null>(null);
   useEffect(() => {
     let cancelled = false;
-    apiRequest<RoadmapLive>('/api/roadmap', { timeoutMs: 8000 })
-      .then((data) => { if (!cancelled) setLive(data); })
-      .catch(() => { /* offline или backend недоступен: снимок ниже честный */ });
+    const load = (attempt: number) => {
+      apiRequest<RoadmapLive>('/api/roadmap', { timeoutMs: 8000 })
+        .then((data) => {
+          if (cancelled) return;
+          setLive(data);
+          // Холодный изолят backend может отдать fallback: один повтор
+          // обычно попадает в прогретый кэш источника.
+          if (data.source === 'fallback' && attempt < 2) {
+            setTimeout(() => load(attempt + 1), 1500);
+          }
+        })
+        .catch(() => { /* offline или backend недоступен: снимок ниже честный */ });
+    };
+    load(0);
     return () => { cancelled = true; };
   }, []);
   const data = useMemo(() => mergeRoadmapLive(ROADMAP, live), [live]);
