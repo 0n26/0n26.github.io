@@ -275,7 +275,7 @@ export function Player({
     return coverage;
   };
 
-  const maybeReportProgress = (forEpisode: number, duration: number) => {
+  const maybeReportProgress = (forEpisode: number, duration: number, force = false) => {
     if (!getSession() || progressReported.current.has(forEpisode)
       || progressInFlight.current.has(forEpisode)) return;
     const coverage = coverageFor(forEpisode);
@@ -283,7 +283,9 @@ export function Player({
     if (!coverage.reached(duration)) return;
     const now = performance.now();
     const lastAttempt = progressLastAttempt.current.get(forEpisode);
-    if (lastAttempt !== undefined && now - lastAttempt < 15_000) return;
+    // Троттлинг повторов не должен терять засчёт на конце серии, смене
+    // серии и уходе со страницы: эти точки зовут с force.
+    if (!force && lastAttempt !== undefined && now - lastAttempt < 15_000) return;
     progressLastAttempt.current.set(forEpisode, now);
     progressInFlight.current.add(forEpisode);
     void reportPlayerProgress(shikimoriId, forEpisode, episodesTotal, ratio)
@@ -292,8 +294,10 @@ export function Player({
         maybeDropCheck(shikimoriId, forEpisode);
       })
       .catch(() => {
-        // Просмотр важнее сигнала: повторим позже по timeupdate/ended,
-        // серверный прогресс монотонный и идемпотентный.
+        // Сбой сигнала не теряет серию: повтор по таймеру даже если
+        // плеер уже перешёл к следующей серии или страница закрыта для
+        // timeupdate; серверный прогресс монотонный и идемпотентный.
+        window.setTimeout(() => maybeReportProgress(forEpisode, duration, true), 5_000);
       })
       .finally(() => progressInFlight.current.delete(forEpisode));
   };
@@ -478,7 +482,7 @@ export function Player({
         const key = `${episodeRef.current}:${segment.kind}:${segment.start}`;
         if (!autoSkippedRef.current.has(key)) {
           autoSkippedRef.current.add(key);
-          coverageFor(episodeRef.current).seek(segment.end, performance.now());
+          coverageFor(episodeRef.current).skipSegment(segment.start, segment.end, performance.now());
           video.currentTime = Math.min(
             segment.end,
             Number.isFinite(video.duration) ? video.duration : segment.end,
@@ -536,7 +540,7 @@ export function Player({
     autoSkippedRef.current.add(key);
     dismissedSkipRef.current.add(key);
     setSkipVisible(false);
-    coverageFor(episodeRef.current).seek(activeSkip.end, performance.now());
+    coverageFor(episodeRef.current).skipSegment(activeSkip.start, activeSkip.end, performance.now());
     video.currentTime = Math.min(
       activeSkip.end,
       Number.isFinite(video.duration) ? video.duration : activeSkip.end,
@@ -606,11 +610,14 @@ export function Player({
 
   const switchEpisode = (nextEpisode: number, playing = true) => {
     if (nextEpisode === episodeRef.current && phaseRef.current !== 'error') return;
+    const video = videoRef.current;
+    if (video) maybeReportProgress(episodeRef.current, video.duration, true);
     const { seconds } = capture();
     persist(seconds, null);
     const targetSeconds = episodeSecondsFor(readWatchPosition(shikimoriId), nextEpisode);
     setEpisode(nextEpisode);
     episodeRef.current = nextEpisode;
+    persist(targetSeconds, null);
     setNotice(
       targetSeconds >= 5
         ? `Серия ${nextEpisode}: продолжаем с ${formatTime(targetSeconds)}`
@@ -728,7 +735,7 @@ export function Player({
       if (progressReported.current.has(forEpisode)) {
         maybeDropCheck(shikimoriId, forEpisode);
       } else {
-        maybeReportProgress(forEpisode, video.duration);
+        maybeReportProgress(forEpisode, video.duration, true);
         // Если прогресс уже был раньше, дроп возможен и без нового сигнала;
         // allowRetry не съедает попытку до засчёта серии.
         maybeDropCheck(shikimoriId, forEpisode, { allowRetry: true });
@@ -747,6 +754,7 @@ export function Player({
         const targetSeconds = episodeSecondsFor(readWatchPosition(shikimoriId), next.number);
         setEpisode(next.number);
         episodeRef.current = next.number;
+        persist(targetSeconds, null);
         if (voiceRef.current) {
           void openSelection(voiceRef.current, next.number, targetSeconds, true);
         }

@@ -52,7 +52,20 @@ export class WatchCoverage {
     this.lastWallMs = wallMs;
   }
 
-  /** Явный пропуск AniSkip: пропущенный сегмент не считается просмотренным. */
+  /**
+   * Пропуск опенинга/эндинга кнопкой или автопропуском: сегмент засчитывается
+   * в покрытие. Иначе у коротких серий опенинг+эндинг съедают больше 15%
+   * длительности и порог 85% недостижим даже при просмотре всего остального.
+   * Ручная перемотка контента по-прежнему покрытия не создаёт (seek).
+   */
+  skipSegment(start: number, end: number, wallMs: number): void {
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return;
+    this.add(Math.max(0, start), end);
+    this.lastTime = end;
+    this.lastWallMs = Number.isFinite(wallMs) ? wallMs : null;
+  }
+
+  /** Ручная перемотка: пропущенное покрытие не создаёт. */
   seek(time: number, wallMs: number): void {
     if (!Number.isFinite(time) || time < 0) return;
     this.lastTime = time;

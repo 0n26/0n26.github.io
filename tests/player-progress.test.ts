@@ -43,6 +43,28 @@ describe('покрытие просмотра серии', () => {
     expect(coverage.ratio(100)).toBeCloseTo(0.2);
   });
 
+  it('пропуск опенинга и эндинга не делает порог недостижимым у короткой серии', () => {
+    // 12 минут: опенинг и эндинг по минуте — без засчёта сегментов
+    // максимум покрытия 600/720 = 83% при просмотре всего остального.
+    const coverage = new WatchCoverage();
+    play(coverage, 0, 30);
+    coverage.skipSegment(30, 90, 30_000);
+    play(coverage, 90, 630);
+    coverage.skipSegment(630, 690, 570_000);
+    play(coverage, 690, 720);
+    expect(coverage.ratio(720)).toBeCloseTo(1);
+    expect(coverage.reached(720)).toBe(true);
+  });
+
+  it('ручная перемотка контента после пропуска сегмента покрытия не создаёт', () => {
+    const coverage = new WatchCoverage();
+    play(coverage, 0, 30);
+    coverage.skipSegment(30, 90, 30_000);
+    coverage.seek(600, 31_000);
+    play(coverage, 600, 720);
+    expect(coverage.reached(720)).toBe(false);
+  });
+
   it('восстановленная позиция засчитывает ранее просмотренное начало', () => {
     const coverage = new WatchCoverage();
     coverage.seed(80);
