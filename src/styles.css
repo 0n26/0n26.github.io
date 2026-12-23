@@ -3612,3 +3612,18 @@ button.character-card:hover { border-color: var(--accent); transform: translateY
   .poster-grid { grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); }
   .steam-profile-layout { grid-template-columns: minmax(0, 1fr) 400px; }
 }
+
+/* Широкий экран: формы и списки-строки не растягиваются через весь монитор. */
+.auth-page { max-width: 1280px; margin-inline: auto; }
+.catalog-toolbar .catalog-search-field { max-width: 640px; }
+.contributor-grid { max-width: none; grid-template-columns: repeat(auto-fill, minmax(300px, 420px)); }
+.changelog-list, .beta-pending { margin-inline: auto; }
+.versions-mirrors { grid-template-columns: repeat(auto-fill, minmax(240px, 420px)); }
+@media (min-width: 1280px) {
+  .member-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .profile-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .community-form, .message-form { max-width: 960px; }
+}
+@media (min-width: 2000px) {
+  .member-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
