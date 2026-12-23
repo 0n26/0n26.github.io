@@ -64,6 +64,15 @@ describe('клиент реестра озвучек админки', () => {
     expect(registry.items).toHaveLength(1);
     expect(registry.items[0].externalIds).toEqual(['kodik:609:voice']);
     expect(registry.ambiguousItems[0].ambiguous).toBe(true);
+    // Старый backend без ambiguousTotal: fallback — длина списка.
+    expect(registry.ambiguousTotal).toBe(1);
+    const paged = normalizeVoiceRegistry({
+      items: [], total: 0, ambiguousItems: [],
+      ambiguousTotal: 120, ambiguousLimit: 50, ambiguousOffset: 50,
+    });
+    expect(paged.ambiguousTotal).toBe(120);
+    expect(paged.ambiguousLimit).toBe(50);
+    expect(paged.ambiguousOffset).toBe(50);
     expect(normalizeVoiceRegistry(null).summary).toBeNull();
     expect(normalizeVoiceRegistry(null).total).toBeNull();
   });

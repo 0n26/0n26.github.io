@@ -1449,6 +1449,9 @@ export interface AdminVoiceRegistry {
   page: number;
   totalPages: number;
   ambiguousItems: AdminVoiceRegistryEntry[];
+  ambiguousTotal: Count;
+  ambiguousLimit: number;
+  ambiguousOffset: number;
 }
 
 function normalizeVoiceRegistryEntry(raw: unknown): AdminVoiceRegistryEntry | null {
@@ -1487,6 +1490,12 @@ export function normalizeVoiceRegistry(raw: unknown): AdminVoiceRegistry {
     ambiguousItems: asArray<unknown>(r.ambiguousItems)
       .map(normalizeVoiceRegistryEntry)
       .filter((e): e is AdminVoiceRegistryEntry => e !== null),
+    // Старый backend отдавал очередь целиком без total: честный
+    // fallback — длина полученного списка, а не выдуманный ноль.
+    ambiguousTotal: asNullableNumber(r.ambiguousTotal)
+      ?? asArray<unknown>(r.ambiguousItems).length,
+    ambiguousLimit: asNullableNumber(r.ambiguousLimit) ?? 100,
+    ambiguousOffset: asNullableNumber(r.ambiguousOffset) ?? 0,
   };
 }
 
@@ -1497,6 +1506,8 @@ export interface AdminVoiceRegistryQuery {
   ambiguous?: boolean;
   limit?: number;
   offset?: number;
+  ambiguousLimit?: number;
+  ambiguousOffset?: number;
 }
 
 /** Реестр озвучек с поиском и пагинацией backend (developer/admin). */
@@ -1510,6 +1521,8 @@ export async function fetchVoiceRegistry(
   if (params.source && params.source !== 'all') search.set('source', params.source);
   if (params.trackType && params.trackType !== 'all') search.set('trackType', params.trackType);
   if (params.ambiguous) search.set('ambiguous', '1');
+  search.set('ambiguousLimit', String(params.ambiguousLimit ?? 50));
+  search.set('ambiguousOffset', String(params.ambiguousOffset ?? 0));
   return normalizeVoiceRegistry(await apiRequest<unknown>(
     `/api/admin/catalog/voices?${search.toString()}`, { auth: true },
   ));
