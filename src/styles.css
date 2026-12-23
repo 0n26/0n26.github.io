@@ -1,4 +1,4 @@
-/* AnHub этап 1: токены Figma, шаг отступов 4, радиусы 8/12/16/pill, контейнер 1200. */
+/* AnHub этап 1: токены Figma, шаг отступов 4, радиусы 8/12/16/pill, широкий контейнер до 2240. */
 :root {
   /* Единый ритм движения: hover 160 мс, поверхности 180 мс, одна кривая.
      Зеркало motion в src/theme/tokens.ts, менять только вместе. */
@@ -76,7 +76,14 @@ a, .btn, .nav-link, .overlay-item, .drawer-nav a, .input, .select-trigger,
     opacity var(--motion-fast) var(--motion-ease),
     transform var(--motion-fast) var(--motion-ease);
 }
-.container { max-width: 1200px; margin: 0 auto; padding-left: 16px; padding-right: 16px; }
+/* Широкий экран заполняется контентом: на 16:9 поля только gutter,
+   потолок 2240 не даёт ultrawide растянуть сетки и строки до нечитаемости.
+   Текстовые блоки держат собственную меру (.prose, описания, лента). */
+.container {
+  width: min(100%, 2240px); margin: 0 auto;
+  padding-left: clamp(16px, 2.5vw, 40px);
+  padding-right: clamp(16px, 2.5vw, 40px);
+}
 /* Страница не короче экрана под шапкой: футер изначально ниже сгиба и
    не прыгает в поле зрения, когда ленивый раздел и его данные догрузятся
    (CLS расписания на мобильной ширине был 0.18 из-за футера). */
@@ -519,7 +526,7 @@ a, .btn, .nav-link, .overlay-item, .drawer-nav a, .input, .select-trigger,
    ширине, жанры и действия отдельной строкой, плеер сразу следом.
    Колонка страницы уже каталога, чтобы плеер, описание и список шли
    одним ритмом без пустой полосы справа на desktop. */
-.title-page { max-width: 1120px; }
+.title-page { max-width: none; }
 .title-head {
   display: grid; margin-top: 8px; column-gap: 32px; row-gap: 16px;
   grid-template-columns: 260px minmax(0, 1fr);
@@ -557,7 +564,10 @@ a, .btn, .nav-link, .overlay-item, .drawer-nav a, .input, .select-trigger,
 .title-actions .btn { min-height: 52px; padding-inline: 22px; font-size: 16px; }
 .title-source-link { padding-inline: 6px; }
 .title-section.title-player-section {
-  max-width: 1000px; margin-top: 28px; margin-inline: auto;
+  /* Плеер использует экран, но кадр 16:9 не выше видимой области:
+     ширина ограничена высотой окна, а не узкой колонкой. */
+  width: min(100%, calc((100dvh - 180px) * 16 / 9), 1760px);
+  margin-top: 28px; margin-inline: auto;
   scroll-margin-top: calc(80px + env(safe-area-inset-top, 0px));
 }
 .title-player-section .section-title { margin-bottom: 12px; }
@@ -1128,7 +1138,7 @@ a, .btn, .nav-link, .overlay-item, .drawer-nav a, .input, .select-trigger,
    цифры — tabular-nums, цели — от 44px, переходы 160ms. */
 :root { --warning: #8A5200; }
 :root.dark { --warning: #FFB066; }
-.admin-page { max-width: 1200px; padding-top: 20px; font-variant-numeric: tabular-nums; }
+.admin-page { max-width: none; padding-top: 20px; font-variant-numeric: tabular-nums; }
 .admin-head { margin-bottom: 12px; }
 .admin-title {
   font-family: Unbounded, sans-serif; font-weight: 600; font-size: 24px;
@@ -1588,7 +1598,7 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
   display: flex; flex-direction: column; gap: 10px; align-items: flex-start;
 }
 .sync-block p { margin: 0; }
-.list-control { margin-top: 32px; max-width: 1000px; margin-inline: auto; }
+.list-control { margin-top: 32px; max-width: 1500px; margin-inline: auto; }
 /* Загрузка списка держит высоту готовой строки полей (подпись + контрол
    44 px), чтобы плеер под карточкой не прыгал; на мобильных поля стоят
    друг под другом, резерв выше. */
@@ -2525,7 +2535,7 @@ th.num .admin-sort-btn { flex-direction: row-reverse; }
 /* Социальная лента, отзывы, комментарии, жалобы (anhub-social).
    Чистый минимализм на общих токенах: поверхность, 1px граница, радиус 16,
    типографика 14/16/20, цифры tabular-nums, цели не меньше 44px. */
-.feed-page { max-width: 860px; }
+.feed-page { max-width: none; }
 .feed-lead { margin: 0 0 16px; }
 .feed-filter-row {
   display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap;
@@ -3585,4 +3595,20 @@ button.character-card:hover { border-color: var(--accent); transform: translateY
 .pwa-force-backdrop { z-index: 95; }
 @media (max-width: 640px) {
   .pwa-install-compact .pwa-install-actions .btn { flex: 1 1 140px; }
+}
+
+/* Широкая раскладка 16:9: сетки используют ширину, текст держит меру.
+   Лента на desktop в две колонки, на QHD/ultrawide в три; карточки не
+   растягиваются в одну строку на весь монитор. */
+@media (min-width: 1280px) {
+  .feed-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .poster-grid { grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 24px; }
+  .schedule-list { grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); }
+  .steam-profile-layout { grid-template-columns: minmax(0, 1fr) 360px; gap: 32px; }
+  .analytics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 2000px) {
+  .feed-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .poster-grid { grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); }
+  .steam-profile-layout { grid-template-columns: minmax(0, 1fr) 400px; }
 }

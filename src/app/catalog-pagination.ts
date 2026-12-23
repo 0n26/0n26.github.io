@@ -91,15 +91,16 @@ export function catalogCountLabel(
 /**
  * Сколько карточек в первом ряду сетки при данной ширине окна: только их
  * постеры грузятся с приоритетом (eager + fetchpriority), остальные lazy.
- * Формула повторяет .poster-grid в styles.css: контейнер 1200 с полями
- * по 16, минимальная колонка и зазор по брейкпоинтам 640/820.
+ * Формула повторяет .poster-grid в styles.css: контейнер до 2240 с полями
+ * clamp(16px, 2.5vw, 40px), минимальная колонка и зазор по брейкпоинтам 640/820.
  */
 export function catalogFirstRowCount(viewportWidth: number): number {
-  const content = Math.min(viewportWidth, 1200) - 32;
+  const gutter = Math.min(40, Math.max(16, viewportWidth * 0.025));
+  const content = Math.min(viewportWidth, 2240) - gutter * 2;
   const [minColumn, gap] = viewportWidth <= 640
     ? [128, 12]
     : viewportWidth <= 820
       ? [128, 16]
-      : [152, 16];
+      : viewportWidth >= 2000 ? [176, 24] : viewportWidth >= 1280 ? [168, 24] : [160, 20];
   return Math.max(1, Math.floor((content + gap) / (minColumn + gap)));
 }
