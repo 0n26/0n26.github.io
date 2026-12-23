@@ -1285,6 +1285,7 @@ function VoicesBlock({ catalog }: { catalog: CatalogAnalytics }) {
   const [source, setSource] = useState('all');
   const [ambiguousOnly, setAmbiguousOnly] = useState(false);
   const [offset, setOffset] = useState(0);
+  const [ambiguousOffset, setAmbiguousOffset] = useState(0);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQuery(query.trim()), 300);
@@ -1295,8 +1296,9 @@ function VoicesBlock({ catalog }: { catalog: CatalogAnalytics }) {
     () => fetchVoiceRegistry({
       query: debouncedQuery, trackType, source,
       ambiguous: ambiguousOnly, limit: pageSize, offset,
+      ambiguousLimit: pageSize, ambiguousOffset,
     }),
-    [debouncedQuery, trackType, source, ambiguousOnly, offset],
+    [debouncedQuery, trackType, source, ambiguousOnly, offset, ambiguousOffset],
   ));
   // useLoader грузит один раз при монтировании; смена фильтра/страницы —
   // явная перезагрузка тем же путём, что кнопка обновления раздела.
@@ -1304,7 +1306,7 @@ function VoicesBlock({ catalog }: { catalog: CatalogAnalytics }) {
   useEffect(() => {
     if (firstLoad.current) { firstLoad.current = false; return; }
     void reload();
-  }, [debouncedQuery, trackType, source, ambiguousOnly, offset, reload]);
+  }, [debouncedQuery, trackType, source, ambiguousOnly, offset, ambiguousOffset, reload]);
 
   const summary = data?.summary ?? catalog.voices.registry ?? null;
   const filtersActive = Boolean(debouncedQuery) || trackType !== 'all'
@@ -1501,15 +1503,41 @@ function VoicesBlock({ catalog }: { catalog: CatalogAnalytics }) {
         </nav>
       ) : null}
 
-      {data && data.ambiguousItems.length > 0 && !ambiguousOnly ? (
+      {data && (data.ambiguousTotal ?? 0) > 0 && !ambiguousOnly ? (
         <>
           <h3 className="admin-subhead">Ручная очередь неоднозначных имён</h3>
           <p className="muted small">
             Одно имя получило несколько стабильных ID одного источника:
             записи не сливаются автоматически и ждут ручного решения.
+            {' '}Показано {data.ambiguousItems.length === 0
+              ? '0'
+              : `${ambiguousOffset + 1}–${ambiguousOffset + data.ambiguousItems.length}`}
+            {' '}из {formatCount(data.ambiguousTotal)}.
           </p>
           <VoiceRegistryTable items={data.ambiguousItems}
             caption="Неоднозначные озвучки" />
+          {(data.ambiguousTotal ?? 0) > pageSize ? (
+            <nav className="admin-pagination" aria-label="Страницы неоднозначных озвучек">
+              <button type="button" className="btn btn-ghost"
+                disabled={ambiguousOffset === 0 || loading}
+                data-testid="admin-voices-ambiguous-prev"
+                onClick={() => setAmbiguousOffset(
+                  Math.max(0, ambiguousOffset - pageSize))}>
+                Назад
+              </button>
+              <span className="muted small">
+                Страница {Math.floor(ambiguousOffset / pageSize) + 1} из{' '}
+                {Math.max(1, Math.ceil((data.ambiguousTotal ?? 0) / pageSize))}
+              </span>
+              <button type="button" className="btn btn-ghost"
+                disabled={ambiguousOffset + pageSize >= (data.ambiguousTotal ?? 0)
+                  || loading}
+                data-testid="admin-voices-ambiguous-next"
+                onClick={() => setAmbiguousOffset(ambiguousOffset + pageSize)}>
+                Вперёд
+              </button>
+            </nav>
+          ) : null}
         </>
       ) : null}
     </>
