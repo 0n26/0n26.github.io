@@ -19,6 +19,11 @@
 //                                      несуществующее — 404, использованное — 409)
 //   очередь матчинга — существующие /api/admin/match-queue* (см. catalog.ts)
 //   POST   /api/admin/catalog/rebuild developer (пересборка снимка каталога)
+//   GET    /api/admin/catalog/hidden  developer, admin (скрытый каталог 18+:
+//                                     q/page/pageSize/filter, счётчики и правило)
+//   POST   /api/admin/catalog/hidden/:id developer, admin
+//                                     (body { override: hide|show|null },
+//                                      applied: immediate|next_rebuild)
 //   GET    /api/admin/storage         developer, admin (free-лимиты Cloudflare)
 //   GET    /api/admin/client-versions developer, admin (policy/агрегаты версий)
 //   PUT    /api/admin/client-policy   developer, admin (аудит + revision)
@@ -143,6 +148,15 @@ export function canChangeRoles(role: unknown): boolean {
 /** Пересборку снимка каталога запускает только developer. */
 export function canRebuildCatalog(role: unknown): boolean {
   return normalizeRole(role) === 'developer';
+}
+
+/**
+ * Скрытый каталог 18+ управляется из раздела каталога: доступ ровно у тех
+ * ролей, которым доступна админка каталога (developer/admin). Moderator и
+ * member раздел не видят; backend проверяет роль на ручках повторно.
+ */
+export function canManageHiddenCatalog(role: unknown): boolean {
+  return canAccessAdminSection(role, 'catalog');
 }
 
 // --- типы ответов (нормализованные) ---
@@ -1575,4 +1589,219 @@ export async function rebuildCatalog(): Promise<{ message: string | null }> {
   });
   const root = asRecord(data);
   return { message: asString(root.message) };
+}
+
+// --- скрытый каталог 18+ ---
+//
+// Правило скрытия (жанр «Хентай»/Hentai, возрастной рейтинг Rx) считает
+// backend и отдаёт в ответе; ручной override hide/show перекрывает правило,
+// null возвращает тайтл под правило. Клиент только нормализует ответ:
+// отсутствующие optional-поля — null/пустой список, а не выдуманные значения.
+
+export type HiddenCatalogFilter = 'all' | 'hidden' | 'shown' | 'rule' | 'manual';
+export type HiddenCatalogOverride = 'hide' | 'show';
+export type HiddenCatalogReason =
+  | 'genre' | 'age_rating' | 'manual_hide' | 'manual_show' | null;
+
+export interface HiddenCatalogItem {
+  shikimoriId: number;
+  titles: { ru: string | null; en: string | null; original: string | null };
+  posterUrl: string | null;
+  year: number | null;
+  type: string | null;
+  genres: string[];
+  rating: number | null;
+  ageRating: string | null;
+  hidden: boolean;
+  reason: HiddenCatalogReason;
+  override: HiddenCatalogOverride | null;
+}
+
+export interface HiddenCatalogCounters {
+  totalTitles: Count;
+  hidden: Count;
+  byGenre: Count;
+  byAgeRating: Count;
+  manualHide: Count;
+  manualShow: Count;
+}
+
+export interface HiddenCatalogPage {
+  items: HiddenCatalogItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  counters: HiddenCatalogCounters;
+  rule: { genres: string[]; ageRatings: string[] };
+}
+
+export interface HiddenCatalogActionResult {
+  shikimoriId: number | null;
+  override: HiddenCatalogOverride | null;
+  hidden: boolean | null;
+  applied: 'immediate' | 'next_rebuild' | null;
+}
+
+export const HIDDEN_CATALOG_FILTERS: readonly { id: HiddenCatalogFilter; label: string }[] = [
+  { id: 'all', label: 'Все тайтлы' },
+  { id: 'hidden', label: 'Скрытые' },
+  { id: 'shown', label: 'Показанные' },
+  { id: 'rule', label: 'По правилу' },
+  { id: 'manual', label: 'Вручную' },
+];
+
+function asOverride(value: unknown): HiddenCatalogOverride | null {
+  return value === 'hide' || value === 'show' ? value : null;
+}
+
+function asReason(value: unknown): HiddenCatalogReason {
+  return value === 'genre' || value === 'age_rating'
+    || value === 'manual_hide' || value === 'manual_show'
+    ? value
+    : null;
+}
+
+export function normalizeHiddenCatalogItem(raw: unknown): HiddenCatalogItem | null {
+  const r = asRecord(raw);
+  const id = asNullableNumber(r.shikimoriId)
+    ?? (typeof r.shikimoriId === 'string' && /^\d+$/.test(r.shikimoriId)
+      ? Number(r.shikimoriId)
+      : null);
+  if (id === null) return null;
+  const titles = asRecord(r.titles);
+  return {
+    shikimoriId: id,
+    titles: {
+      ru: asString(titles.ru),
+      en: asString(titles.en),
+      original: asString(titles.original),
+    },
+    posterUrl: asString(r.posterUrl),
+    year: asNullableNumber(r.year),
+    type: asString(r.type),
+    genres: asStringArray(r.genres),
+    rating: asNullableNumber(r.rating),
+    ageRating: asString(r.ageRating),
+    hidden: r.hidden === true,
+    reason: asReason(r.reason),
+    override: asOverride(r.override),
+  };
+}
+
+export function normalizeHiddenCatalog(raw: unknown): HiddenCatalogPage {
+  const root = asRecord(raw);
+  const items = asArray<unknown>(root.items)
+    .map(normalizeHiddenCatalogItem)
+    .filter((item): item is HiddenCatalogItem => item !== null);
+  const counters = asRecord(root.counters);
+  const rule = asRecord(root.rule);
+  const pageSize = asNullableNumber(root.pageSize);
+  return {
+    items,
+    total: asNullableNumber(root.total) ?? items.length,
+    page: Math.max(1, Math.floor(asNullableNumber(root.page) ?? 1)),
+    pageSize: pageSize && pageSize > 0 ? Math.floor(pageSize) : Math.max(items.length, 1),
+    counters: {
+      totalTitles: asNullableNumber(counters.totalTitles),
+      hidden: asNullableNumber(counters.hidden),
+      byGenre: asNullableNumber(counters.byGenre),
+      byAgeRating: asNullableNumber(counters.byAgeRating),
+      manualHide: asNullableNumber(counters.manualHide),
+      manualShow: asNullableNumber(counters.manualShow),
+    },
+    rule: {
+      genres: asStringArray(rule.genres),
+      ageRatings: asStringArray(rule.ageRatings),
+    },
+  };
+}
+
+export function normalizeHiddenCatalogAction(raw: unknown): HiddenCatalogActionResult {
+  const r = asRecord(raw);
+  return {
+    shikimoriId: asNullableNumber(r.shikimoriId),
+    override: asOverride(r.override),
+    hidden: typeof r.hidden === 'boolean' ? r.hidden : null,
+    applied: r.applied === 'immediate' || r.applied === 'next_rebuild'
+      ? r.applied
+      : null,
+  };
+}
+
+/** Название тайтла для админки: русское, затем английское и оригинальное. */
+export function hiddenCatalogTitle(item: HiddenCatalogItem): string {
+  return item.titles.ru ?? item.titles.en ?? item.titles.original
+    ?? `Shikimori ${item.shikimoriId}`;
+}
+
+export const HIDDEN_CATALOG_REASON_LABELS: Record<
+  Exclude<HiddenCatalogReason, null>, string
+> = {
+  genre: 'Скрыто по жанру',
+  age_rating: 'Скрыто по рейтингу Rx',
+  manual_hide: 'Скрыто вручную',
+  manual_show: 'Показано вручную вопреки правилу',
+};
+
+/** Подпись состояния строки: причина скрытия или честное «показывается». */
+export function hiddenCatalogStateLabel(item: HiddenCatalogItem): string {
+  if (item.reason) return HIDDEN_CATALOG_REASON_LABELS[item.reason];
+  return item.hidden ? 'Скрыто' : 'Показывается';
+}
+
+export interface HiddenCatalogAction {
+  override: HiddenCatalogOverride | null;
+  label: string;
+}
+
+/**
+ * Действия строки по состоянию: скрытому предлагаем «Показать», показанному
+ * «Скрыть», а при ручном override дополнительно «Сбросить к правилу».
+ * Действие, совпадающее с текущим override, не предлагаем.
+ */
+export function hiddenCatalogActions(item: HiddenCatalogItem): HiddenCatalogAction[] {
+  const actions: HiddenCatalogAction[] = [];
+  if (item.hidden && item.override !== 'show') {
+    actions.push({ override: 'show', label: 'Показать' });
+  }
+  if (!item.hidden && item.override !== 'hide') {
+    actions.push({ override: 'hide', label: 'Скрыть' });
+  }
+  if (item.override !== null) {
+    actions.push({ override: null, label: 'Сбросить к правилу' });
+  }
+  return actions;
+}
+
+export interface HiddenCatalogQuery {
+  q?: string;
+  page?: number;
+  pageSize?: number;
+  filter?: HiddenCatalogFilter;
+}
+
+/** Скрытый каталог 18+ страницей backend (developer/admin). */
+export async function fetchHiddenCatalog(
+  params: HiddenCatalogQuery = {},
+): Promise<HiddenCatalogPage> {
+  const search = new URLSearchParams();
+  if (params.q?.trim()) search.set('q', params.q.trim());
+  search.set('page', String(Math.max(1, params.page ?? 1)));
+  search.set('pageSize', String(params.pageSize ?? 20));
+  search.set('filter', params.filter ?? 'hidden');
+  return normalizeHiddenCatalog(await apiRequest<unknown>(
+    `/api/admin/catalog/hidden?${search.toString()}`, { auth: true },
+  ));
+}
+
+/** Ручной override видимости тайтла; null возвращает тайтл под правило. */
+export async function setHiddenCatalogOverride(
+  shikimoriId: number,
+  override: HiddenCatalogOverride | null,
+): Promise<HiddenCatalogActionResult> {
+  const data = await apiRequest<unknown>(
+    `/api/admin/catalog/hidden/${encodeURIComponent(String(shikimoriId))}`,
+    { method: 'POST', auth: true, body: { override } },
+  );
+  return normalizeHiddenCatalogAction(data);
 }

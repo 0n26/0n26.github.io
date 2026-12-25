@@ -24,7 +24,13 @@ Vite + Preact + TypeScript, Chakra UI 3 и Video.js React через `preact/com
   чистый путь; 401 авторизованного запроса чистит сессию; роли
   developer/admin/moderator/member, приглашения с ролью в body; клиент
   приглашений `invites.ts` ленивый, в главный чанк не входит), клиент админки `admin.ts` (матрица видимости разделов, нормализация ответов
-  overview/catalog/system/storage/people с optional-блоками: агрегаты
+  overview/catalog/system/storage/people с optional-блоками; скрытый каталог
+  18+ в разделе каталога только developer/admin: счётчики и правило жанр
+  Хентай/Hentai + рейтинг Rx из ответа backend, список скрытых по умолчанию,
+  поиск по всему каталогу для ручного скрытия, фильтр
+  все/скрытые/показанные/по правилу/вручную, override hide/show/null с
+  честным applied immediate/next_rebuild, ошибка загрузки — состояние с
+  повтором, а не пустой список; агрегаты
   social/economy/progress в overview, sessions только developer, отсутствующее
   поле — null «нет данных», а не фейковый 0; people несёт
   displayName/statusLine, invitesTotal/invitesTruncated и unavailableBlocks:

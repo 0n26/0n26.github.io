@@ -3,13 +3,16 @@ import { ApiError, saveSession, type Role } from '../src/app/api';
 import { createInvite } from '../src/app/invites';
 import {
   adminErrorMessage, adminHomePath, badgesFromCounts, canAccessAdminSection, canChangeRoles,
-  canManageInvites, canRebuildCatalog, fetchAdminCatalog, fetchAdminOverview,
-  fetchAdminPeople, fetchAdminSystem, filterPeople, inviteRolesFor, inviteStatus,
-  normalizeCatalog, normalizeCloudflare, normalizeCompleteness, normalizeInvite,
+  canManageHiddenCatalog, canManageInvites, canRebuildCatalog, fetchAdminCatalog,
+  fetchAdminOverview, fetchAdminPeople, fetchAdminSystem, fetchHiddenCatalog, filterPeople,
+  hiddenCatalogActions, hiddenCatalogStateLabel, hiddenCatalogTitle, inviteRolesFor,
+  inviteStatus, normalizeCatalog, normalizeCloudflare, normalizeCompleteness,
+  normalizeHiddenCatalog, normalizeHiddenCatalogAction, normalizeInvite,
   normalizeOverview, normalizePeople,
   normalizeRole, normalizeSystem, overviewHealth, overviewProblemBadges, personDisplayName,
-  rebuildCatalog, roleChangeBlockReason, roleLabel, systemProblemBadges, updatePersonRole,
-  visibleAdminSections,
+  rebuildCatalog, roleChangeBlockReason, roleLabel, setHiddenCatalogOverride,
+  systemProblemBadges, updatePersonRole, visibleAdminSections,
+  type HiddenCatalogItem,
 } from '../src/app/admin';
 import {
   adminBadges, publishAdminBadges, ADMIN_BADGES_TTL_MS,
@@ -856,5 +859,154 @@ describe('Cloudflare в админке', () => {
     expect(full?.summary?.accountWorkersRequests).toBe(150);
     expect(full?.workers[0].name).toBe('anhub-gateway');
     expect(full?.summary?.d1RowsRead).toBeNull();
+  });
+});
+
+describe('скрытый каталог 18+', () => {
+  const item = (patch: Partial<HiddenCatalogItem> = {}): HiddenCatalogItem => ({
+    shikimoriId: 1,
+    titles: { ru: 'Тайтл', en: null, original: null },
+    posterUrl: null, year: 2024, type: 'tv', genres: ['Хентай'],
+    rating: null, ageRating: 'rx', hidden: true, reason: 'genre', override: null,
+    ...patch,
+  });
+
+  it('доступ ровно у ролей админки каталога', () => {
+    expect(canManageHiddenCatalog('developer')).toBe(true);
+    expect(canManageHiddenCatalog('admin')).toBe(true);
+    expect(canManageHiddenCatalog('moderator')).toBe(false);
+    expect(canManageHiddenCatalog('member')).toBe(false);
+    expect(canManageHiddenCatalog('user')).toBe(false);
+    expect(canManageHiddenCatalog(undefined)).toBe(false);
+  });
+
+  it('нормализация страницы: счётчики, правило, optional-поля', () => {
+    const page = normalizeHiddenCatalog({
+      items: [
+        {
+          shikimoriId: 10, titles: { ru: 'Скрытый', en: 'Hidden', original: 'Orig' },
+          posterUrl: 'https://example.test/p.jpg', year: 2020, type: 'ova',
+          genres: ['Хентай', 42], rating: 7.5, ageRating: 'rx',
+          hidden: true, reason: 'genre', override: null,
+        },
+        { shikimoriId: '11', titles: {}, hidden: false, reason: 'manual_show', override: 'show' },
+        { titles: { ru: 'Без id' }, hidden: true },
+        'мусор',
+      ],
+      total: 57, page: 2, pageSize: 20,
+      counters: {
+        totalTitles: 24528, hidden: 57, byGenre: 40, byAgeRating: 30,
+        manualHide: 3, manualShow: 2,
+      },
+      rule: { genres: ['Хентай', 'Hentai'], ageRatings: ['rx'] },
+    });
+    expect(page.total).toBe(57);
+    expect(page.page).toBe(2);
+    expect(page.items).toHaveLength(2);
+    expect(page.items[0]).toMatchObject({
+      shikimoriId: 10, year: 2020, genres: ['Хентай'], rating: 7.5, reason: 'genre',
+    });
+    expect(page.items[1]).toMatchObject({
+      shikimoriId: 11, posterUrl: null, year: null, genres: [], override: 'show',
+    });
+    expect(page.counters).toEqual({
+      totalTitles: 24528, hidden: 57, byGenre: 40, byAgeRating: 30,
+      manualHide: 3, manualShow: 2,
+    });
+    expect(page.rule).toEqual({ genres: ['Хентай', 'Hentai'], ageRatings: ['rx'] });
+  });
+
+  it('отсутствующие счётчики и правило не превращаются в нули', () => {
+    const page = normalizeHiddenCatalog({ items: [] });
+    expect(page.counters.hidden).toBeNull();
+    expect(page.counters.totalTitles).toBeNull();
+    expect(page.rule).toEqual({ genres: [], ageRatings: [] });
+    expect(page.total).toBe(0);
+    expect(page.page).toBe(1);
+    const broken = normalizeHiddenCatalog({
+      items: [{ shikimoriId: 5, hidden: 'yes', reason: 'other', override: 'maybe' }],
+      counters: { hidden: 'много' },
+    });
+    expect(broken.items[0]).toMatchObject({ hidden: false, reason: null, override: null });
+    expect(broken.counters.hidden).toBeNull();
+  });
+
+  it('название и подпись состояния по причине', () => {
+    expect(hiddenCatalogTitle(item())).toBe('Тайтл');
+    expect(hiddenCatalogTitle(item({ titles: { ru: null, en: 'EN', original: 'O' } })))
+      .toBe('EN');
+    expect(hiddenCatalogTitle(item({ titles: { ru: null, en: null, original: null } })))
+      .toBe('Shikimori 1');
+    expect(hiddenCatalogStateLabel(item())).toBe('Скрыто по жанру');
+    expect(hiddenCatalogStateLabel(item({ reason: 'age_rating' })))
+      .toBe('Скрыто по рейтингу Rx');
+    expect(hiddenCatalogStateLabel(item({ reason: 'manual_hide', override: 'hide' })))
+      .toBe('Скрыто вручную');
+    expect(hiddenCatalogStateLabel(item({
+      hidden: false, reason: 'manual_show', override: 'show',
+    }))).toBe('Показано вручную вопреки правилу');
+    expect(hiddenCatalogStateLabel(item({ hidden: false, reason: null })))
+      .toBe('Показывается');
+  });
+
+  it('действия строки зависят от состояния и override', () => {
+    const labels = (row: HiddenCatalogItem) => hiddenCatalogActions(row).map((a) => a.label);
+    // Скрыт по правилу: только показать вручную.
+    expect(labels(item())).toEqual(['Показать']);
+    // Обычный показанный: только скрыть вручную.
+    expect(labels(item({ hidden: false, reason: null }))).toEqual(['Скрыть']);
+    // Скрыт вручную: показать или сбросить к правилу.
+    expect(labels(item({ reason: 'manual_hide', override: 'hide' })))
+      .toEqual(['Показать', 'Сбросить к правилу']);
+    // Показан вручную вопреки правилу: скрыть или сбросить.
+    expect(labels(item({ hidden: false, reason: 'manual_show', override: 'show' })))
+      .toEqual(['Скрыть', 'Сбросить к правилу']);
+    expect(hiddenCatalogActions(item({ reason: 'manual_hide', override: 'hide' })))
+      .toEqual([
+        { override: 'show', label: 'Показать' },
+        { override: null, label: 'Сбросить к правилу' },
+      ]);
+  });
+
+  it('GET списка шлёт q/page/pageSize/filter, POST override — body по контракту', async () => {
+    loginAs('admin');
+    fetchMock.mockResolvedValue(jsonResponse({
+      items: [], total: 0, page: 3, pageSize: 20,
+      counters: { totalTitles: 10, hidden: 1, byGenre: 1, byAgeRating: 0, manualHide: 0, manualShow: 0 },
+      rule: { genres: ['Хентай', 'Hentai'], ageRatings: ['rx'] },
+    }));
+    await fetchHiddenCatalog({ q: '  тайтл ', page: 3, pageSize: 20, filter: 'all' });
+    const [listUrl] = fetchMock.mock.calls[0];
+    expect(String(listUrl)).toContain('/api/admin/catalog/hidden?');
+    expect(String(listUrl)).toContain('page=3');
+    expect(String(listUrl)).toContain('pageSize=20');
+    expect(String(listUrl)).toContain('filter=all');
+    expect(decodeURIComponent(String(listUrl))).toContain('q=тайтл');
+
+    fetchMock.mockResolvedValue(jsonResponse({
+      ok: true, shikimoriId: 10, override: 'hide', hidden: true, applied: 'next_rebuild',
+    }));
+    await expect(setHiddenCatalogOverride(10, 'hide')).resolves.toEqual({
+      shikimoriId: 10, override: 'hide', hidden: true, applied: 'next_rebuild',
+    });
+    const [actionUrl, init] = fetchMock.mock.calls[1];
+    expect(String(actionUrl)).toContain('/api/admin/catalog/hidden/10');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body)).toEqual({ override: 'hide' });
+
+    fetchMock.mockResolvedValue(jsonResponse({
+      ok: true, shikimoriId: 10, override: null, hidden: false, applied: 'immediate',
+    }));
+    await expect(setHiddenCatalogOverride(10, null)).resolves.toMatchObject({
+      override: null, applied: 'immediate',
+    });
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({ override: null });
+  });
+
+  it('битый applied нормализуется в null, а не в обещание немедленности', () => {
+    expect(normalizeHiddenCatalogAction({ applied: 'soon' }).applied).toBeNull();
+    expect(normalizeHiddenCatalogAction(null)).toEqual({
+      shikimoriId: null, override: null, hidden: null, applied: null,
+    });
   });
 });
