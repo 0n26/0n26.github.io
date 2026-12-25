@@ -1,7 +1,7 @@
-// Разделы админки AnHub: обзор, каталог (+ хранилище), люди, система.
-// Очередь матчинга — AdminMatching.tsx, оболочка и матрица ролей —
-// AdminShell.tsx + app/admin.ts. Данные: /api/admin/overview|catalog|
-// people|system|storage.
+// Разделы админки AnHub: обзор, каталог (+ хранилище и скрытый каталог
+// 18+), люди, система. Очередь матчинга — AdminMatching.tsx, оболочка и
+// матрица ролей — AdminShell.tsx + app/admin.ts. Данные:
+// /api/admin/overview|catalog|catalog/hidden|people|system|storage.
 //
 // Плотный dashboard без hero: сразу рабочее пространство. Отсутствующее
 // поле backend (null) показывается прочерком и словами «нет данных»,
@@ -10,15 +10,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { ComponentChildren } from 'preact';
 import type { Role, User } from '../app/api';
 import {
-  ROLES, adminErrorMessage, canChangeRoles, canManageInvites, canRebuildCatalog,
+  HIDDEN_CATALOG_FILTERS,
+  ROLES, adminErrorMessage, canChangeRoles, canManageHiddenCatalog, canManageInvites,
+  canRebuildCatalog,
   fetchAdminCatalog, fetchAdminOverview, fetchAdminPeople, fetchAdminStorage,
-  fetchAdminSystem, fetchVoiceRegistry, normalizeRole, overviewHealth,
+  fetchAdminSystem, fetchHiddenCatalog, fetchVoiceRegistry, hiddenCatalogActions,
+  hiddenCatalogStateLabel, hiddenCatalogTitle, normalizeRole, overviewHealth,
   overviewProblemBadges,
-  personDisplayName, rebuildCatalog, roleLabel,
+  personDisplayName, rebuildCatalog, roleLabel, setHiddenCatalogOverride,
   systemProblemBadges, updatePersonRole,
   type AdminCatalog, type AdminCloudflare, type AdminOverview, type AdminPeople,
   type AdminPerson, type AdminStorage, type AdminSystem,
-  type AdminVoiceRegistryEntry, type Count,
+  type AdminVoiceRegistryEntry, type Count, type HiddenCatalogFilter,
+  type HiddenCatalogItem, type HiddenCatalogOverride, type HiddenCatalogPage,
 } from '../app/admin';
 import { publishAdminBadges } from '../app/admin-badges';
 import {
@@ -1905,6 +1909,269 @@ function StorageBlock() {
   );
 }
 
+const HIDDEN_PAGE_SIZE = 20;
+
+function hiddenRuleText(rule: HiddenCatalogPage['rule']): string {
+  const parts: string[] = [];
+  if (rule.genres.length > 0) parts.push(`жанр ${rule.genres.join(' / ')}`);
+  if (rule.ageRatings.length > 0) {
+    const ratings = rule.ageRatings.map((r) => (r.toLowerCase() === 'rx' ? 'Rx' : r));
+    parts.push(`возрастной рейтинг ${ratings.join(' / ')}`);
+  }
+  return parts.length > 0
+    ? `Правило скрытия: ${parts.join(', ')}. Ручное решение перекрывает правило.`
+    : 'Правило скрытия backend не отдал. Ручное решение перекрывает правило.';
+}
+
+function HiddenCatalogRow({ item, busy, onAction }: {
+  item: HiddenCatalogItem;
+  busy: boolean;
+  onAction: (item: HiddenCatalogItem, override: HiddenCatalogOverride | null) => void;
+}) {
+  const title = hiddenCatalogTitle(item);
+  const meta = [
+    item.year ? String(item.year) : null,
+    typeLabel(item.type),
+    item.ageRating ? `рейтинг ${item.ageRating.toLowerCase() === 'rx' ? 'Rx' : item.ageRating}` : null,
+    item.rating !== null ? `оценка ${item.rating.toLocaleString('ru-RU')}` : null,
+  ].filter(Boolean).join(' · ');
+  return (
+    <li className="admin-hidden-row" data-testid={`admin-hidden-row-${item.shikimoriId}`}>
+      {item.posterUrl ? (
+        <img className="admin-hidden-poster" src={item.posterUrl} alt=""
+          width={48} height={68} loading="lazy" referrerPolicy="no-referrer" />
+      ) : (
+        <span className="admin-hidden-poster admin-hidden-poster-empty" aria-hidden="true" />
+      )}
+      <div className="admin-hidden-main">
+        <p className="admin-hidden-title">{title}</p>
+        {meta ? <p className="hint">{meta}</p> : null}
+        {item.genres.length > 0 ? (
+          <p className="hint">{item.genres.join(', ')}</p>
+        ) : null}
+        <p className={`admin-hidden-state${item.hidden ? ' is-hidden' : ''}`}>
+          {hiddenCatalogStateLabel(item)}
+          {item.override ? ` · ручной override: ${item.override}` : ''}
+        </p>
+      </div>
+      <div className="admin-hidden-actions">
+        {hiddenCatalogActions(item).map((action) => (
+          <button key={action.label} type="button"
+            className="btn btn-ghost"
+            disabled={busy}
+            data-testid={`admin-hidden-${action.override ?? 'reset'}-${item.shikimoriId}`}
+            aria-label={`${action.label}: ${title}`}
+            onClick={() => onAction(item, action.override)}>
+            {busy ? 'Сохраняем…' : action.label}
+          </button>
+        ))}
+      </div>
+    </li>
+  );
+}
+
+/**
+ * Скрытый каталог 18+: счётчики, правило, список скрытых по умолчанию,
+ * поиск по всему каталогу для ручного скрытия и override на строку.
+ * Виден только ролям админки каталога; ошибка загрузки честно отличается
+ * от пустого списка и повторяется кнопкой.
+ */
+function HiddenCatalogBlock({ user }: { user: User }) {
+  const [data, setData] = useState<HiddenCatalogPage | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [loading, setLoading] = useState(true);
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<HiddenCatalogFilter>('hidden');
+  const [page, setPage] = useState(1);
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const requestRef = useRef(0);
+
+  const load = useCallback(async (
+    nextPage: number, nextQuery: string, nextFilter: HiddenCatalogFilter,
+  ) => {
+    const request = ++requestRef.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const result = await fetchHiddenCatalog({
+        q: nextQuery, page: nextPage, pageSize: HIDDEN_PAGE_SIZE, filter: nextFilter,
+      });
+      if (requestRef.current !== request) return;
+      // Страница уехала за конец после действия или фильтра: возвращаемся
+      // на последнюю существующую, а не показываем пустоту.
+      const lastPage = Math.max(1, Math.ceil(result.total / HIDDEN_PAGE_SIZE));
+      if (result.total > 0 && nextPage > lastPage) {
+        setPage(lastPage);
+        return;
+      }
+      setData(result);
+    } catch (e) {
+      if (requestRef.current === request) setError(e);
+    } finally {
+      if (requestRef.current === request) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () => { void load(page, query, filter); }, query ? 300 : 0,
+    );
+    return () => window.clearTimeout(timer);
+  }, [load, page, query, filter]);
+
+  const reload = useCallback(
+    () => load(page, query, filter), [load, page, query, filter],
+  );
+
+  if (!canManageHiddenCatalog(user.role)) return null;
+
+  const applyOverride = async (
+    item: HiddenCatalogItem, override: HiddenCatalogOverride | null,
+  ) => {
+    setBusyId(item.shikimoriId);
+    setNotice(null);
+    setActionError(null);
+    try {
+      const result = await setHiddenCatalogOverride(item.shikimoriId, override);
+      const title = hiddenCatalogTitle(item);
+      const what = override === 'hide'
+        ? `«${title}» скрыт вручную.`
+        : override === 'show'
+          ? `«${title}» показан вручную.`
+          : `«${title}» возвращён под правило скрытия.`;
+      const when = result.applied === 'next_rebuild'
+        ? ' Применится при следующей пересборке каталога.'
+        : result.applied === 'immediate'
+          ? ' Применено сразу.'
+          : '';
+      setNotice(what + when);
+      await reload();
+    } catch (e) {
+      setActionError(adminErrorMessage(e));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const counters = data?.counters;
+  const totalPages = data ? Math.max(1, Math.ceil(data.total / HIDDEN_PAGE_SIZE)) : 1;
+  const from = data && data.items.length ? (page - 1) * HIDDEN_PAGE_SIZE + 1 : 0;
+  const to = data ? (page - 1) * HIDDEN_PAGE_SIZE + data.items.length : 0;
+
+  return (
+    <Block title="Скрытый каталог 18+" testId="admin-hidden-catalog" wide
+      hint="Тайтлы, которые участники не видят в каталоге, и ручные решения поверх правила.">
+      {notice ? (
+        <p className="alert admin-notice" role="status" data-testid="admin-hidden-notice">
+          {notice}
+        </p>
+      ) : null}
+      {actionError ? <p className="alert" role="alert">{actionError}</p> : null}
+      {error && data ? (
+        <p className="alert" role="alert">
+          Не удалось обновить список: {adminErrorMessage(error)} Показаны прежние данные.{' '}
+          <button type="button" className="btn btn-ghost" onClick={() => void reload()}>
+            Повторить
+          </button>
+        </p>
+      ) : null}
+
+      {error && !data ? (
+        <div data-testid="admin-hidden-error">
+          <ErrorState error={error} returnTo="/admin/catalog"
+            onRetry={() => void reload()} />
+        </div>
+      ) : !data ? (
+        <Loading what="скрытый каталог" />
+      ) : (
+        <>
+          <div className="analytics-stats">
+            <Stat label="Всего тайтлов" value={formatCount(counters?.totalTitles)} />
+            <Stat label="Скрыто" value={formatCount(counters?.hidden)} />
+            <Stat label="По жанру" value={formatCount(counters?.byGenre)} />
+            <Stat label="По рейтингу Rx" value={formatCount(counters?.byAgeRating)} />
+            <Stat label="Скрыто вручную" value={formatCount(counters?.manualHide)} />
+            <Stat label="Показано вручную" value={formatCount(counters?.manualShow)} />
+          </div>
+          <p className="hint" data-testid="admin-hidden-rule">{hiddenRuleText(data.rule)}</p>
+
+          <div className="toolbar admin-hidden-toolbar">
+            <label className="field grow">
+              <span className="field-label">Поиск по названию</span>
+              <input className="input" type="search" value={query}
+                placeholder="Название тайтла, включая обычные"
+                data-testid="admin-hidden-search"
+                onInput={(e) => {
+                  const value = (e.target as HTMLInputElement).value;
+                  setQuery(value);
+                  setPage(1);
+                  // Поиск ищет и обычные тайтлы для ручного скрытия:
+                  // из списка скрытых по умолчанию переходим на все.
+                  if (value.trim() && filter === 'hidden') setFilter('all');
+                }} />
+            </label>
+            <label className="field">
+              <span className="field-label">Фильтр</span>
+              <select className="input admin-native-select" value={filter}
+                data-testid="admin-hidden-filter"
+                onChange={(e) => {
+                  setFilter((e.target as HTMLSelectElement).value as HiddenCatalogFilter);
+                  setPage(1);
+                }}>
+                {HIDDEN_CATALOG_FILTERS.map((option) => (
+                  <option key={option.id} value={option.id}>{option.label}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <p className="admin-shown" role="status">
+            {loading
+              ? 'Загружаем…'
+              : data.total === 0
+                ? 'Ничего не нашлось по этому поиску и фильтру.'
+                : `Показано ${from}–${to} из ${formatCount(data.total)}`}
+          </p>
+
+          {data.items.length === 0 ? (
+            <p className="muted" role="status" data-testid="admin-hidden-empty">
+              {query.trim() || filter !== 'hidden'
+                ? 'По этому поиску и фильтру тайтлов нет. Измените запрос или фильтр.'
+                : 'Скрытых тайтлов нет: правило сейчас ничего не скрывает.'}
+            </p>
+          ) : (
+            <ul className="admin-hidden-list">
+              {data.items.map((item) => (
+                <HiddenCatalogRow key={item.shikimoriId} item={item}
+                  busy={busyId === item.shikimoriId}
+                  onAction={(row, override) => void applyOverride(row, override)} />
+              ))}
+            </ul>
+          )}
+
+          <nav className="admin-pagination" aria-label="Страницы скрытого каталога">
+            <button type="button" className="btn btn-ghost"
+              disabled={page <= 1 || loading}
+              data-testid="admin-hidden-prev"
+              onClick={() => setPage(Math.max(1, page - 1))}>
+              Назад
+            </button>
+            <span className="muted small">Страница {page} из {totalPages}</span>
+            <button type="button" className="btn btn-ghost"
+              disabled={page >= totalPages || loading}
+              data-testid="admin-hidden-next"
+              onClick={() => setPage(page + 1)}>
+              Вперёд
+            </button>
+          </nav>
+        </>
+      )}
+    </Block>
+  );
+}
+
 function CatalogContent({ user }: { user: User }) {
   const { data, error, loading, reload } = useLoader<AdminCatalog>(fetchAdminCatalog);
   const [confirmRebuild, setConfirmRebuild] = useState(false);
@@ -2003,6 +2270,8 @@ function CatalogContent({ user }: { user: User }) {
           <Boundaries unavailableBlocks={data.unavailableBlocks} gaps={data.gaps} />
         </div>
       )}
+
+      <HiddenCatalogBlock user={user} />
 
       <AppDialog
         open={confirmRebuild}
