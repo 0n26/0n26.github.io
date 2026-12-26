@@ -14,7 +14,7 @@ import {
 } from '../app/schedule';
 import { ErrorState, LoginRequired, isUnauthorized } from '../ui/States';
 import { onDataWake } from '../app/data-events';
-import { Poster, useTruncatedTitle } from '../ui/TitleCard';
+import { AnimePosterCard } from '../ui/TitleCard';
 
 // Приоритет загрузки только у первых постеров: остальные ленивые и не
 // спорят за сеть с тем, что видно сразу.
@@ -28,41 +28,21 @@ function ScheduleCard({ item, now, upcomingId, priority }: {
   const timing = episodeTimingLabel(item, now, upcomingId);
   const isNext = item.shikimoriId === upcomingId;
   const isPast = timing === 'вышла';
-  const { nameRef, showFullTitle, measureName, dismissName } = useTruncatedTitle();
   return (
-    <a
-      className={`schedule-row${isNext ? ' is-next' : ''}${isPast ? ' is-past' : ''}`}
-      href={animePath(item.shikimoriId)}
-      onMouseEnter={measureName}
-      onFocus={measureName}
-      onKeyDown={dismissName}
-    >
-      <span className="schedule-poster">
-        <Poster url={item.posterUrl} name={name} priority={priority} decorative />
+    <article className={`schedule-card${isNext ? ' is-next' : ''}${isPast ? ' is-past' : ''}`}>
+      <AnimePosterCard
+        href={animePath(item.shikimoriId)}
+        name={name}
+        posterUrl={item.posterUrl}
+        episodes={nextEpisodeLabel(item)}
+        priority={priority}
+      />
+      <span className="schedule-meta">
+        <time dateTime={item.nextEpisodeAt}>{formatScheduleTime(at)}</time>
+        {' · '}{nextEpisodeLabel(item)}
       </span>
-      <span className="schedule-main">
-        <span
-          className={`schedule-name-wrap${showFullTitle ? ' is-truncated' : ''}`}
-          data-full-title={showFullTitle ? name : undefined}
-        >
-          <span ref={nameRef} className="schedule-name">{name}</span>
-        </span>
-        <span className="schedule-meta">
-          <time dateTime={item.nextEpisodeAt}>{formatScheduleTime(at)}</time>
-          {' · '}{nextEpisodeLabel(item)}
-          {item.voices && item.voices.length > 0 ? (
-            <>
-              {' · '}
-              <span aria-label={`Озвучки: ${item.voices.map((v) => v.name).join(', ')}`}>
-                {item.voices[0].name}
-                {item.voices.length > 1 ? ` +${item.voices.length - 1}` : ''}
-              </span>
-            </>
-          ) : null}
-        </span>
-        <span className="schedule-timing">{timing}</span>
-      </span>
-    </a>
+      <span className="schedule-timing">{timing}</span>
+    </article>
   );
 }
 
@@ -107,13 +87,10 @@ function ScheduleSkeleton({ now }: { now: Date }) {
             <ul className="schedule-list">
               {[0, 1, 2].map((slot) => (
                 <li key={slot} className="schedule-item">
-                  <span className="schedule-row schedule-skeleton-card">
-                    <span className="schedule-poster schedule-skeleton-block" />
-                    <span className="schedule-main">
-                      <span className="schedule-skeleton-line is-name" />
-                      <span className="schedule-skeleton-line is-meta" />
-                      <span className="schedule-skeleton-line is-timing" />
-                    </span>
+                  <span className="schedule-card schedule-skeleton-card">
+                    <span className="schedule-skeleton-poster schedule-skeleton-block" />
+                    <span className="schedule-skeleton-line is-meta" />
+                    <span className="schedule-skeleton-line is-timing" />
                   </span>
                 </li>
               ))}

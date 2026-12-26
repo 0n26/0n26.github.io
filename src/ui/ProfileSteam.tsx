@@ -9,7 +9,7 @@ import { fetchCatalog, titleName, type CanonicalTitle } from '../app/catalog';
 import { animePath, memberPath } from '../app/router';
 import {
   SHOWCASE_LABELS, SHOWCASE_TYPES, displayNameOf,
-  favoriteTitleIds, favoriteTitlesConfig, formatMemberSince, formatMeanScore,
+  episodesLabel, favoriteTitleIds, favoriteTitlesConfig, formatMemberSince, formatMeanScore,
   formatSocialDate, formatTenure, levelDecade, listStatusLabel,
   nextShowcaseSlotLevel, saveShowcases, showcaseLabel,
   socialErrorMessage,
@@ -26,7 +26,7 @@ import { AppSelect } from './overlays/Select';
 import {
   ActivityList, ClosedSection, MemberAvatar, RoleBadge,
 } from './Social';
-import { Poster } from './TitleCard';
+import { AnimePosterCard, Poster } from './TitleCard';
 
 // --- шапка профиля ---
 
@@ -547,15 +547,17 @@ function ShowcaseBody({ showcase, data, owner, onEdit }: {
               : null;
             return (
               <li key={ref.id}>
-                <a className="steam-favorite" href={animePath(ref.id)}>
-                  <span className="steam-favorite-poster">
-                    <Poster url={ref.posterUrl} name={ref.name} />
-                  </span>
-                  <span className="steam-favorite-name">{ref.name}</span>
+                <span className="steam-favorite">
+                  <AnimePosterCard
+                    href={animePath(ref.id)}
+                    name={ref.name}
+                    posterUrl={ref.posterUrl}
+                    episodes={entry && entry.episodes > 0 ? episodesLabel(entry.episodes) : null}
+                  />
                   {meta ? (
                     <span className="muted small steam-favorite-meta steam-numeric">{meta}</span>
                   ) : null}
-                </a>
+                </span>
               </li>
             );
           })}

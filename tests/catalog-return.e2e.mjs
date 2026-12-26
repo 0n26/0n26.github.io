@@ -124,12 +124,12 @@ try {
     null, { timeout: 10000 },
   );
   check('first page shown', (await cardCount()) === 60, await shownText());
-  const catalogText = await page.locator('[data-testid="catalog-grid"]').innerText();
-  check('catalog cards hide internal dub variants',
-    !/AniLibria|Kodik|CDNVideoHub/.test(catalogText));
-  check('catalog cards keep ordinary studios, including .TV',
-    catalogText.includes('Студийная') && catalogText.includes('Любительская')
-    && catalogText.includes('AniDUB') && catalogText.includes('LostFilm.TV'));
+  const catalogText = await page.locator('[data-testid="catalog-grid"]').textContent();
+  check('catalog cards show only title rating episodes in overlay',
+    catalogText.includes('Тайтл 1') && catalogText.includes('★ 8.00')
+    && catalogText.includes('12 серий'));
+  check('catalog cards hide dubs and internal names',
+    !/AniLibria|Kodik|CDNVideoHub|Студийная|Любительская|AniDUB|LostFilm/.test(catalogText));
   await page.getByTestId('catalog-more').click();
   await page.waitForFunction(
     () => document.querySelector('[data-testid="catalog-shown"]')?.textContent?.includes('120 из 150'),
