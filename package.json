@@ -33,5 +33,5 @@
     "build:cloudflare": "npm run build && rm -rf .cloudflare-dist && cp -r dist .cloudflare-dist && rm .cloudflare-dist/404.html"
   },
   "type": "module",
-  "version": "0.7.0"
+  "version": "2.41.0"
 }
