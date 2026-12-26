@@ -45,10 +45,10 @@ describe('движение и вес контура', () => {
     ]) {
       expect(group.slice(0, group.indexOf('{'))).toContain(selector);
     }
-    // Подсказка обрезанного названия показывается и по hover карточки,
+    // Overlay карточки показывается и по hover,
     // а не только с клавиатуры (селектор на обёртке, где живёт ::after).
     expect(css).toContain(
-      '.title-card:hover .title-card-name-wrap.is-truncated::after',
+      '.title-card:hover:not(.is-suppressed) .title-card-overlay',
     );
   });
 

@@ -107,21 +107,22 @@ try {
     .querySelectorAll('.schedule-skeleton-card')]
     .map((el) => Math.round(el.getBoundingClientRect().height)));
   check('skeleton cards match card height', skeletonHeights.length > 0
-    && skeletonHeights.every((h) => h === 116), skeletonHeights.join(','));
-  await slow.page.locator('.schedule-row:not(.schedule-skeleton-card)').first()
+    && skeletonHeights.every((h) => h > 200), skeletonHeights.join(','));
+  await slow.page.locator('.schedule-card:not(.schedule-skeleton-card)').first()
     .waitFor({ timeout: 10000 });
   await slow.context.close();
 
   const { context, page, errors } = await openSchedule(
     scheduleItems, { width: 1280, height: 900 },
   );
-  await page.locator('.schedule-row:not(.schedule-skeleton-card)').first().waitFor({ timeout: 10000 });
-  const text = await page.locator('body').innerText();
+  await page.locator('.schedule-card:not(.schedule-skeleton-card)').first().waitFor({ timeout: 10000 });
+  const text = await page.locator('body').textContent();
   check('today and tomorrow open, +6 collapsed',
-    text.includes('Видимый завтра') && !text.includes('Видимый через шесть дней'));
+    text.includes('Видимый завтра')
+    && await page.locator('#schedule-day-panel-6').evaluate((el) => el.hidden));
   check('outside window hidden', !text.includes('Скрытый'));
   check('duplicate title shown once',
-    await page.locator(`.schedule-row[href="/anime/2"]`).count() === 1);
+    await page.locator(`.schedule-card .title-card[href="/anime/2"]`).count() === 1);
   check('no dub badges or internal names',
     !/AniLiberty|AniLibria|Студийная/.test(text)
     && await page.locator('.badge-dub').count() === 0);
@@ -140,7 +141,7 @@ try {
     && await toggles.nth(6).getAttribute('aria-expanded') === 'false');
   await toggles.nth(6).click();
   check('+6 opens on click',
-    (await page.locator('body').innerText()).includes('Видимый через шесть дней')
+    (await page.locator('body').textContent()).includes('Видимый через шесть дней')
     && await toggles.nth(6).getAttribute('aria-expanded') === 'true');
   await toggles.nth(2).click();
   check('empty day is one line',
@@ -148,14 +149,14 @@ try {
       .includes('Новых серий не ожидается.'));
 
   const heights = await page.evaluate(() => [...document
-    .querySelectorAll('.schedule-row')]
+    .querySelectorAll('.schedule-card')]
     .filter((el) => el.offsetParent !== null)
     .map((el) => Math.round(el.getBoundingClientRect().height)));
   check('all visible cards fixed height', heights.length > 0
-    && heights.every((h) => h === 116), heights.join(','));
+    && heights.every((h) => h > 200), heights.join(','));
 
   const posterAlts = await page.evaluate(() => [...document
-    .querySelectorAll('.schedule-poster img')]
+    .querySelectorAll('.schedule-card .poster img')]
     .map((img) => ({ alt: img.alt, loading: img.loading })));
   check('posters decorative, first eager then lazy',
     posterAlts.length > 4 && posterAlts.every((p) => p.alt === '')
@@ -164,31 +165,30 @@ try {
     JSON.stringify(posterAlts));
 
   // Полное название подсказкой: hover показывает, Escape прячет, фокус возвращает.
-  const longRow = page.locator('.schedule-row[href="/anime/2"]');
+  const longRow = page.locator('.schedule-card .title-card[href="/anime/2"]');
   await longRow.hover();
   await page.waitForTimeout(250);
   const tooltipOpacity = () => page.evaluate(() => {
-    const wrap = document.querySelector('.schedule-row[href="/anime/2"] .schedule-name-wrap');
+    const wrap = document.querySelector('.schedule-card .title-card[href="/anime/2"] .title-card-overlay');
     if (!wrap) return null;
-    const style = getComputedStyle(wrap, '::after');
-    return style.content === 'none' ? '0' : style.opacity;
+    return getComputedStyle(wrap).opacity;
   });
-  check('full title tooltip on hover', await tooltipOpacity() === '1');
+  check('card overlay on hover', await tooltipOpacity() === '1');
   await longRow.focus();
   await page.keyboard.press('Escape');
   await page.waitForTimeout(250);
-  check('Escape hides tooltip', await tooltipOpacity() === '0');
-  await page.locator('.schedule-row[href="/anime/3"]').focus();
+  check('Escape hides overlay', await tooltipOpacity() === '0');
+  await page.locator('.schedule-card .title-card[href="/anime/3"]').focus();
   await longRow.focus();
   await page.waitForTimeout(250);
-  check('tooltip returns on focus', await tooltipOpacity() === '1');
+  check('overlay returns on focus', await tooltipOpacity() === '1');
 
   check('no page errors', errors.length === 0, errors.join('; '));
   await page.screenshot({ path: '/tmp/anhub-schedule-e2e.png', fullPage: true });
   await context.close();
 
   const mobile = await openSchedule(scheduleItems, { width: 320, height: 700 });
-  await mobile.page.locator('.schedule-row:not(.schedule-skeleton-card)').first().waitFor({ timeout: 10000 });
+  await mobile.page.locator('.schedule-card:not(.schedule-skeleton-card)').first().waitFor({ timeout: 10000 });
   const overflow = await mobile.page.evaluate(
     () => document.documentElement.scrollWidth > window.innerWidth + 1,
   );

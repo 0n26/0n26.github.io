@@ -1,9 +1,7 @@
 import { memo } from 'preact/compat';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import {
-  cardEpisodesLabel, cardVoices, loadVoiceDictionary, statusLabel,
-  subscribeVoiceDictionary, titleAltName, titleName, typeLabel,
-  visibleRating, voiceDictionarySnapshot, type CanonicalTitle,
+  cardEpisodesLabel, titleName, visibleRating, type CanonicalTitle,
 } from '../app/catalog';
 import { animePath } from '../app/router';
 
@@ -62,73 +60,105 @@ export function useTruncatedTitle() {
   return { nameRef, showFullTitle: truncated && !dismissed, measureName, dismissName };
 }
 
-/** Карточка канонического тайтла: постер, названия, год/тип/рейтинг, озвучки. Источники не показываются. Memo: подгрузка и смена фильтров не перерендеривают уже показанные карточки того же снимка. Высота карточек в ряду равна: название, альтернативное имя, мета и бейджи резервируют свои строки в CSS. */
-export const TitleCard = memo(function TitleCard({ title, priority = false }: { title: CanonicalTitle; priority?: boolean }) {
-  const name = titleName(title.titles);
-  const alt = titleAltName(title.titles);
-  const meta = [
-    title.year ? String(title.year) : null,
-    typeLabel(title.type),
-    statusLabel(title.status),
-  ].filter(Boolean).join(' · ');
-  // Материализованный агрегат плеера по реестру озвучек; словарь
-  // подгружается один раз, до него — родные студии релизов тем же
-  // агрегатом. Источники и провайдеры скрыты.
-  const [, setDictionaryVersion] = useState(0);
+const REVEAL_EVENT = 'anhub:anime-card-reveal';
+let cardSequence = 0;
+
+/**
+ * Единая карточка аниме (grill 2026-12-26): в покое только постер.
+ * Hover мышью и клавиатурный фокус затемняют постер и показывают
+ * минимум: название, рейтинг и серии. На touch первый тап показывает
+ * информацию, второй открывает тайтл; открытие одной карточки прячет
+ * информацию у остальных. Название, рейтинг и серии всегда в
+ * aria-label ссылки, поэтому скринридеру hover не нужен. Контекст
+ * места использования (время расписания, причина рекомендации,
+ * прогресс профиля) живёт снаружи карточки.
+ */
+export function AnimePosterCard({
+  href, name, posterUrl, rating = null, episodes = null,
+  priority = false, className = '',
+}: {
+  href: string;
+  name: string;
+  posterUrl: string | null;
+  rating?: number | null;
+  episodes?: string | null;
+  priority?: boolean;
+  className?: string;
+}) {
+  const [revealed, setRevealed] = useState(false);
+  const [suppressed, setSuppressed] = useState(false);
+  const pointerType = useRef<string>('mouse');
+  const uid = useRef(++cardSequence);
   useEffect(() => {
-    if (!title.voiceKeys?.length || voiceDictionarySnapshot()) return undefined;
-    const unsubscribe = subscribeVoiceDictionary(
-      () => setDictionaryVersion((version) => version + 1),
-    );
-    void loadVoiceDictionary();
-    return unsubscribe;
-  }, [title.voiceKeys]);
-  const dubs = cardVoices(title, voiceDictionarySnapshot());
-  const rating = visibleRating(title.rating);
-  // Серии первым бейджем: дубли одного названия различимы по году, типу
-  // и сериям без открытия, озвучки не вытесняют эту подпись за край.
-  const episodes = cardEpisodesLabel(title);
-  const { nameRef, showFullTitle, measureName, dismissName } = useTruncatedTitle();
+    const onReveal = (event: Event) => {
+      if ((event as CustomEvent<number>).detail !== uid.current) {
+        setRevealed(false);
+      }
+    };
+    window.addEventListener(REVEAL_EVENT, onReveal);
+    return () => window.removeEventListener(REVEAL_EVENT, onReveal);
+  }, []);
+  const ariaLabel = [
+    name,
+    rating !== null ? `рейтинг ${rating.toFixed(2)}` : null,
+    episodes,
+  ].filter(Boolean).join(', ');
   return (
     <a
-      className="title-card"
-      href={animePath(title.shikimoriId)}
-      onMouseEnter={measureName}
-      onFocus={measureName}
-      onKeyDown={dismissName}
+      className={`title-card${revealed ? ' is-revealed' : ''}${suppressed ? ' is-suppressed' : ''}${className ? ` ${className}` : ''}`}
+      href={href}
+      aria-label={ariaLabel}
+      data-testid="anime-poster-card"
+      onPointerDown={(event) => { pointerType.current = event.pointerType; }}
+      onClick={(event) => {
+        // Клавиатура (detail 0) и мышь открывают сразу. Touch и pen:
+        // первый тап только показывает информацию.
+        if (event.detail === 0 || pointerType.current === 'mouse') return;
+        if (!revealed) {
+          event.preventDefault();
+          setSuppressed(false);
+          setRevealed(true);
+          window.dispatchEvent(new CustomEvent(REVEAL_EVENT, { detail: uid.current }));
+        }
+      }}
+      onMouseLeave={() => { setRevealed(false); setSuppressed(false); }}
+      onBlur={() => { setRevealed(false); setSuppressed(false); }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          setRevealed(false);
+          setSuppressed(true);
+        }
+      }}
     >
       <span className="poster">
-        <Poster url={title.posterUrl} name={name} priority={priority} />
-        {rating !== null ? (
-          <span className="rating-badge" aria-label={`Рейтинг ${rating.toFixed(2)}`}>
-            ★ {rating.toFixed(2)}
-          </span>
-        ) : null}
-      </span>
-      <span
-        className={`title-card-name-wrap${showFullTitle ? ' is-truncated' : ''}`}
-        data-full-title={showFullTitle ? name : undefined}
-      >
-        <span ref={nameRef} className="title-card-name">{name}</span>
-      </span>
-      <span className="title-card-alt" title={alt ?? undefined}>{alt}</span>
-      <span className="title-card-meta" title={meta || undefined}>{meta}</span>
-      <span className="badge-row">
-        {episodes ? (
-          <span className="badge badge-episodes" data-testid="title-card-episodes">
-            {episodes}
-          </span>
-        ) : null}
-        {dubs.slice(0, 1).map((dub) => (
-          <span key={dub.id} className="badge badge-dub"
-            aria-label={`Озвучки: ${dubs.map((v) => v.name).join(', ')}`}>
-            {dub.name}
-          </span>
-        ))}
-        {dubs.length > 1 ? (
-          <span className="badge badge-dub" aria-hidden="true">+{dubs.length - 1}</span>
-        ) : null}
+        <Poster url={posterUrl} name={name} priority={priority} decorative />
+        <span className="title-card-overlay" aria-hidden="true">
+          <span className="title-card-name">{name}</span>
+          {rating !== null || episodes ? (
+            <span className="title-card-meta">
+              {rating !== null ? (
+                <span className="title-card-rating">★ {rating.toFixed(2)}</span>
+              ) : null}
+              {rating !== null && episodes ? <span> · </span> : null}
+              {episodes ? <span data-testid="title-card-episodes">{episodes}</span> : null}
+            </span>
+          ) : null}
+        </span>
       </span>
     </a>
+  );
+}
+
+/** Карточка канонического тайтла каталога и рекомендаций. Memo: подгрузка и смена фильтров не перерендеривают уже показанные карточки того же снимка. */
+export const TitleCard = memo(function TitleCard({ title, priority = false }: { title: CanonicalTitle; priority?: boolean }) {
+  return (
+    <AnimePosterCard
+      href={animePath(title.shikimoriId)}
+      name={titleName(title.titles)}
+      posterUrl={title.posterUrl}
+      rating={visibleRating(title.rating)}
+      episodes={cardEpisodesLabel(title)}
+      priority={priority}
+    />
   );
 });
