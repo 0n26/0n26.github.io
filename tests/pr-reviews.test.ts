@@ -9,7 +9,7 @@ describe('check-pr-reviews gate', () => {
       { isResolved: true, isOutdated: false },
       { isResolved: false, isOutdated: true },
     ];
-    expect(unresolvedThreads(threads)).toHaveLength(1);
+    expect(unresolvedThreads(threads)).toHaveLength(2);
   });
   it('codex review counts only for the current head', () => {
     const reviews = [{ author: { login: 'chatgpt-codex-connector' }, commit: { oid: 'abc' } }];

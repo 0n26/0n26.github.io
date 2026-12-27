@@ -16,7 +16,8 @@
 import { execFileSync } from 'node:child_process';
 
 export function unresolvedThreads(threads) {
-  return threads.filter((t) => !t.isResolved && !t.isOutdated);
+  // outdated не снимает замечание: push мог изменить строку, не исправив суть
+  return threads.filter((t) => !t.isResolved);
 }
 export function codexReviewedHead(reviews, headSha) {
   return reviews.some(
