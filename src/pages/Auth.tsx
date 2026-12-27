@@ -8,6 +8,11 @@ import {
   handleShikimoriCallback, normalizeInviteCode, startDiscord, validateReturnTo,
 } from '../app/api';
 import { navigate } from '../app/router';
+import {
+  fetchTelegramConfig, loginWithTelegram, telegramErrorMessage,
+  type TelegramConfig, type TelegramWidgetUser,
+} from '../app/telegram';
+import { TelegramLoginWidget } from '../ui/TelegramLoginWidget';
 
 function queryReturnTo(): string {
   return validateReturnTo(new URLSearchParams(window.location.search).get('returnTo'));
@@ -43,8 +48,31 @@ function AlreadySignedIn({ username, returnTo }: { username: string; returnTo: s
 export function LoginPage() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [telegram, setTelegram] = useState<TelegramConfig | null>(null);
   const session = getSession();
   const returnTo = queryReturnTo();
+
+  useEffect(() => {
+    if (session) return;
+    let cancelled = false;
+    fetchTelegramConfig()
+      .then((config) => { if (!cancelled) setTelegram(config); })
+      .catch(() => { if (!cancelled) setTelegram({ configured: false, botUsername: null }); });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const loginTelegram = async (user: TelegramWidgetUser) => {
+    setBusy(true);
+    setError('');
+    try {
+      const { returnTo: target } = await loginWithTelegram(user, returnTo);
+      navigate(target, { replace: true });
+    } catch (e) {
+      setError(telegramErrorMessage(e));
+      setBusy(false);
+    }
+  };
 
   const login = async () => {
     setBusy(true);
@@ -63,8 +91,8 @@ export function LoginPage() {
       <div className="auth-card">
         <h1 className="display-title">AnHub</h1>
         <p className="muted">
-          Закрытый каталог аниме для своих. Вход — через Discord, регистрация —
-          только по одноразовому приглашению от участника.
+          Закрытый каталог аниме для своих. Вход — через Discord или привязанный
+          Telegram, регистрация — только по одноразовому приглашению от участника.
         </p>
         {session ? (
           <AlreadySignedIn username={session.user.username} returnTo={returnTo} />
@@ -72,8 +100,21 @@ export function LoginPage() {
           <>
             <button type="button" className="btn btn-primary btn-wide" data-testid="discord-login"
               disabled={busy} onClick={login}>
-              {busy ? 'Переходим в Discord…' : 'Войти через Discord'}
+              {busy ? 'Проверяем вход…' : 'Войти через Discord'}
             </button>
+            {telegram?.configured && telegram.botUsername ? (
+              <div className="telegram-login">
+                <p className="muted small">
+                  Telegram работает только для уже привязанного аккаунта:
+                  привязать его можно в профиле после входа через Discord.
+                </p>
+                <TelegramLoginWidget
+                  botUsername={telegram.botUsername}
+                  disabled={busy}
+                  onAuth={(user) => void loginTelegram(user)}
+                />
+              </div>
+            ) : null}
             <ErrorAlert message={error} />
             <p className="muted small auth-switch">
               Нет аккаунта?{' '}
