@@ -31,7 +31,7 @@ try {
       const cors = { 'access-control-allow-origin': BASE, 'access-control-allow-headers': 'authorization, content-type', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
       if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
       const p = new URL(route.request().url()).pathname;
-      const body = p === '/api/me' ? { user } : p === '/api/economy/me' ? { balance: 395 } : { ok: true, items: [], total: 0 };
+      const body = p === '/api/me' ? { user } : p === '/api/economy/me' ? { balance: 395 } : p === '/api/roadmap' ? { generatedAt: new Date().toISOString(), source: 'github-mirror', stale: false, versions: { production: { version: '2.41.1', builtAt: null }, beta: { version: '2.41.1', builtAt: null } }, issues: [{ linear: null, github: 1280, state: 'open', updatedAt: null }] } : { ok: true, items: [], total: 0 };
       return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify(body) });
     });
     const page = await ctx.newPage();

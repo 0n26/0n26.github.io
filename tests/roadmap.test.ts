@@ -77,6 +77,7 @@ describe('roadmap: живые статусы трекера', () => {
   it('fallback и отсутствие данных не затирают снимок', () => {
     expect(mergeRoadmapLive(ROADMAP, null)).toBe(ROADMAP);
     expect(mergeRoadmapLive(ROADMAP, { ...live([]), source: 'fallback' })).toBe(ROADMAP);
+    expect(mergeRoadmapLive(ROADMAP, { ok: true } as never)).toBe(ROADMAP);
   });
   it('открытое зеркало не затирает beta снимка', () => {
     const merged = mergeRoadmapLive(ROADMAP, live([
