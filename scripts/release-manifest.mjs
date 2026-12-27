@@ -195,8 +195,9 @@ export function injectBuildCsp(html) {
   const hashes = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
     .filter((match) => !/\bsrc\s*=/i.test(match[1]))
     .map((match) => `'sha256-${createHash('sha256').update(match[2]).digest('base64')}'`);
-  // Telegram Login Widget: скрипт telegram.org и его oauth-iframe.
-  const policy = `script-src 'self' 'wasm-unsafe-eval' https://telegram.org ${hashes.join(' ')}; frame-src https://oauth.telegram.org; worker-src 'self' blob:; object-src 'none'; base-uri 'self'`;
+  // Telegram Login Widget: только oauth-iframe. Официальный loader
+  // telegram.org требует unsafe-eval и в origin сайта не выполняется.
+  const policy = `script-src 'self' 'wasm-unsafe-eval' ${hashes.join(' ')}; frame-src https://oauth.telegram.org; worker-src 'self' blob:; object-src 'none'; base-uri 'self'`;
   return html.replace(/<head>/i, `<head>\n    <meta http-equiv="Content-Security-Policy" content="${policy}">`);
 }
 

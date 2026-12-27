@@ -33,6 +33,79 @@ export interface TelegramStatus extends TelegramConfig {
   telegram: TelegramAccount | null;
 }
 
+export const TELEGRAM_WIDGET_ORIGIN = 'https://oauth.telegram.org';
+
+export interface TelegramWidgetMessage {
+  event: string;
+  width?: number;
+  height?: number;
+  init?: boolean;
+  authData?: TelegramWidgetUser;
+  callbackId?: number;
+  x?: number;
+  y?: number;
+}
+
+/**
+ * URL iframe виджета в том же виде, в каком его собирал официальный
+ * loader-скрипт. Loader не используем: он разбирает data-onauth через
+ * eval и требует unsafe-eval в CSP всего сайта.
+ */
+export function buildTelegramWidgetUrl(
+  botUsername: string,
+  origin: string,
+  returnTo: string,
+): string {
+  const bot = botUsername.replace(/^@/, '');
+  const url = new URL(`${TELEGRAM_WIDGET_ORIGIN}/embed/${encodeURIComponent(bot)}`);
+  url.searchParams.set('origin', origin);
+  url.searchParams.set('return_to', returnTo);
+  url.searchParams.set('size', 'large');
+  url.searchParams.set('radius', '12');
+  return url.toString();
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function normalizeWidgetUser(raw: unknown): TelegramWidgetUser | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const data = raw as Record<string, unknown>;
+  if (!finiteNumber(data.id) || !finiteNumber(data.auth_date)
+    || typeof data.hash !== 'string' || !data.hash) return undefined;
+  const user: TelegramWidgetUser = {
+    id: data.id as number,
+    auth_date: data.auth_date as number,
+    hash: data.hash,
+  };
+  for (const key of ['first_name', 'last_name', 'username', 'photo_url'] as const) {
+    if (typeof data[key] === 'string') user[key] = data[key];
+  }
+  return user;
+}
+
+/** postMessage iframe: JSON-строка с event; мусор и чужие формы — null. */
+export function parseTelegramWidgetMessage(raw: unknown): TelegramWidgetMessage | null {
+  let data: unknown = raw;
+  if (typeof raw === 'string') {
+    try { data = JSON.parse(raw); } catch { return null; }
+  }
+  if (!data || typeof data !== 'object') return null;
+  const record = data as Record<string, unknown>;
+  if (typeof record.event !== 'string' || !record.event) return null;
+  return {
+    event: record.event,
+    width: finiteNumber(record.width),
+    height: finiteNumber(record.height),
+    init: record.init === true,
+    authData: normalizeWidgetUser(record.auth_data),
+    callbackId: finiteNumber(record._cb),
+    x: finiteNumber(record.x),
+    y: finiteNumber(record.y),
+  };
+}
+
 function normalizeConfig(raw: unknown): TelegramConfig {
   const data = (raw ?? {}) as Partial<TelegramConfig>;
   return {

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, SESSION_KEY, getSession, resetMeCache, saveSession } from '../src/app/api';
 import {
-  fetchTelegramConfig, fetchTelegramStatus, linkTelegram, loginWithTelegram,
-  telegramErrorMessage, unlinkTelegram,
+  buildTelegramWidgetUrl, fetchTelegramConfig, fetchTelegramStatus, linkTelegram,
+  loginWithTelegram, parseTelegramWidgetMessage, telegramErrorMessage, unlinkTelegram,
 } from '../src/app/telegram';
 
 const user = { id: 'u1', username: 'nikita', avatarUrl: null, role: 'admin' as const };
@@ -108,5 +108,41 @@ describe('telegram client', () => {
       .toContain('устарело');
     expect(telegramErrorMessage(new ApiError('telegram_not_configured', 'raw', 503)))
       .toContain('ещё не подключён');
+  });
+});
+
+describe('telegram widget frame', () => {
+  it('builds oauth iframe url without loader script', () => {
+    const url = new URL(buildTelegramWidgetUrl(
+      '@miaaaa_bot',
+      'https://beta.0n26.pages.dev',
+      'https://beta.0n26.pages.dev/login?returnTo=%2Fprofile',
+    ));
+    expect(url.origin).toBe('https://oauth.telegram.org');
+    expect(url.pathname).toBe('/embed/miaaaa_bot');
+    expect(url.searchParams.get('origin')).toBe('https://beta.0n26.pages.dev');
+    expect(url.searchParams.get('return_to'))
+      .toBe('https://beta.0n26.pages.dev/login?returnTo=%2Fprofile');
+    expect(url.searchParams.get('size')).toBe('large');
+    expect(url.searchParams.get('radius')).toBe('12');
+  });
+
+  it('parses auth_user payload and drops unknown fields', () => {
+    expect(parseTelegramWidgetMessage(JSON.stringify({
+      event: 'auth_user',
+      auth_data: { ...widgetUser, extra: 'drop-me' },
+    }))).toEqual({ event: 'auth_user', init: false, authData: widgetUser });
+  });
+
+  it('rejects malformed messages and incomplete auth payloads', () => {
+    expect(parseTelegramWidgetMessage('not-json')).toBeNull();
+    expect(parseTelegramWidgetMessage('{"width":238}')).toBeNull();
+    expect(parseTelegramWidgetMessage(JSON.stringify({
+      event: 'auth_user',
+      auth_data: { id: 42, auth_date: 1 },
+    }))?.authData).toBeUndefined();
+    expect(parseTelegramWidgetMessage(JSON.stringify({
+      event: 'resize', width: '238', height: 40,
+    }))).toMatchObject({ event: 'resize', width: undefined, height: 40 });
   });
 });
