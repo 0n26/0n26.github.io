@@ -4,9 +4,11 @@
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const BASE = 'http://localhost:4187';
+const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const shots = join(process.env.HOME, 'workspace/telegram-widget-shots');
 mkdirSync(shots, { recursive: true });
 function exe() {
@@ -19,7 +21,7 @@ function exe() {
 }
 const user = { id: 'u1', username: '0n26', displayName: '0n26', avatarUrl: null, role: 'developer' };
 const preview = spawn('./node_modules/.bin/vite', ['preview', '--port', '4187', '--strictPort'], {
-  cwd: join(process.env.HOME, 'workspace/0n26.github.io'), stdio: 'pipe',
+  cwd: repoRoot, stdio: 'pipe',
 });
 try {
   for (let i = 0; i < 60; i++) {
