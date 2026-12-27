@@ -48,7 +48,7 @@ export function TelegramLoginWidget({ botUsername, disabled, onAuth }: {
         <p className="muted small" role="alert">
           Виджет Telegram не загрузился. Проверьте соединение и попробуйте ещё раз.
         </p>
-        <button type="button" className="btn btn-ghost" onClick={() => setAttempt((n) => n + 1)}>
+        <button type="button" className="btn btn-ghost" onClick={() => { setFailed(false); setAttempt((n) => n + 1); }}>
           Повторить
         </button>
       </div>
