@@ -507,7 +507,7 @@ export function mergeRoadmapLive(
   data: RoadmapData,
   live: RoadmapLive | null,
 ): RoadmapData {
-  if (!live || live.source === 'fallback' || live.issues.length === 0) return data;
+  if (!live || live.source === 'fallback' || !Array.isArray(live.issues) || live.issues.length === 0) return data;
   return {
     ...data,
     updatedAt: live.generatedAt.slice(0, 10),
@@ -537,7 +537,7 @@ export function areaLiveStatus(
   area: RoadmapArea,
   live: RoadmapLive | null,
 ): RoadmapStatus | null {
-  if (!live || live.source === 'fallback') return null;
+  if (!live || live.source === 'fallback' || !Array.isArray(live.issues)) return null;
   const state = liveState(live, area.linear, area.github);
   return state === 'done' ? 'done' : state === 'active' ? 'active' : null;
 }
