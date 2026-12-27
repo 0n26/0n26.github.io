@@ -37,6 +37,13 @@ describe('roadmap: источник правды и прогресс', () => {
     expect(total.percent).toBeLessThan(100);
   });
 
+  it('снимок плана актуален: Telegram в beta, production не устарела', () => {
+    const tasks = ROADMAP.areas.flatMap((a) => a.stages.flatMap((st) => st.tasks));
+    expect(ROADMAP.updatedAt).toBe('2026-12-27');
+    expect(ROADMAP.productionVersion).toBe('2.41.1');
+    expect(tasks.find((t) => t.title.includes('вход через Telegram'))?.status).toBe('beta');
+    expect(tasks.find((t) => t.title.includes('Codex'))?.status).toBe('done');
+  });
   it('маршрут /roadmap чистый и с заголовком', () => {
     expect(matchRoute('/roadmap')).toBe('/roadmap');
     expect(matchRoute('/roadmap/')).toBe('/roadmap');
