@@ -280,7 +280,7 @@ function postToSw(worker: ServiceWorker, action: string): Promise<PwaSwState | n
       resolve((event.data as { state?: PwaSwState | null })?.state ?? null);
     };
     worker.postMessage(
-      { type: 'anhub-pwa', action, hints: connectionHints() },
+      { type: 'anhub-pwa', action, hints: connectionHints(), buildId: clientIdentity().buildId },
       [channel.port2],
     );
   });

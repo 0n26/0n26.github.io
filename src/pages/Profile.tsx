@@ -628,7 +628,7 @@ export function ProfilePage() {
 
   const signOut = async () => {
     setBusy(true);
-    await logout();
+    void logout();
     navigate('/');
   };
 

@@ -22,23 +22,30 @@ function asString(value: unknown, fallback = ''): string {
  * идёт каждые несколько секунд, спамить drop-check нельзя. Ошибки молча:
  * просмотр важнее карточки. При дропе — событие для тоста в App.
  */
-const dropChecked = new Set<string>();
+let checkedToken: string | undefined;
+let dropChecked = new Set<string>();
 
 export function maybeDropCheck(
   animeId: number, episode: number, options: { allowRetry?: boolean } = {},
 ): void {
-  if (!getSession() || !Number.isSafeInteger(animeId) || animeId <= 0
+  const token = getSession()?.sessionToken;
+  if (!token || !Number.isSafeInteger(animeId) || animeId <= 0
     || !Number.isSafeInteger(episode) || episode <= 0) return;
+  if (checkedToken !== token) {
+    checkedToken = token;
+    dropChecked = new Set<string>();
+  }
+  const checked = dropChecked;
   const key = `${animeId}:${episode}`;
-  if (dropChecked.has(key)) return;
-  dropChecked.add(key);
+  if (checked.has(key)) return;
+  checked.add(key);
   void (async () => {
     try {
       const data = asRecord(await apiRequest('/api/economy/cards/drop-check', {
         method: 'POST', auth: true, body: { animeId, episode },
       }));
       if (data.dropped !== true) {
-        if (options.allowRetry) dropChecked.delete(key);
+        if (options.allowRetry) checked.delete(key);
         return;
       }
       const rawCard = asRecord(data.card);
@@ -51,7 +58,7 @@ export function maybeDropCheck(
       emitEconomyChange();
       window.dispatchEvent(new CustomEvent<DroppedCard>(CARD_DROP_EVENT, { detail: card }));
     } catch {
-      if (options.allowRetry) dropChecked.delete(key);
+      if (options.allowRetry) checked.delete(key);
       // Молча: нет backend/сессии/сети — просто нет карточки в этот раз.
       // Ключ не сбрасываем: повтор на каждом сохранении позиции — спам.
     }

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  ApiError, SESSION_KEY, clearSession, friendlyError,
+  ApiError, SESSION_KEY, apiRequest, clearSession, friendlyError,
   gatewayUrl, getSession, handleDiscordCallback, handleShikimoriCallback,
   logout, me, resetMeCache, saveSession, startDiscord, startShikimori, unlinkShikimori, validateReturnTo,
 } from '../src/app/api';
@@ -64,6 +64,8 @@ describe('validateReturnTo', () => {
       '/profile with space',
       '/%2fevil.example',
       '/%5cevil.example',
+      '/a/..//external.invalid',
+      '/%2e%2e//external.invalid',
       '/profile\nSet-Cookie: x',
       null,
       undefined,
@@ -156,6 +158,83 @@ describe('gateway client', () => {
     await expect(me()).resolves.toBeNull();
     expect(getSession()).toBeNull();
     expect(localStorage.getItem(SESSION_KEY)).toBeNull();
+  });
+
+  it('late me from a previous session never overwrites the new account', async () => {
+    const next = { ...user, id: 'u2', username: 'second', role: 'member' as const };
+    saveSession({ sessionToken: 'tok-1', user });
+    let respond!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { respond = resolve; }));
+    const pending = me();
+    saveSession({ sessionToken: 'tok-2', user: next });
+    respond(jsonResponse({ user }));
+    await expect(pending).resolves.toEqual(next);
+    expect(getSession()).toEqual({ sessionToken: 'tok-2', user: next });
+  });
+
+  it('late 401 from previous session never signs out the next account', async () => {
+    const next = { ...user, id: 'u2', username: 'second' };
+    saveSession({ sessionToken: 'tok-1', user });
+    let respond!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { respond = resolve; }));
+    const pending = apiRequest('/api/test', { auth: true });
+    saveSession({ sessionToken: 'tok-2', user: next });
+    localStorage.setItem('anhub.watch.2', 'new account');
+    respond(jsonResponse({ error: { code: 'unauthorized' } }, 401));
+    await expect(pending).rejects.toMatchObject({ code: 'session_changed' });
+    expect(getSession()?.user).toEqual(next);
+    expect(localStorage.getItem('anhub.watch.2')).toBe('new account');
+  });
+
+  it('account switch clears local viewing data and unknown account fields', () => {
+    saveSession({ sessionToken: 'tok-1', user });
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ sessionToken: 'tok-1', user, futurePrivate: true }));
+    localStorage.setItem('anhub.watch.1', 'old account');
+    localStorage.setItem('anhub.settings', 'old preference');
+    localStorage.setItem('unrelated', 'keep');
+    saveSession({ sessionToken: 'same-owner-refresh', user });
+    expect(localStorage.getItem('anhub.watch.1')).toBe('old account');
+    saveSession({ sessionToken: 'tok-2', user: { ...user, id: 'u2' } });
+    expect(localStorage.getItem('anhub.watch.1')).toBeNull();
+    expect(localStorage.getItem('anhub.settings')).toBeNull();
+    expect(localStorage.getItem('unrelated')).toBe('keep');
+    expect(JSON.parse(localStorage.getItem(SESSION_KEY)!)).not.toHaveProperty('futurePrivate');
+  });
+
+  it('logout clears immediately and a late response cannot clear new login', async () => {
+    saveSession({ sessionToken: 'tok-1', user });
+    let respond!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { respond = resolve; }));
+    const pending = logout();
+    expect(getSession()).toBeNull();
+    expect(fetchMock.mock.calls[0][1].headers.authorization).toBe('Bearer tok-1');
+    const next = { ...user, id: 'u2' };
+    saveSession({ sessionToken: 'tok-2', user: next });
+    localStorage.setItem('anhub.watch.2', 'new account');
+    respond(jsonResponse({ error: { code: 'unauthorized' } }, 401));
+    await pending;
+    expect(getSession()).toEqual({ sessionToken: 'tok-2', user: next });
+    expect(localStorage.getItem('anhub.watch.2')).toBe('new account');
+  });
+
+  it('rejects invalid JSON success and permits HTTP 204', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('<html>bad</html>', { status: 200 }));
+    await expect(apiRequest('/api/test')).rejects.toMatchObject({ code: 'invalid_response' });
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await expect(apiRequest('/api/test')).resolves.toBeNull();
+  });
+
+  it('timeout covers response body reading, not only headers', async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockImplementationOnce(async (_url, init) => new Response(new ReadableStream({
+        start(controller) { init.signal.addEventListener('abort', () => controller.error(new Error('aborted'))); },
+      })));
+      const pending = apiRequest('/api/test', { timeoutMs: 100 });
+      const checked = expect(pending).rejects.toMatchObject({ code: 'timeout' });
+      await vi.advanceTimersByTimeAsync(200);
+      await checked;
+    } finally { vi.useRealTimers(); }
   });
 
   it('me without session does not call fetch', async () => {

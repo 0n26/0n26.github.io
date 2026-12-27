@@ -241,7 +241,7 @@ describe('gateway 426 и logout', () => {
     const deleted: string[] = [];
     vi.stubGlobal('caches', {
       keys: async () => [
-        'anhub-catalog-v1', 'anhub-posters-v1', 'anhub-gen-build',
+        'anhub-catalog-v2', 'anhub-posters-v2', 'anhub-gen-build',
         'anhub-pwa-meta-v1', 'anhub-shell-v2', 'anhub-private-old', 'other-cache',
       ],
       delete: async (name: string) => { deleted.push(name); return true; },

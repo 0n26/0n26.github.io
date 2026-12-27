@@ -9,7 +9,7 @@
 // Поколение (generation) — полностью проверенный набор ассетов одной
 // сборки в отдельном Cache Storage. На устройстве живут активная и
 // предыдущая генерации (+ готовая pending до применения); каталог
-// (IndexedDB + anhub-catalog-v1) и постеры поколениями не трогаются.
+// (IndexedDB + anhub-catalog-v2) и постеры поколениями не трогаются.
 
 import { STORAGE_KEYS } from './schemas';
 
@@ -288,8 +288,8 @@ export function applyPending(pointer: PwaPointer): PwaPointer {
 }
 
 /** Приложение запустилось на активной генерации: boot подтверждён. */
-export function confirmBoot(pointer: PwaPointer): PwaPointer {
-  if (!pointer.boot || pointer.boot.buildId !== pointer.active) return pointer;
+export function confirmBoot(pointer: PwaPointer, buildId: string): PwaPointer {
+  if (!pointer.boot || pointer.boot.buildId !== pointer.active || buildId !== pointer.active) return pointer;
   return { ...pointer, boot: { ...pointer.boot, confirmed: true }, failedBuildId: null };
 }
 

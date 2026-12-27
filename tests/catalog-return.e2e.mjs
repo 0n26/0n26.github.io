@@ -150,25 +150,14 @@ try {
     (await page.evaluate(() => window.scrollY)) === 0,
     await page.locator('h1.page-title').textContent());
 
-  // 3. Якорь отзывов на тайтле не сломан.
-  await page.locator('a[href="#reviews"]').first().click();
-  await page.waitForTimeout(600);
-  const anchor = await page.evaluate(() => ({
-    hash: window.location.hash,
-    reviewsTop: document.getElementById('reviews')?.getBoundingClientRect().top ?? null,
-    scrollY: window.scrollY,
-  }));
-  check('reviews anchor scrolls to section',
-    anchor.hash === '#reviews' && anchor.scrollY > 0
-      && anchor.reviewsTop !== null && anchor.reviewsTop >= 0 && anchor.reviewsTop < 900,
-    JSON.stringify(anchor));
+  // 3. Теперь отзывы — вкладка, которая заменяет hash текущей записи.
+  const reviewsTab = page.getByRole('tab', { name: /Отзывы/ });
+  await reviewsTab.click();
+  await page.locator('#title-panel-reviews').waitFor();
+  check('reviews tab selects panel and updates hash',
+    (await reviewsTab.getAttribute('aria-selected')) === 'true' && page.url().endsWith('#reviews'));
 
-  // 4. Back к тайтлу без якоря, затем Back в каталог: место, shown и
-  // фокус на карточке восстановлены.
-  await page.goBack();
-  await page.waitForTimeout(400);
-  check('back from anchor stays on title',
-    page.url().endsWith('/anime/100'), page.url());
+  // 4. Back из вкладки возвращает в каталог (replaceState не добавляет запись).
   await page.goBack();
   await page.getByTestId('catalog-grid').waitFor({ timeout: 10000 });
   await page.waitForFunction(
@@ -222,6 +211,10 @@ try {
   check('filter change resets shown to first page',
     (await cardCount()) === 60, await shownText());
 
+  await page.goto(`${BASE}/anime/100#reviews`, { waitUntil: 'domcontentloaded' });
+  await page.locator('#title-panel-reviews').waitFor();
+  check('direct reviews deep link opens reviews tab',
+    (await page.getByRole('tab', { name: /Отзывы/ }).getAttribute('aria-selected')) === 'true');
   check('no page errors', errors.length === 0, errors.join('; '));
 } finally {
   await browser?.close();

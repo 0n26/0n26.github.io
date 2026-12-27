@@ -48,7 +48,6 @@ describe('sw-rules: allowlist офлайн-каталога', () => {
   it('разрешает реальные GET каталога из catalog.ts', () => {
     for (const path of [
       '/api/catalog/index',
-      '/api/catalog/search',
       '/api/catalog/schedule',
       '/api/catalog/title/52991',
     ]) {
@@ -56,7 +55,8 @@ describe('sw-rules: allowlist офлайн-каталога', () => {
       expect(isCatalogRequest(req(`${GATEWAY_ORIGIN}${path}`)), path).toBe(true);
     }
     expect(isCatalogRequest(req(`${GATEWAY_ORIGIN}/api/catalog/index?limit=60&offset=0`))).toBe(true);
-    expect(isCatalogRequest(req(`${GATEWAY_ORIGIN}/api/catalog/search?q=frieren&limit=60&offset=0`))).toBe(true);
+    expect(isCatalogRequest(req(`${GATEWAY_ORIGIN}/api/catalog/search?q=frieren&limit=60&offset=0`))).toBe(false);
+    expect(isCatalogRequest(req(`${GATEWAY_ORIGIN}/api/catalog/index?token=fixture`))).toBe(false);
   });
 
   it('никогда не разрешает stream, серии, auth, admin и прочий API', () => {

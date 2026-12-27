@@ -10,22 +10,25 @@
 // - офлайн-каталог без ограничений по сроку: нет TTL, нет очистки при
 //   выходе, версионирование оболочки кэш каталога не сносит;
 // - видео офлайн нет: stream/плейлисты/медиа не кэшируются никогда;
-// - каталог закрытый: кэш отдаётся только запросу с Authorization (сессия
-//   в localStorage), ключ записи — URL без токена;
+// - офлайн сохраняем только общие метаданные по allowlist; Authorization
+//   остаётся условием интерфейса, а не проверкой прав в офлайне.
+//   Поиск, фильтры, личные поля и подписанные URL не кэшируются.
 // - постеры — отдельный ограниченный кэш (allowlist хостов, SWR, лимиты и
 //   отдельный кап opaque-записей), чтобы офлайн-карточки были с картинками
 //   и кэш картинок не вытеснял каталог по квоте.
 const SHELL_CACHE = 'anhub-shell-v2';
 const SHELL_CACHE_PREFIX = 'anhub-shell-';
-const CATALOG_CACHE = 'anhub-catalog-v1';
+const CATALOG_CACHE = 'anhub-catalog-v2';
+const CATALOG_CACHE_PREFIX = 'anhub-catalog-';
+const PUBLIC_CATALOG_PARAMS = new Set(['format', 'limit', 'offset']);
 const GATEWAY_ORIGIN = 'https://anhub-gateway.0n26.workers.dev';
-const CATALOG_PATH_RE = /^\/api\/catalog\/(?:index|search|schedule|title\/\d+)\/?$/;
+const CATALOG_PATH_RE = /^\/api\/catalog\/(?:index|schedule|title\/\d+)\/?$/;
 const FORBIDDEN_PATH_RE = /^\/(?:api\/(?:auth|admin|me|invites|members|friends)|auth)(?:\/|$)/;
 const FORBIDDEN_SEGMENT_RE = /\/(?:stream|episodes)(?:\/|$)/;
 const VIDEO_PATH_RE = /\.(?:m3u8|ts|mp4|webm|mkv|mov)$/i;
 const CATALOG_NETWORK_TIMEOUT_MS = 3500;
 const SENSITIVE_PARAMS = new Set(['token', 'access_token', 'session', 'authorization', 'auth']);
-const POSTER_CACHE = 'anhub-posters-v1';
+const POSTER_CACHE = 'anhub-posters-v2';
 const POSTER_CACHE_PREFIX = 'anhub-posters-';
 const POSTER_HOST_SUFFIXES = [
   'shikimori.io',
@@ -70,7 +73,8 @@ function isCatalogRequest(request, url) {
   // и честно получает 401 от gateway.
   if (!request.headers.has('authorization')) return false;
   if (url.origin !== GATEWAY_ORIGIN && url.origin !== self.location.origin) return false;
-  return isCatalogPath(url.pathname);
+  return isCatalogPath(url.pathname) && [...url.searchParams].every(([key, value]) => PUBLIC_CATALOG_PARAMS.has(key)
+    && (key === 'format' ? value === 'lite1' : /^\d+$/.test(value)));
 }
 
 function catalogCacheKey(url) {
@@ -106,7 +110,7 @@ function isPosterRequest(request, url) {
   if (request.method !== 'GET') return false;
   if (request.destination !== 'image') return false;
   if (request.headers.has('authorization') || request.headers.has('range')) return false;
-  if (url.protocol !== 'https:') return false;
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) return false;
   if (!isPosterHost(url.hostname)) return false;
   if (!POSTER_IMAGE_PATH_RE.test(url.pathname)) return false;
   if (POSTER_EXCLUDED_PATH_RE.test(url.pathname)) return false;
@@ -224,7 +228,7 @@ async function fetchPosterFromNetwork(request, url) {
   if (!posterCorsUnsupportedHosts.has(url.hostname)) {
     let corsRes = null;
     try {
-      corsRes = await fetch(new Request(request, { mode: 'cors', credentials: 'omit' }));
+      corsRes = await fetch(new Request(request, { mode: 'cors', credentials: 'omit', redirect: 'error' }));
     } catch {
       corsRes = null; // нет CORS или нет сети — решает исходный запрос ниже
       corsThrew = true;
@@ -238,7 +242,14 @@ async function fetchPosterFromNetwork(request, url) {
       return { res: corsRes, store: null };
     }
   }
-  const res = await fetch(request);
+  let res;
+  try {
+    res = await fetch(new Request(request, { credentials: 'omit', redirect: 'error' }));
+  } catch {
+    // Если публичный запрос не удался, картинку можно показать как обычно,
+    // но такой ответ (cookie/redirect) никогда не кладём в общий кэш.
+    return { res: await fetch(request), store: null };
+  }
   // Хост помечаем без-CORS, только если проба именно упала, а исходный
   // запрос сработал; честная HTTP-ошибка читаемого ответа — не повод.
   if (corsThrew && res.type === 'opaque' && res.status === 0) {
@@ -310,7 +321,7 @@ async function posterFetch(request, url, registerBackground) {
 // размеру и хэшу), битый staging активную генерацию не трогает.
 // Переключение — атомарная смена указателя в anhub-pwa-meta-v1; живут
 // активная+предыдущая (rollback), старше удаляются. Каталог
-// (anhub-catalog-v1 + IndexedDB) и постеры поколениями не трогаются.
+// (anhub-catalog-v2 + IndexedDB) и постеры поколениями не трогаются.
 // Сам роутер меняется редко: обновление sw.js не переключает версию
 // приложения и не перезагружает вкладки (skipWaiting только при первой
 // установке или по явному сообщению страницы в безопасной точке).
@@ -465,8 +476,8 @@ function applyPending(pointer) {
   };
 }
 
-function confirmBoot(pointer) {
-  if (!pointer.boot || pointer.boot.buildId !== pointer.active) return pointer;
+function confirmBoot(pointer, buildId) {
+  if (!pointer.boot || pointer.boot.buildId !== pointer.active || buildId !== pointer.active) return pointer;
   return { ...pointer, boot: { ...pointer.boot, confirmed: true }, failedBuildId: null };
 }
 
@@ -638,13 +649,25 @@ async function verifyResponse(asset, res) {
   return hash === asset.sha256 ? buffer : null;
 }
 
-async function putAsset(cache, asset, buffer, contentType) {
+function generationHeaders(source, contentType, extra = {}) {
+  const headers = new Headers({ 'content-type': contentType, 'cache-control': 'no-store', ...extra });
+  for (const name of ['Content-Security-Policy', 'Content-Security-Policy-Report-Only', 'X-Frame-Options',
+    'X-Content-Type-Options', 'Referrer-Policy', 'Permissions-Policy', 'Cross-Origin-Opener-Policy',
+    'Cross-Origin-Embedder-Policy', 'Cross-Origin-Resource-Policy']) {
+    const value = source?.get(name);
+    if (value) headers.set(name, value);
+  }
+  if (contentType.includes('text/html')) {
+    if (!headers.has('x-frame-options')) headers.set('x-frame-options', 'DENY');
+    if (!headers.has('referrer-policy')) headers.set('referrer-policy', 'strict-origin');
+  }
+  if (!headers.has('x-content-type-options')) headers.set('x-content-type-options', 'nosniff');
+  return headers;
+}
+
+async function putAsset(cache, asset, buffer, sourceHeaders) {
   await cache.put(asset.path, new Response(buffer, {
-    headers: {
-      'content-type': contentType || 'application/octet-stream',
-      'cache-control': 'no-store',
-      'x-anhub-sha256': asset.sha256,
-    },
+    headers: generationHeaders(sourceHeaders, sourceHeaders.get('content-type') || 'application/octet-stream', { 'x-anhub-sha256': asset.sha256 }),
   }));
 }
 
@@ -696,7 +719,7 @@ async function obtainAsset(asset, targetCache, hashIndex, onDownload) {
       if (res) {
         const buffer = await verifyResponse(asset, res);
         if (buffer) {
-          await putAsset(targetCache, asset, buffer, res.headers.get('content-type'));
+          await putAsset(targetCache, asset, buffer, res.headers);
           return 'transferred';
         }
       }
@@ -709,7 +732,7 @@ async function obtainAsset(asset, targetCache, hashIndex, onDownload) {
     if (res) {
       const buffer = await verifyResponse(asset, res);
       if (buffer) {
-        await putAsset(targetCache, asset, buffer, res.headers.get('content-type'));
+        await putAsset(targetCache, asset, buffer, res.headers);
         return 'transferred';
       }
     }
@@ -731,7 +754,7 @@ async function obtainAsset(asset, targetCache, hashIndex, onDownload) {
   if (buffer.byteLength !== asset.size || (await sha256Hex(buffer)) !== asset.sha256) {
     throw new Error(`Файл ${asset.path} не прошёл проверку целостности.`);
   }
-  await putAsset(targetCache, asset, buffer, res.headers.get('content-type'));
+  await putAsset(targetCache, asset, buffer, res.headers);
   if (onDownload) onDownload(asset.size);
   return 'downloaded';
 }
@@ -1020,7 +1043,7 @@ self.addEventListener('message', (event) => {
     }).then(reply));
   } else if (data.action === 'boot-ok') {
     event.waitUntil((async () => {
-      await updatePointer((p) => confirmBoot(p));
+      await updatePointer((p) => confirmBoot(p, data.buildId));
       await cleanupGenerations();
       reply(await broadcastState());
     })());
@@ -1050,7 +1073,8 @@ self.addEventListener('activate', (event) => {
     try {
       const names = await caches.keys();
       await Promise.allSettled(
-        names.filter((k) => isStalePosterCache(k)).map((k) => caches.delete(k)),
+        names.filter((k) => isStalePosterCache(k)
+          || (k.startsWith(CATALOG_CACHE_PREFIX) && k !== CATALOG_CACHE)).map((k) => caches.delete(k)),
       );
     } catch { /* старые кэши постеров подрежет следующий activate */ }
     await cleanupGenerations();
@@ -1084,7 +1108,7 @@ async function generationIndexResponse(buildId) {
     const body = await res.clone().arrayBuffer();
     return new Response(body, {
       status: 200,
-      headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+      headers: generationHeaders(res.headers, 'text/html; charset=utf-8'),
     });
   } catch {
     return null;
@@ -1143,14 +1167,14 @@ async function navigationFetch(request, event) {
           }
           return new Response(body, {
             status: 200,
-            headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+            headers: generationHeaders(networkResponse.headers, 'text/html; charset=utf-8'),
           });
         }
         const hash = await sha256Hex(body);
         if (hash === activeIndex.sha256 && body.byteLength === activeIndex.size) {
           return new Response(body, {
             status: 200,
-            headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+            headers: generationHeaders(networkResponse.headers, 'text/html; charset=utf-8'),
           });
         }
         // На сервере новая сборка: не смешиваем её HTML с ассетами
@@ -1163,7 +1187,7 @@ async function navigationFetch(request, event) {
         if (cached) return cached;
         return new Response(body, {
           status: 200,
-          headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+          headers: generationHeaders(networkResponse.headers, 'text/html; charset=utf-8'),
         });
       }
     }
@@ -1215,12 +1239,12 @@ async function assetFetch(request, url, event) {
         event.waitUntil((async () => {
           try {
             const cache = await caches.open(generationCacheName(pointer.active));
-            await putAsset(cache, asset, buffer, res.headers.get('content-type'));
+            await putAsset(cache, asset, buffer, res.headers);
           } catch { /* квота: ответ уже отдан */ }
         })());
         return new Response(buffer, {
           status: 200,
-          headers: { 'content-type': res.headers.get('content-type') || 'application/octet-stream' },
+          headers: generationHeaders(res.headers, res.headers.get('content-type') || 'application/octet-stream'),
         });
       }
       // Сервер отдаёт другое содержимое по пути активной генерации:
@@ -1279,6 +1303,79 @@ function staleCatalogResponse(cached) {
  * Проверка версии и снимок целиком (/api/catalog/version|snapshot) сюда не
  * попадают по allowlist: их хранит и контролирует IndexedDB клиента.
  */
+// Offline storage is not an authentication boundary. Cache public metadata
+// only; no raw gateway response, arbitrary query, release URL or personal field.
+const catalogText = (value) => typeof value === 'string' ? value : null;
+const catalogNumber = (value) => typeof value === 'number' && Number.isFinite(value) ? value : null;
+const catalogStrings = (value) => Array.isArray(value) ? value.filter((v) => typeof v === 'string') : [];
+const catalogInts = (value) => Array.isArray(value) ? value.filter((v) => Number.isSafeInteger(v) && v >= 0) : [];
+function publicPosterUrl(value) {
+  if (typeof value !== 'string') return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && isPosterHost(url.hostname) && !url.username && !url.password
+      && !url.search && !url.hash && !POSTER_EXCLUDED_PATH_RE.test(url.pathname) ? url.href : null;
+  } catch { return null; }
+}
+function publicCard(item) {
+  if (!item || !Number.isSafeInteger(item.shikimoriId) || item.shikimoriId <= 0 || !item.titles) return null;
+  return {
+    shikimoriId: item.shikimoriId,
+    titles: { ru: catalogText(item.titles.ru), en: catalogText(item.titles.en), original: catalogText(item.titles.original) },
+    posterUrl: publicPosterUrl(item.posterUrl), year: catalogNumber(item.year), type: catalogText(item.type),
+    genres: catalogStrings(item.genres), rating: catalogNumber(item.rating), status: catalogText(item.status),
+    episodes: catalogNumber(item.episodes), episodesAired: catalogNumber(item.episodesAired),
+    nextEpisodeAt: catalogText(item.nextEpisodeAt), description: catalogText(item.description), releases: [],
+    releaseCount: catalogNumber(item.releaseCount) ?? (Array.isArray(item.releases) ? item.releases.length : 0),
+    voiceKeys: catalogStrings(item.voiceKeys), voiceEpisodeCounts: catalogInts(item.voiceEpisodeCounts),
+    scheduleDays: catalogInts(item.scheduleDays).filter((day) => day <= 6),
+  };
+}
+function publicLiteDict(dict) {
+  if (!dict || !['g', 't', 's', 'v', 'p'].every((key) => Array.isArray(dict[key]) && dict[key].every((v) => typeof v === 'string' && v))) return null;
+  return { g: dict.g, t: dict.t, s: dict.s, v: dict.v,
+    p: dict.p.map((p) => publicPosterUrl(p) ?? 'https://invalid.invalid/') };
+}
+function publicLiteCard(item, dict) {
+  if (!item || !Number.isSafeInteger(item.i) || item.i <= 0) return null;
+  const clean = { i: item.i };
+  for (const key of ['r', 'e', 'o']) if (typeof item[key] === 'string') clean[key] = item[key];
+  for (const key of ['y', 't', 'rt', 'st', 'ep', 'ea', 'nx', 'rc']) if (Number.isFinite(item[key])) clean[key] = item[key];
+  for (const key of ['g', 'vk', 'vc', 'sd']) if (Array.isArray(item[key])) clean[key] = catalogInts(item[key]);
+  if (typeof item.p === 'string') {
+    const poster = publicPosterUrl(item.p); if (poster) clean.p = poster;
+  } else if (Array.isArray(item.p) && item.p.length === 2) {
+    const [index, suffix] = item.p;
+    if (Number.isSafeInteger(index) && publicPosterUrl(dict.p[index]) && typeof suffix === 'string'
+      && /^(?:#[A-Za-z0-9_-]+|[A-Za-z0-9._/-]+)$/.test(suffix) && !suffix.includes('..')) clean.p = [index, suffix];
+  }
+  return clean;
+}
+function publicCatalogPayload(raw, url) {
+  if (!raw || typeof raw !== 'object') return null;
+  const path = url.pathname.replace(/\/$/, '');
+  const version = catalogNumber(raw.version) ?? catalogText(raw.version);
+  if (path.endsWith('/schedule')) {
+    if (!Array.isArray(raw.days)) return null;
+    const days = raw.days.map((d) => ({ day: catalogNumber(d?.day), items: Array.isArray(d?.items) ? d.items.map(publicCard).filter(Boolean) : [] }));
+    return { version, builtAt: catalogText(raw.builtAt), days };
+  }
+  if (/\/title\/\d+$/.test(path)) {
+    const title = publicCard(raw.title);
+    return title ? { version, title } : null;
+  }
+  if (!Array.isArray(raw.items)) return null;
+  const common = { version, builtAt: catalogText(raw.builtAt), total: catalogNumber(raw.total), limit: catalogNumber(raw.limit), offset: catalogNumber(raw.offset), degradedCount: catalogNumber(raw.degradedCount) };
+  if (raw.format === 'lite1') {
+    const dict = publicLiteDict(raw.dict);
+    if (!dict) return null;
+    const items = raw.items.map((item) => publicLiteCard(item, dict));
+    return items.includes(null) ? null : { ...common, format: 'lite1', dict, items };
+  }
+  const items = raw.items.map(publicCard);
+  return items.includes(null) ? null : { ...common, items };
+}
+
 async function catalogFetch(request, url) {
   let cache = null;
   let key = null;
@@ -1292,11 +1389,12 @@ async function catalogFetch(request, url) {
   }
 
   const network = fetch(request).then(async (res) => {
-    if (res.status === 200 && cache && key) {
+    if (res.status === 200 && !res.redirected && cache && key) {
       try {
-        // Ключ — строка URL без заголовков: токен в запись не попадает, а
-        // Vary: Authorization ответа не мешает матчу по ключу.
-        await cache.put(key, res.clone());
+        const payload = publicCatalogPayload(await res.clone().json(), url);
+        if (payload) await cache.put(key, new Response(JSON.stringify(payload), {
+          headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': self.location.origin },
+        }));
       } catch {
         /* запись не влезла (квота/Vary: *) — ответ всё равно отдаём */
       }

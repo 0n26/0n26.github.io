@@ -54,20 +54,25 @@ export function TitlePage({ shikimoriId }: { shikimoriId: number }) {
   const [Characters, setCharacters] = useState<ComponentType<CharactersProps> | null>(null);
   const [charactersError, setCharactersError] = useState(false);
   const hasSession = Boolean(getSession());
+  const titleRequest = useRef(0);
 
   const loadTitle = async () => {
+    const request = ++titleRequest.current;
     setError(null);
     try {
       const data = await fetchTitle(shikimoriId);
+      if (request !== titleRequest.current) return;
+      if (data.shikimoriId !== shikimoriId) throw new Error('title id mismatch');
       setTitle(data);
       document.title = `${titleName(data.titles)} — AnHub`;
     } catch (e) {
-      setError(e);
+      if (request === titleRequest.current) setError(e);
     }
   };
 
   useEffect(() => {
     if (hasSession) void loadTitle();
+    return () => { titleRequest.current += 1; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shikimoriId, hasSession]);
 

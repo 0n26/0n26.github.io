@@ -40,6 +40,8 @@ const changedBody = Buffer.concat([
   Buffer.from('\n/* pwa-e2e v2 */\n'),
 ]);
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
+const initialIndex = readFileSync(join(distDir, 'index.html'), 'utf8');
+const indexFor = (id) => Buffer.from(initialIndex.replaceAll(manifestV1.buildId, id));
 
 function manifestFor(buildId, version, assetOverride) {
   return {
@@ -47,7 +49,8 @@ function manifestFor(buildId, version, assetOverride) {
     buildId,
     version,
     builtAt: new Date().toISOString(),
-    assets: manifestV1.assets.map((a) => (a.path === changedAsset.path ? assetOverride : a)),
+    assets: manifestV1.assets.map((a) => a.path === changedAsset.path ? assetOverride : a.path === '/index.html'
+      ? { ...a, sha256: sha256(indexFor(buildId)), size: indexFor(buildId).length } : a),
   };
 }
 const manifestV2 = manifestFor('e2e-v2', '2.23.1', {
@@ -75,6 +78,9 @@ const server = createServer(async (req, res) => {
   };
   if (url.pathname === '/release-manifest.json') {
     return send(200, JSON.stringify(serverState.manifest), MIME['.json']);
+  }
+  if (serverState.changed && (url.pathname === '/index.html' || url.pathname === '/')) {
+    return send(200, indexFor(serverState.manifest.buildId), MIME['.html']);
   }
   if (serverState.changed && url.pathname === changedAsset.path) {
     if (serverState.delayChangedMs) {
@@ -104,18 +110,15 @@ const pointerOf = (page) => page.evaluate(async () => {
   const res = await cache.match('/__anhub/pwa-pointer.json');
   return res ? res.json() : null;
 });
-const waitPointer = (page, predicate, label) => page.waitForFunction(
-  async (source) => {
-    const cache = await caches.open('anhub-pwa-meta-v1');
-    const res = await cache.match('/__anhub/pwa-pointer.json');
-    if (!res) return false;
-    const pointer = await res.json();
-    // eslint-disable-next-line no-eval
-    return eval(source)(pointer);
-  },
-  predicate.toString(),
-  { timeout: 30_000 },
-).catch(() => { throw new Error(`timeout: ${label}`); });
+const waitPointer = async (page, predicate, label) => {
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    const pointer = await pointerOf(page).catch(() => null);
+    if (pointer && predicate(pointer)) return;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  throw new Error(`timeout: ${label}; pointer=${JSON.stringify(await pointerOf(page).catch(() => null))}`);
+};
 
 try {
   const page = await context.newPage();

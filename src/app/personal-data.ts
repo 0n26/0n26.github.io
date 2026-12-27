@@ -22,7 +22,7 @@ function safeStorage(name: 'localStorage' | 'sessionStorage'): Storage | null {
  * личным/устаревшим и удаляется; чужие кэши origin не трогаем.
  */
 export function isKeptCacheName(name: string): boolean {
-  return name === 'anhub-catalog-v1'
+  return name === 'anhub-catalog-v2'
     || name.startsWith('anhub-posters-')
     || name.startsWith('anhub-gen-')
     || name === 'anhub-pwa-meta-v1'
@@ -41,9 +41,14 @@ export async function clearPersonalData(): Promise<void> {
   } catch {
     /* вне браузера событие не нужно */
   }
+  await clearPersonalCaches();
+}
+
+export async function clearPersonalCaches(shouldClear = () => true): Promise<void> {
   try {
     if (typeof caches !== 'undefined') {
       const names = await caches.keys();
+      if (!shouldClear()) return;
       await Promise.all(names
         .filter((name) => name.startsWith('anhub-') && !isKeptCacheName(name))
         .map((name) => caches.delete(name).catch(() => false)));

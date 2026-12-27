@@ -75,7 +75,7 @@ export type CacheKind = 'shell' | 'catalog' | 'posters' | 'other';
 
 export function classifyCache(name: string): CacheKind {
   if (name === PWA_META_CACHE || name.startsWith(PWA_GENERATION_CACHE_PREFIX)) return 'shell';
-  if (name === 'anhub-catalog-v1') return 'catalog';
+  if (name === 'anhub-catalog-v1' || name === 'anhub-catalog-v2') return 'catalog';
   if (name.startsWith('anhub-posters-')) return 'posters';
   return 'other';
 }
