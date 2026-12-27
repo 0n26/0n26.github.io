@@ -50,7 +50,17 @@ export function TelegramLoginWidget({ botUsername, disabled, onAuth }: {
     const frame = frameRef.current;
     if (!frame) return;
 
+    // До ready iframe ещё на initial about:blank, который наследует origin
+    // родителя: postMessage на oauth.telegram.org браузер отклоняет с
+    // «recipient has origin beta». Как официальный loader, копим события
+    // в очередь и отправляем только после ready от точного origin iframe.
+    let ready = false;
+    const queue: Array<[string, Record<string, unknown>]> = [];
     const postToFrame = (event: string, data: Record<string, unknown> = {}) => {
+      if (!ready) {
+        queue.push([event, data]);
+        return;
+      }
       frame.contentWindow?.postMessage(
         JSON.stringify({ ...data, event }),
         TELEGRAM_WIDGET_ORIGIN,
@@ -71,10 +81,16 @@ export function TelegramLoginWidget({ botUsername, disabled, onAuth }: {
       const message = parseTelegramWidgetMessage(event.data);
       if (!message) return;
       switch (message.event) {
-        case 'ready':
+        case 'ready': {
+          const queued = queue.splice(0);
+          ready = true;
           sendFocus();
+          for (const [queuedEvent, queuedData] of queued) {
+            postToFrame(queuedEvent, queuedData);
+          }
           sendVisible();
           break;
+        }
         case 'resize':
           setSize((prev) => ({
             width: message.width ? clamp(message.width, 120, 360) : prev.width,
