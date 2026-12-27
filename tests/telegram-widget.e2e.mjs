@@ -34,7 +34,7 @@ try {
   await ctx.route('https://anhub-gateway.0n26.workers.dev/**', async (route) => {
     const cors = {
       'access-control-allow-origin': BASE,
-      'access-control-allow-headers': 'authorization, content-type, if-none-match, x-anhub-version, x-anhub-build-id, x-anhub-channel, x-anhub-api-contract, x-anhub-schemas',
+      'access-control-allow-headers': 'authorization, content-type, if-none-match, x-anhub-client-version, x-anhub-client-build, x-anhub-client-channel, x-anhub-client-api-contract, x-anhub-client-schemas',
       'access-control-allow-methods': 'GET, POST, PUT, DELETE, OPTIONS',
       'access-control-expose-headers': 'etag',
     };
@@ -57,8 +57,14 @@ try {
     body: `<!doctype html><button id="login" style="width:238px;height:40px">Log in with Telegram</button>
 <script>
   const send = (data) => parent.postMessage(JSON.stringify(data), '*');
-  send({ event: 'ready' });
-  send({ event: 'resize', width: 238, height: 40 });
+  window.__received = [];
+  addEventListener('message', (e) => window.__received.push(e.data));
+  // ready намеренно задержан: родитель не должен слать focus/visible
+  // в initial about:blank с origin beta до готовности iframe.
+  setTimeout(() => {
+    send({ event: 'ready' });
+    send({ event: 'resize', width: 238, height: 40 });
+  }, 700);
   document.getElementById('login').onclick = () => send({
     event: 'auth_user',
     auth_data: { id: 42, first_name: 'Test', username: 'test', auth_date: 1, hash: 'signed' },
@@ -69,9 +75,16 @@ try {
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (msg) => {
-    if (/EvalError|unsafe-eval|Content Security Policy/i.test(msg.text())) errors.push(msg.text());
+    if (/EvalError|unsafe-eval|Content Security Policy|Unable to post message|access control/i.test(msg.text())) errors.push(msg.text());
   });
   await page.goto(`${BASE}/login`, { waitUntil: 'domcontentloaded' });
+  // События до ready: focus/scroll/resize обязаны встать в очередь,
+  // а не улететь в iframe с чужим для targetOrigin origin родителя.
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new Event('scroll'));
+    window.dispatchEvent(new Event('resize'));
+  });
   const frame = page.frameLocator('[data-testid="telegram-widget"] iframe');
   await frame.getByRole('button', { name: 'Log in with Telegram' }).waitFor();
   const state = await page.evaluate(() => ({
@@ -86,6 +99,42 @@ try {
   if (state.loaderScripts.length) throw new Error(`loader script загружен: ${state.loaderScripts}`);
   if (!state.frameSrc?.startsWith('https://oauth.telegram.org/embed/miaaaa_bot?')) {
     throw new Error(`неожиданный iframe src: ${state.frameSrc}`);
+  }
+  let received = [];
+  for (let i = 0; i < 50; i++) {
+    received = await page.frames().find((f) => f.url().startsWith('https://oauth.telegram.org/'))
+      ?.evaluate(() => window.__received) ?? [];
+    if (received.some((m) => String(m).includes('"event":"focus"'))
+      && received.some((m) => String(m).includes('"event":"visible"'))) break;
+    await page.waitForTimeout(100);
+  }
+  if (!received?.some((m) => String(m).includes('"event":"focus"'))
+    || !received?.some((m) => String(m).includes('"event":"visible"'))) {
+    throw new Error(`очередь до ready не доставлена после ready: ${JSON.stringify(received)}`);
+  }
+  // Каталог с beta origin: preflight и actual gateway обязаны отдавать
+  // точный ACAO и все клиентские заголовки, иначе Safari режет fetch.
+  for (const origin of ['https://beta.0n26.pages.dev', 'https://0n26.pages.dev', 'https://0n26.github.io']) {
+    const preflight = await fetch('https://anhub-gateway.0n26.workers.dev/api/catalog/index?limit=60&offset=0&format=lite1', {
+      method: 'OPTIONS',
+      headers: {
+        origin,
+        'access-control-request-method': 'GET',
+        'access-control-request-headers': 'authorization,x-anhub-client-version,x-anhub-client-build,x-anhub-client-channel,x-anhub-client-api-contract,x-anhub-client-schemas',
+      },
+    });
+    const allowHeaders = preflight.headers.get('access-control-allow-headers') ?? '';
+    if (preflight.status !== 204
+      || preflight.headers.get('access-control-allow-origin') !== origin
+      || !allowHeaders.includes('x-anhub-client-version')) {
+      throw new Error(`CORS preflight ${origin}: ${preflight.status} ${[...preflight.headers]}`);
+    }
+    const actual = await fetch('https://anhub-gateway.0n26.workers.dev/api/catalog/index?limit=60&offset=0&format=lite1', {
+      headers: { origin, authorization: 'Bearer invalid' },
+    });
+    if (actual.headers.get('access-control-allow-origin') !== origin) {
+      throw new Error(`CORS actual ${origin}: ${actual.status} ${[...actual.headers]}`);
+    }
   }
   await page.screenshot({ path: join(shots, 'telegram-widget-login.png') });
   await frame.getByRole('button', { name: 'Log in with Telegram' }).click();
