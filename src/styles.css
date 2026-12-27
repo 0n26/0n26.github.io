@@ -3591,6 +3591,10 @@ button.character-card:hover { border-color: var(--accent); transform: translateY
    карточка не шире экрана даже на 320, ссылки-переходы — цели от 44px. */
 .auth-card { min-width: 0; }
 .auth-switch { margin-top: 14px; }
+.telegram-login { margin-top: 16px; display: grid; gap: 10px; justify-items: center; }
+.telegram-login p { margin: 0; text-align: center; }
+.telegram-widget { min-height: 44px; display: flex; align-items: center; }
+.telegram-widget-fallback { display: grid; gap: 8px; justify-items: start; }
 .auth-switch-link {
   display: inline-flex; align-items: center; min-height: 44px;
   padding: 4px 2px; font-weight: 650;

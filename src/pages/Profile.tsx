@@ -31,6 +31,11 @@ import {
 import { PointsIcon } from '../ui/Economy';
 import { loadThemeChoice, type ThemeChoice } from '../theme/theme';
 import { InvitesPanel } from '../ui/InvitesPanel';
+import {
+  fetchTelegramStatus, linkTelegram, telegramErrorMessage, unlinkTelegram,
+  type TelegramStatus, type TelegramWidgetUser,
+} from '../app/telegram';
+import { TelegramLoginWidget } from '../ui/TelegramLoginWidget';
 import { InstallPrompt } from '../ui/InstallPrompt';
 import { AppSettings } from '../ui/AppSettings';
 import { Poster } from '../ui/TitleCard';
@@ -453,6 +458,86 @@ function MyActivityCard({ profile, titles }: {
     <section className="card card-wide" aria-labelledby="profile-activity-title">
       <h2 id="profile-activity-title" className="card-title">Активность</h2>
       <ActivityList items={profile.activity} titles={titles} />
+    </section>
+  );
+}
+
+function TelegramCard() {
+  const [status, setStatus] = useState<TelegramStatus | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchTelegramStatus()
+      .then((data) => { if (!cancelled) setStatus(data); })
+      .catch((e) => { if (!cancelled) setError(telegramErrorMessage(e)); });
+    return () => { cancelled = true; };
+  }, []);
+
+  const link = async (user: TelegramWidgetUser) => {
+    setBusy(true);
+    setError('');
+    try {
+      setStatus(await linkTelegram(user));
+    } catch (e) {
+      setError(telegramErrorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const unlink = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await unlinkTelegram();
+      setStatus((prev) => (prev ? { ...prev, linked: false, telegram: null } : prev));
+    } catch (e) {
+      setError(telegramErrorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const account = status?.telegram;
+  return (
+    <section className="card" aria-labelledby="telegram-title">
+      <h2 id="telegram-title" className="card-title">Telegram</h2>
+      {!status && !error ? (
+        <p className="muted" role="status">Проверяем привязку Telegram…</p>
+      ) : account ? (
+        <>
+          <p className="muted">
+            Привязан Telegram{' '}
+            <strong>
+              {account.username ? `@${account.username}` : account.firstName ?? account.id}
+            </strong>
+            . Через него можно входить в AnHub.
+          </p>
+          <button type="button" className="btn btn-ghost btn-danger"
+            data-testid="telegram-unlink" disabled={busy} onClick={() => void unlink()}>
+            {busy ? 'Отвязываем…' : 'Отвязать Telegram'}
+          </button>
+        </>
+      ) : status?.configured && status.botUsername ? (
+        <>
+          <p className="muted">
+            Привяжите Telegram, чтобы входить в AnHub через него.
+            Один Telegram можно привязать только к одному профилю.
+          </p>
+          <TelegramLoginWidget
+            botUsername={status.botUsername}
+            disabled={busy}
+            onAuth={(user) => void link(user)}
+          />
+        </>
+      ) : (
+        <p className="muted">
+          Вход через Telegram ещё не подключён на сервере.
+        </p>
+      )}
+      {error ? <p className="alert" role="alert">{error}</p> : null}
     </section>
   );
 }
@@ -892,6 +977,7 @@ export function ProfilePage() {
                   onSaved={(privacy) => setProfile((prev) => (prev ? { ...prev, privacy } : prev))}
                 />
                 {shikimoriCard}
+                <TelegramCard />
                 <SettingsCard />
                 <AppSettings />
                 <section className="card" aria-labelledby="profile-account-title">
@@ -925,6 +1011,7 @@ export function ProfilePage() {
             </button>
           </section>
           {shikimoriCard}
+          <TelegramCard />
           <SettingsCard />
           <AppSettings />
           <ContinueCard items={continueItems} onReset={resetContinue}
