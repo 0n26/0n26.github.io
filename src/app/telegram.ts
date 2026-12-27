@@ -128,6 +128,7 @@ export function telegramErrorMessage(error: unknown): string {
       case 'telegram_already_linked':
         return 'Этот Telegram уже привязан к другому профилю AnHub.';
       case 'telegram_link_conflict':
+      case 'telegram_link_exists':
         return 'К профилю уже привязан другой Telegram. Сначала отвяжите его.';
       case 'telegram_auth_invalid':
       case 'telegram_auth_expired':
