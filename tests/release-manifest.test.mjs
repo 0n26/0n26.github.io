@@ -135,10 +135,11 @@ describe('шрифты только нужные', () => {
 });
 
 describe('production CSP', () => {
-  it('разрешает Telegram Login Widget script и oauth frame', () => {
+  it('разрешает только Telegram oauth frame, без loader и unsafe-eval', () => {
     const html = injectBuildCsp('<html><head></head><body><script>boot()</script></body></html>');
     expect(html).toContain('script-src');
-    expect(html).toContain('https://telegram.org');
+    expect(html).not.toContain('https://telegram.org');
+    expect(html).not.toContain("'unsafe-eval'");
     expect(html).toContain('frame-src https://oauth.telegram.org');
     expect(html).toContain("object-src 'none'");
   });
