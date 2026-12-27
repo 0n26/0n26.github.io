@@ -1,0 +1,60 @@
+name: Roadmap sync
+
+# Живые статусы roadmap без ручной правки и без личных токенов:
+# собственный GITHUB_TOKEN читает зеркало трекера, снимок кладётся файлом отдельной ветки данных,
+# telemetry отдаёт его странице /roadmap. Репозиторий публичный: расписание не
+# тратит включённые минуты Actions и снимок читаем без токена (0N2-970).
+on:
+  schedule:
+    - cron: "17,47 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "scripts/roadmap-sync.mjs"
+      - ".github/workflows/roadmap-sync.yml"
+
+permissions:
+  contents: write
+  issues: read
+
+concurrency:
+  group: roadmap-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: true
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: 22
+      - name: Build roadmap snapshot
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/roadmap-sync.mjs roadmap-live.json
+      - name: Publish snapshot to data branch
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan roadmap-live-data-tmp
+          git rm -rf . >/dev/null 2>&1 || true
+          git add roadmap-live.json
+          git commit -q -m "roadmap live snapshot"
+          git push -f origin HEAD:roadmap-live-data
+      - name: Publish snapshot as rolling release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh release view roadmap-live >/dev/null 2>&1; then
+            gh release create roadmap-live --prerelease \
+              --title "Roadmap live data" \
+              --notes "Автономный снимок статусов roadmap, обновляется расписанием."
+          fi
+          gh release upload roadmap-live roadmap-live.json --clobber
