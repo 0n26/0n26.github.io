@@ -24,6 +24,7 @@
   "private": true,
   "scripts": {
     "build": "vite build && node scripts/check-main-chunk.mjs",
+    "check:reviews": "node scripts/check-pr-reviews.mjs",
     "check": "npm run typecheck && npm test && npm run build",
     "dev": "vite",
     "preview": "vite preview",
