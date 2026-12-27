@@ -318,7 +318,7 @@ export const ROADMAP: RoadmapData = {
             { title: 'Страница тайтла и верхний nav bar по концепту', status: 'done', linear: '0N2-810', github: 1103 },
             { title: 'Меню шапки открываются по одному', status: 'done' },
             { title: 'Страница roadmap всего проекта', status: 'done', linear: '0N2-822', github: 1118 },
-            { title: 'Roadmap сам берёт статусы из трекера и версии каналов', status: 'beta', linear: '0N2-969', note: 'Production 2.41.1, beta впереди: Telegram вход и надёжность сессий.' },
+            { title: 'Roadmap сам берёт статусы из трекера и версии каналов', status: 'beta', linear: '0N2-969', github: 1280, note: 'Production 2.41.1, beta впереди: Telegram вход и надёжность сессий.' },
           ],
         },
       ],
