@@ -144,7 +144,8 @@ describe('pwa-core: указатель поколений', () => {
     expect(first.active).toBe('build-1');
     expect(first.boot).toBeNull();
     const applied = applyPending(markPendingReady(activePointer(), manifest(), 1, 1));
-    const confirmed = confirmBoot({ ...applied, failedBuildId: 'build-0' });
+    expect(confirmBoot(applied, 'build-1')).toBe(applied);
+    const confirmed = confirmBoot({ ...applied, failedBuildId: 'build-0' }, 'build-2');
     expect(confirmed.boot?.confirmed).toBe(true);
     expect(confirmed.failedBuildId).toBeNull();
   });

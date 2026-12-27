@@ -98,6 +98,8 @@ export const SKIP_BUTTON_TIMEOUT_MS = 8000;
 export function Player({
   shikimoriId, title, posterUrl, voices: rawVoices, screenshots, episodesTotal = null,
 }: Props) {
+  const sessionToken = useRef(getSession()?.sessionToken).current;
+  const sessionCurrent = () => Boolean(sessionToken && getSession()?.sessionToken === sessionToken);
   const voices = useMemo(() => dedupeVoices(rawVoices), [rawVoices]);
   // В плеере всегда название озвучки: студия канонично, команда как есть,
   // контейнер/провайдер — «Озвучка без названия» в меню, заголовке и
@@ -153,6 +155,7 @@ export function Player({
   const playerSettingsRef = useRef(playerSettings);
   playerSettingsRef.current = playerSettings;
   const updatePlayerSettings = (patch: Partial<PlayerSettings>) => {
+    if (!sessionCurrent()) return;
     setPlayerSettings(savePlayerSettings(patch));
   };
   const [enhanced, setEnhanced] = useState(playerSettings.anime4kDefault);
@@ -276,7 +279,7 @@ export function Player({
   };
 
   const maybeReportProgress = (forEpisode: number, duration: number, force = false) => {
-    if (!getSession() || progressReported.current.has(forEpisode)
+    if (!sessionCurrent() || progressReported.current.has(forEpisode)
       || progressInFlight.current.has(forEpisode)) return;
     const coverage = coverageFor(forEpisode);
     const ratio = coverage.ratio(duration);
@@ -290,6 +293,7 @@ export function Player({
     progressInFlight.current.add(forEpisode);
     void reportPlayerProgress(shikimoriId, forEpisode, episodesTotal, ratio)
       .then(() => {
+        if (!sessionCurrent()) return;
         progressReported.current.add(forEpisode);
         maybeDropCheck(shikimoriId, forEpisode);
       })
@@ -310,6 +314,7 @@ export function Player({
   const nextEpisode = episodes?.find((e) => e.number > episode) ?? null;
 
   const persist = (seconds: number, duration: number | null) => {
+    if (!sessionCurrent()) return;
     saveWatchPosition({
       shikimoriId,
       voiceId: voiceRef.current,
@@ -559,7 +564,7 @@ export function Player({
   }, []);
 
   const switchVoice = async (nextVoiceId: string) => {
-    if (nextVoiceId === voiceId) return;
+    if (!sessionCurrent() || nextVoiceId === voiceId) return;
     const { seconds, playing } = capture();
     // Указатель сразу на новую озвучку: та же серия и секунда.
     voiceRef.current = nextVoiceId;
@@ -728,6 +733,7 @@ export function Player({
       }
     };
     const onEnded = () => {
+      if (!sessionCurrent()) return;
       const forEpisode = episodeRef.current;
       coverageFor(forEpisode).sample(
         video.currentTime, performance.now(), video.playbackRate, true,

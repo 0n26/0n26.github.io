@@ -77,7 +77,7 @@ async function mockGateway(context) {
     }
     if (url.pathname === '/api/catalog/index' || url.pathname === '/api/catalog/search') {
       const items = mock.version === 1 ? V1 : V2;
-      return json({ version: mock.version, builtAt: null, total: items.length, limit: 60, offset: 0, items });
+      return json({ version: mock.version, builtAt: null, total: items.length, limit: 60, offset: 0, sessionToken: 'fixture-secret', items: items.map((item) => ({ ...item, streamUrl: 'fixture-secret' })) });
     }
     if (url.pathname === '/api/me') return json({ user: admin });
     return json({ ok: true });
@@ -117,7 +117,7 @@ try {
   // 1. Первый визит: снимок v1 скачан в IndexedDB, индикатор актуален.
   await page.goto(BASE, { waitUntil: 'networkidle' });
   await page.getByTestId('catalog-grid').waitFor({ timeout: 10000 }).catch(() => {});
-  check('v1 grid', await page.locator('[data-testid="catalog-grid"] >> text=Фрирен').first().isVisible());
+  check('v1 grid', await page.getByTestId("catalog-grid").getByRole("link", { name: /Фрирен/ }).first().isVisible());
   check('v1 indicator current', (await waitIndicator('v1')).includes('актуален'), await indicator.textContent());
   const idbVersion = () => page.evaluate(() => new Promise((resolve) => {
     const open = indexedDB.open('anhub-catalog');
@@ -143,7 +143,7 @@ try {
     null, { timeout: 10000 },
   ).catch(() => {});
   check('v2 card appears without reload',
-    await page.locator('[data-testid="catalog-grid"] >> text=второй сезон').isVisible());
+    await page.getByTestId("catalog-grid").getByRole("link", { name: /второй сезон/ }).isVisible());
   check('search preserved after update',
     (await page.getByTestId('catalog-search').inputValue()) === 'Фрирен');
   check('IndexedDB holds v2', (await idbVersion()) === 2, String(await idbVersion()));
@@ -154,7 +154,7 @@ try {
   const staleText = await waitIndicator('Не удалось проверить обновления');
   check('500 keeps local copy + stale indicator', staleText.includes('v2'), staleText);
   check('grid intact after 500',
-    await page.locator('[data-testid="catalog-grid"] >> text=второй сезон').isVisible());
+    await page.getByTestId("catalog-grid").getByRole("link", { name: /второй сезон/ }).isVisible());
   mock.versionFails = false;
 
   // 4. SW fallback: index кэшируется онлайн, офлайн отдаётся копия, а
@@ -176,6 +176,12 @@ try {
   }, qs);
   const onlineIndex = await fetchIndex('?limit=60&offset=0');
   check('SW caches index online', onlineIndex.status === 200, JSON.stringify(onlineIndex));
+  const cachedBody = await page.evaluate(async () => {
+    const cache = await caches.open('anhub-catalog-v2');
+    const res = await cache.match('https://anhub-gateway.0n26.workers.dev/api/catalog/index?limit=60&offset=0');
+    return res ? res.text() : null;
+  });
+  check('SW stores only public metadata', !!cachedBody && !cachedBody.includes('fixture-secret'));
 
   mock.offline = true;
   await context.setOffline(true);
@@ -191,7 +197,7 @@ try {
   await page.reload({ waitUntil: 'domcontentloaded' }).catch(() => {});
   await page.getByTestId('catalog-grid').waitFor({ timeout: 10000 }).catch(() => {});
   check('offline reload shows local catalog',
-    await page.locator('[data-testid="catalog-grid"] >> text=Фрирен').first().isVisible().catch(() => false));
+    await page.getByTestId("catalog-grid").getByRole("link", { name: /Фрирен/ }).first().isVisible().catch(() => false));
   const offlineText = await waitIndicator('Офлайн');
   check('offline indicator with version',
     offlineText.includes('Офлайн') && offlineText.includes('v2'), offlineText);

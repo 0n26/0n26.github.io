@@ -6,13 +6,13 @@
 // сам ищет, фильтрует и листает; Cache Storage хранит HTTP-ответы по URL
 // и годится для страниц/картинок, но не для запроса по данным. Карточки и метаданные
 // пишутся одной транзакцией: читатель никогда не видит полуобновлённый
-// каталог, а дельта трогает только изменившиеся карточки. Постеры остаются в SW-кэше anhub-posters-v1,
-// страницы тайтла/расписания — в SW-кэше anhub-catalog-v1 (офлайн-запасной
+// каталог, а дельта трогает только изменившиеся карточки. Постеры остаются в SW-кэше anhub-posters-v2,
+// страницы тайтла/расписания — в SW-кэше anhub-catalog-v2 (офлайн-запасной
 // путь), stream/auth/admin/видео не кэшируются нигде.
 //
-// Приватность та же, что у офлайн-каталога SW: снимок пишется только после
-// сессии (запросы с Authorization), при выходе не очищается, но без сессии
-// интерфейс его не показывает и не читает.
+// Сохраняем только общие метаданные по allowlist, без raw-полей, ссылок
+// на потоки и личных данных. При выходе эта копия остаётся; локальное
+// хранилище не является границей авторизации.
 import { ApiError } from './api';
 import {
   CATALOG_LITE_FORMAT, fetchCatalogDelta, fetchCatalogSnapshot, fetchCatalogVersion,
@@ -98,6 +98,18 @@ export function normalizeCatalogVersion(raw: unknown): number | null {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
+function validCatalogItem(value: unknown): value is CanonicalTitle {
+  if (!value || typeof value !== 'object') return false;
+  const item = value as CanonicalTitle;
+  return Number.isSafeInteger(item.shikimoriId) && item.shikimoriId > 0
+    && Boolean(item.titles && typeof item.titles === 'object' && !Array.isArray(item.titles))
+    && [item.titles.ru, item.titles.en, item.titles.original].every((v) => v == null || typeof v === 'string')
+    && Array.isArray(item.genres) && item.genres.every((g) => typeof g === 'string')
+    && Array.isArray(item.releases) && item.releases.every((release) => release && typeof release.source === 'string')
+    && (item.type == null || typeof item.type === 'string')
+    && (item.status == null || typeof item.status === 'string');
+}
+
 /** Ответ snapshot → локальная копия; битая форма — null, копию не трогаем. */
 export function snapshotFromResponse(
   raw: CatalogSnapshotResponse | null | undefined,
@@ -106,9 +118,10 @@ export function snapshotFromResponse(
   if (!raw || !Array.isArray(raw.items)) return null;
   const version = normalizeCatalogVersion(raw.version);
   if (version === null) return null;
-  const items = raw.items.filter(
-    (item) => item && typeof item.shikimoriId === 'number' && item.titles,
-  );
+  const items = raw.items;
+  if (!Number.isSafeInteger(raw.total) || raw.total !== items.length
+    || !items.every(validCatalogItem)
+    || new Set(items.map((item) => item.shikimoriId)).size !== items.length) return null;
   return {
     version,
     builtAt: typeof raw.builtAt === 'string' ? raw.builtAt : null,
@@ -117,7 +130,7 @@ export function snapshotFromResponse(
     degradedCount: typeof raw.degradedCount === 'number' ? raw.degradedCount : undefined,
     format: typeof raw.format === 'string' ? raw.format : null,
     liteDict: raw.liteDict ?? null,
-    total: typeof raw.total === 'number' && raw.total >= items.length ? raw.total : items.length,
+    total: raw.total,
     items,
     storedAt,
   };
@@ -179,8 +192,7 @@ export function applyCatalogDelta(
       || step.deletedCount !== step.deletedIds.length) return null;
     const upsertIds = new Set<number>();
     for (const item of step.upserts) {
-      if (!item || typeof item.shikimoriId !== 'number' || !item.titles
-        || upsertIds.has(item.shikimoriId)) return null;
+      if (!validCatalogItem(item) || upsertIds.has(item.shikimoriId)) return null;
       upsertIds.add(item.shikimoriId);
     }
     const deletedIds = new Set(step.deletedIds);
@@ -217,7 +229,6 @@ export function applyCatalogDelta(
 
 const DB_NAME = CATALOG_DB_NAME;
 const DB_VERSION = CATALOG_DB_VERSION;
-const LEGACY_STORE_NAME = 'snapshot';
 const TITLES_STORE_NAME = 'titles';
 const META_STORE_NAME = 'meta';
 const RECORD_KEY = 'current';
@@ -256,7 +267,8 @@ interface OpenedDb {
   readOnly: boolean;
 }
 
-function openDb(): Promise<OpenedDb> {
+async function openDb(): Promise<OpenedDb> {
+  const { migratePublicCatalog } = await import('./catalog-public');
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
       reject(new Error('IndexedDB недоступна'));
@@ -272,18 +284,7 @@ function openDb(): Promise<OpenedDb> {
       if (!db.objectStoreNames.contains(META_STORE_NAME)) {
         db.createObjectStore(META_STORE_NAME);
       }
-      // Миграция v1: одна запись current раскладывается по карточкам и
-      // метаданным в той же upgrade-транзакции, старая копия не теряется.
-      if (event.oldVersion < 2 && tx && db.objectStoreNames.contains(LEGACY_STORE_NAME)) {
-        const legacy = tx.objectStore(LEGACY_STORE_NAME).get(RECORD_KEY);
-        legacy.onsuccess = () => {
-          const snapshot = normalizeStoredSnapshot(legacy.result);
-          if (!snapshot) return;
-          const titles = tx.objectStore(TITLES_STORE_NAME);
-          for (const item of snapshot.items) titles.put(item);
-          tx.objectStore(META_STORE_NAME).put(metaOf(snapshot), RECORD_KEY);
-        };
-      }
+      if (tx && event.oldVersion > 0) migratePublicCatalog(db, tx, event.oldVersion, normalizeStoredSnapshot, metaOf);
     };
     request.onsuccess = () => {
       const db = request.result;
@@ -332,7 +333,7 @@ function txDone(tx: IDBTransaction): Promise<void> {
 }
 
 /**
- * IndexedDB-хранилище v2: карточки по shikimoriId + метаданные с порядком.
+ * IndexedDB-хранилище v3: только общие метаданные, карточки по shikimoriId + метаданные с порядком.
  * Полная замена и дельта — одна транзакция на оба store, читатель видит
  * либо старую, либо новую версию целиком. Сбой IndexedDB (приватный режим,
  * квота, блокировка) не роняет каталог: read отдаёт null, write молча не
@@ -342,6 +343,50 @@ function txDone(tx: IDBTransaction): Promise<void> {
  */
 export function createIndexedDbCatalogStore(): CatalogSnapshotStore {
   let memory: CatalogSnapshotData | null = null;
+  const persist = async (snapshot: CatalogSnapshotData, delta?: CatalogDeltaResponse) => {
+    if (memory && memory.version > snapshot.version) return;
+    try {
+      const { publicCatalogSnapshot, publicCatalogCard } = await import('./catalog-public');
+      const clean = publicCatalogSnapshot(snapshot);
+      if (memory && memory.version > clean.version) return;
+      memory = clean;
+      const { db, readOnly } = await openDb();
+      try {
+        if (readOnly) return;
+        const tx = db.transaction([TITLES_STORE_NAME, META_STORE_NAME], 'readwrite');
+        const titles = tx.objectStore(TITLES_STORE_NAME);
+        const metaStore = tx.objectStore(META_STORE_NAME);
+        const done = txDone(tx);
+        // Подписываемся сразу: ошибка запроса может прервать транзакцию до await done.
+        void done.catch(() => {});
+        try {
+          const current = await idbRequest(metaStore.get(RECORD_KEY)) as CatalogMetaRecord | undefined;
+          if (current && current.version > snapshot.version) {
+            // Другая вкладка уже записала более новую копию: не откатываем БД.
+            if (memory === clean) memory = null;
+            await done;
+            return;
+          }
+          if (delta && current?.version === delta.fromVersion && current.format === snapshot.format) {
+            for (const step of delta.steps) {
+              for (const id of step.deletedIds) titles.delete(id);
+              for (const item of step.upserts) titles.put(publicCatalogCard(item));
+            }
+          } else {
+            // База дельты поменялась в другой вкладке: пишем проверенный полный снимок.
+            titles.clear();
+            for (const item of clean.items) titles.put(item);
+          }
+          metaStore.put(metaOf(clean), RECORD_KEY);
+          await done;
+        } catch (error) {
+          try { tx.abort(); } catch { /* уже завершилась */ }
+          await done.catch(() => {});
+          throw error;
+        }
+      } finally { db.close(); }
+    } catch { /* квота/приватный режим: актуальная копия в памяти */ }
+  };
   return {
     async read() {
       if (memory) return memory;
@@ -357,7 +402,10 @@ export function createIndexedDbCatalogStore(): CatalogSnapshotStore {
           const byId = new Map(titles.map((item) => [item.shikimoriId, item]));
           const items = meta.order.map((id) => byId.get(id)).filter(Boolean) as CanonicalTitle[];
           if (items.length !== meta.total || items.length !== titles.length) return null;
-          memory = normalizeStoredSnapshot({ ...meta, items });
+          const snapshot = normalizeStoredSnapshot({ ...meta, items });
+          if (!snapshot) return null;
+          const { publicCatalogSnapshot } = await import('./catalog-public');
+          memory = publicCatalogSnapshot(snapshot);
           return memory;
         } finally {
           db.close();
@@ -394,52 +442,8 @@ export function createIndexedDbCatalogStore(): CatalogSnapshotStore {
         return null;
       }
     },
-    async write(snapshot) {
-      memory = snapshot;
-      try {
-        const { db, readOnly } = await openDb();
-        if (readOnly) {
-          db.close();
-          return;
-        }
-        try {
-          const tx = db.transaction([TITLES_STORE_NAME, META_STORE_NAME], 'readwrite');
-          const titles = tx.objectStore(TITLES_STORE_NAME);
-          titles.clear();
-          for (const item of snapshot.items) titles.put(item);
-          tx.objectStore(META_STORE_NAME).put(metaOf(snapshot), RECORD_KEY);
-          await txDone(tx);
-        } finally {
-          db.close();
-        }
-      } catch {
-        /* квота/приватный режим: снимок останется только в памяти вкладки */
-      }
-    },
-    async writeDelta(snapshot, delta) {
-      memory = snapshot;
-      try {
-        const { db, readOnly } = await openDb();
-        if (readOnly) {
-          db.close();
-          return;
-        }
-        try {
-          const tx = db.transaction([TITLES_STORE_NAME, META_STORE_NAME], 'readwrite');
-          const titles = tx.objectStore(TITLES_STORE_NAME);
-          for (const step of delta.steps) {
-            for (const id of step.deletedIds) titles.delete(id);
-            for (const item of step.upserts) titles.put(item);
-          }
-          tx.objectStore(META_STORE_NAME).put(metaOf(snapshot), RECORD_KEY);
-          await txDone(tx);
-        } finally {
-          db.close();
-        }
-      } catch {
-        /* квота/приватный режим: снимок останется только в памяти вкладки */
-      }
-    },
+    write: (snapshot) => persist(snapshot),
+    writeDelta: (snapshot, delta) => persist(snapshot, delta),
   };
 }
 
@@ -573,6 +577,11 @@ export async function syncCatalogSnapshot(
   }
 
   const remoteVersion = normalizeCatalogVersion(remote?.version);
+  if (remoteVersion === null) {
+    const status = statusOf(local ? 'stale' : 'unavailable', local);
+    emit(status);
+    return { snapshot: local, status, error: new Error('catalog version invalid') };
+  }
   // Копия прежнего формата при опубликованном lite один раз перекачивается
   // полностью даже на той же версии: в ней лежат релизы с источниками, а
   // lite-дельта от неё не строится. Дальше живут lite-дельты.
@@ -580,7 +589,7 @@ export async function syncCatalogSnapshot(
     && remote?.format === CATALOG_LITE_FORMAT
     && local!.format !== CATALOG_LITE_FORMAT;
   if (local && !formatMigration
-    && (remoteVersion === null || remoteVersion <= local.version)) {
+    && remoteVersion <= local.version) {
     // Серверная версия та же (или ниже из-за eventual consistency):
     // локальная копия актуальна, тяжёлый снимок не качаем.
     const status = statusOf('current', local, remoteVersion);
@@ -600,9 +609,11 @@ export async function syncCatalogSnapshot(
       if (applied && applied.version >= (remoteVersion ?? applied.version)) {
         if (deps.store.writeDelta) await deps.store.writeDelta(applied, delta);
         else await deps.store.write(applied);
-        const status = statusOf('current', applied, applied.version);
+        const stored = await deps.store.read();
+        const latest = stored && stored.version > applied.version ? stored : applied;
+        const status = statusOf('current', latest, latest.version);
         emit(status);
-        return { snapshot: applied, status, error: null };
+        return { snapshot: latest, status, error: null };
       }
     } catch (error) {
       if (isUnauthorized(error)) {
@@ -623,7 +634,7 @@ export async function syncCatalogSnapshot(
     emit(status);
     return { snapshot: local, status, error };
   }
-  if (!downloaded || (local && !formatMigration && downloaded.version < local.version)) {
+  if (!downloaded || downloaded.version < remoteVersion || (local && !formatMigration && downloaded.version < local.version)) {
     // Битый ответ или снимок старше локального (гонка фаз): копию не трогаем.
     const status = statusOf(local ? 'stale' : 'unavailable', local, remoteVersion);
     emit(status);
@@ -631,9 +642,11 @@ export async function syncCatalogSnapshot(
   }
 
   await deps.store.write(downloaded);
-  const status = statusOf('current', downloaded, downloaded.version);
+  const stored = await deps.store.read();
+  const latest = stored && stored.version > downloaded.version ? stored : downloaded;
+  const status = statusOf('current', latest, latest.version);
   emit(status);
-  return { snapshot: downloaded, status, error: null };
+  return { snapshot: latest, status, error: null };
 }
 
 /** Текст индикатора версии каталога; null — показывать нечего. */

@@ -8,12 +8,11 @@
 // tests/sw-rules.test.ts (сверяет текст sw.js с экспортами отсюда).
 //
 // Решения Никиты, зашитые в правила:
-// - офлайн-каталог без ограничений по сроку: никакого TTL и никакой очистки
-//   кэша каталога, в том числе при выходе из аккаунта;
+// - общая офлайн-копия без TTL: сохраняются только публичные метаданные,
+//   никогда raw-ответы, поиск, персональные поля и секретные URL;
 // - видео офлайн нет: stream/плейлисты/медиа не кэшируются никогда;
-// - каталог закрытый: кэш отдаётся только запросу с Authorization (сессия
-//   живёт в localStorage, без неё приложение каталог не запрашивает, а SW
-//   дополнительно не отдаёт кэш анонимному запросу);
+// - сессия обязательна в интерфейсе; наличие Authorization не является
+//   проверкой прав офлайн, содержимое кэша не должно быть конфиденциальным;
 // - постеры каталога кэшируются отдельно и ограниченно (см. правила
 //   постеров ниже): офлайн-карточки не должны оставаться без картинок, но
 //   кэш картинок не должен вытеснять каталог и оболочку по квоте;
@@ -33,7 +32,8 @@ export const SHELL_CACHE_PREFIX = 'anhub-shell-';
  * версионирование оболочки его не трогает. Менять имя — только если формат
  * записей станет несовместимым (это снесёт весь офлайн-каталог у людей).
  */
-export const CATALOG_CACHE = 'anhub-catalog-v1';
+export const CATALOG_CACHE = 'anhub-catalog-v2';
+const PUBLIC_CATALOG_PARAMS = new Set(['format', 'limit', 'offset']);
 
 /**
  * Единственный cross-origin, чьи ответы каталога кэшируются. Совпадает с
@@ -46,12 +46,12 @@ export const GATEWAY_ORIGIN = 'https://anhub-gateway.0n26.workers.dev';
 
 /**
  * Allowlist путей офлайн-каталога — реальные GET из src/app/catalog.ts:
- * список (/api/catalog/index), поиск (/api/catalog/search), расписание
+ * список (/api/catalog/index), расписание
  * (/api/catalog/schedule) и карточка тайтла (/api/catalog/title/<id>).
  * Всё остальное под /api/catalog/ (…/title/<id>/stream,
- * …/title/<id>/voice/<voice>/episodes) сюда не попадает по построению.
+ * …/title/<id>/voice/<voice>/episodes), поиск и фильтры сюда не попадают.
  */
-export const CATALOG_PATH_RE = /^\/api\/catalog\/(?:index|search|schedule|title\/\d+)\/?$/;
+export const CATALOG_PATH_RE = /^\/api\/catalog\/(?:index|schedule|title\/\d+)\/?$/;
 
 /**
  * Явные запреты поверх allowlist-а: защита в глубину и читаемый список.
@@ -103,7 +103,8 @@ export function isCatalogRequest(request: CatalogRequestLike): boolean {
     return false;
   }
   if (url.origin !== GATEWAY_ORIGIN && url.origin !== request.selfOrigin) return false;
-  return isCatalogPath(url.pathname);
+  return isCatalogPath(url.pathname) && [...url.searchParams].every(([key, value]) => PUBLIC_CATALOG_PARAMS.has(key)
+    && (key === 'format' ? value === 'lite1' : /^\d+$/.test(value)));
 }
 
 /** Кэшируем только успешный ответ каталога; ошибки в кэш не кладём. */
@@ -185,7 +186,7 @@ export function isStaleShellCache(name: string): boolean {
 // ---------------------------------------------------------------------------
 
 /** Кэш постеров: отдельное имя, activate сносит только его старые версии. */
-export const POSTER_CACHE = 'anhub-posters-v1';
+export const POSTER_CACHE = 'anhub-posters-v2';
 export const POSTER_CACHE_PREFIX = 'anhub-posters-';
 
 /** Суффиксы хостов постеров: сам хост и его поддомены (CDN Shikimori и т.п.). */
@@ -268,7 +269,7 @@ export function isPosterRequest(request: PosterRequestLike): boolean {
   } catch {
     return false;
   }
-  if (url.protocol !== 'https:') return false;
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) return false;
   if (!isPosterHost(url.hostname)) return false;
   if (!POSTER_IMAGE_PATH_RE.test(url.pathname)) return false;
   if (POSTER_EXCLUDED_PATH_RE.test(url.pathname)) return false;

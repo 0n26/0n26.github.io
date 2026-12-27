@@ -62,7 +62,8 @@ describe('catalog-cache: форма снимка и версии', () => {
     expect(snapshotFromResponse({ version: 'x', builtAt: null, total: 0, items: [] })).toBeNull();
     expect(snapshotFromResponse(
       { version: 5, builtAt: null, total: 9, items: [title({}), null as never] },
-    )).toMatchObject({ version: 5, total: 9, items: [{ shikimoriId: 1 }] });
+    )).toBeNull();
+    expect(snapshotFromResponse({ version: 5, builtAt: null, total: 2, items: [title({}), title({})] })).toBeNull();
     expect(normalizeStoredSnapshot('мусор')).toBeNull();
     expect(normalizeStoredSnapshot(snapshot(7))?.version).toBe(7);
   });
@@ -120,6 +121,17 @@ describe('catalog-cache: синхронизация версии', () => {
     expect(result.snapshot).toBe(local);
     expect(result.status).toMatchObject({ state: 'current', version: 110 });
     expect(fetchSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('невалидная удалённая версия не помечает локальный снимок актуальным', async () => {
+    const local = snapshot(110);
+    const mem = memoryStore(local);
+    const result = await syncCatalogSnapshot(local, {
+      store: mem.store, fetchVersion: async () => versionResponse(null),
+    });
+    expect(result.snapshot).toBe(local);
+    expect(result.status.state).toBe('stale');
+    expect(result.error).toBeInstanceOf(Error);
   });
 
   it('новая версия: снимок скачан, записан в хранилище, состояние updating→current', async () => {

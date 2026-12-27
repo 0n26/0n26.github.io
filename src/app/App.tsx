@@ -136,7 +136,7 @@ function useSessionUser(): User | null {
     };
     window.addEventListener('storage', onStorage);
     // Проверяем сессию на Gateway: истёкшая (401) очистится в me().
-    me().then((fresh) => setUser(fresh)).catch(() => { /* офлайн: показываем кэш сессии */ });
+    me().then(sync).catch(() => { /* офлайн: показываем кэш сессии */ });
     return () => {
       window.removeEventListener(SESSION_EVENT, sync);
       window.removeEventListener('storage', onStorage);
@@ -193,7 +193,7 @@ function Header({ path, theme, onTheme, user }: {
     if (value === 'inventory') navigate('/inventory');
     if (value === 'market') navigate('/market');
     if (value === 'admin' && adminHome) navigate(adminHome);
-    if (value === 'logout') { await logout(); navigate('/'); }
+    if (value === 'logout') { void logout(); navigate('/'); }
   };
   const navPath = path === '/anime/:shikimoriId' ? '/' : path;
   const communityActive = path === '/members' || path === '/members/:id'
@@ -399,6 +399,7 @@ export function App() {
   const { path, animeId, memberId, seq, restoreCatalog } = useRoute();
   const [theme, setTheme] = useState<ThemeChoice>(() => loadThemeChoice());
   const user = useSessionUser();
+  const sessionKey = getSession()?.sessionToken ?? 'guest';
 
   // Алиасы админки: /admin и старый /admin/analytics — в домашний раздел
   // роли (moderator — очередь, member/гость — обзор с отказом/входом),
@@ -432,7 +433,7 @@ export function App() {
   return (
     <ChakraProvider value={system}>
       <a className="skip-link" href="#content">К содержимому</a>
-      <Header path={path} theme={theme} onTheme={changeTheme} user={user} />
+      <Header key={sessionKey} path={path} theme={theme} onTheme={changeTheme} user={user} />
       <LazyShell load={() => import('../ui/OfflineBanner').then((m) => m.OfflineBanner)} />
       {user && path !== '/login' && path !== '/register'
         && path !== '/auth/callback' && path !== '/auth/shikimori/callback' ? (
@@ -440,11 +441,11 @@ export function App() {
             <LazyShell load={() => import('../ui/InstallPrompt').then((m) => m.InstallPromptShell)} />
           </div>
         ) : null}
-      <div id="content" tabIndex={-1}>
+      <div key={sessionKey} id="content" tabIndex={-1}>
         {path === '/' && <CatalogPage key={seq} restorePlace={restoreCatalog} />}
         {path === '/recommendations' && <RecommendationsPage />}
         {path === '/schedule' && <SchedulePage />}
-        {path === '/anime/:shikimoriId' && animeId !== null && <TitlePage shikimoriId={animeId} />}
+        {path === '/anime/:shikimoriId' && animeId !== null && <TitlePage key={animeId} shikimoriId={animeId} />}
         {path === '/admin/overview' && <AdminOverviewPage />}
         {path === '/admin/catalog' && <AdminCatalogPage />}
         {path === '/admin/matching' && <AdminMatchingPage />}
@@ -454,7 +455,7 @@ export function App() {
         {path === '/admin/versions' && <AdminVersionsPage />}
         {path === '/admin/system' && <AdminSystemPage />}
         {path === '/members' && <MembersPage />}
-        {path === '/members/:id' && memberId !== null && <MemberProfilePage memberId={memberId} />}
+        {path === '/members/:id' && memberId !== null && <MemberProfilePage key={memberId} memberId={memberId} />}
         {path === '/shop' && <ShopPage />}
         {path === '/inventory' && <InventoryPage />}
         {path === '/market' && <MarketPage />}
@@ -468,7 +469,7 @@ export function App() {
         {path === '/roadmap' && <RoadmapPage />}
         {path === null && <NotFoundPage />}
       </div>
-      <CardDropToast />
+      <CardDropToast key={sessionKey} />
       <LazyShell load={() => import('./pwa-update').then((m) => m.PwaUpdatePrompt)} />
       <Footer />
       <MobileNav path={path} />

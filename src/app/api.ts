@@ -162,7 +162,7 @@ export function validateReturnTo(input: unknown): string {
   const path = url.pathname.length > 1 && url.pathname.endsWith('/')
     ? url.pathname.slice(0, -1)
     : url.pathname;
-  if (AUTH_PATHS.has(path)) return '/';
+  if (path.startsWith('//') || AUTH_PATHS.has(path)) return '/';
   return path + url.search;
 }
 
@@ -185,11 +185,20 @@ function legacyStorage(): Storage | null {
   }
 }
 
+function validUser(value: unknown): value is User {
+  if (!value || typeof value !== 'object') return false;
+  const user = value as Partial<User>;
+  return typeof user.id === 'string' && Boolean(user.id)
+    && typeof user.username === 'string' && Boolean(user.username)
+    && ['developer', 'admin', 'moderator', 'member'].includes(user.role ?? '')
+    && (user.avatarUrl === null || typeof user.avatarUrl === 'string');
+}
+
 function parseSession(raw: string | null): Session | null {
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as Partial<Session>;
-    if (typeof parsed.sessionToken === 'string' && parsed.sessionToken && parsed.user) {
+    if (typeof parsed.sessionToken === 'string' && parsed.sessionToken && validUser(parsed.user)) {
       return { sessionToken: parsed.sessionToken, user: parsed.user };
     }
   } catch {
@@ -222,16 +231,15 @@ export function saveSession(session: Session): void {
   resetMeCache();
   const raw = storage()?.getItem(SESSION_KEY)
     ?? legacyStorage()?.getItem(SESSION_KEY) ?? null;
-  // Вход другим участником (или первый вход поверх оставшихся личных
-  // записей) чистит черновики обсуждения этой вкладки до записи новой
-  // сессии: чужой текст не должен пережить смену аккаунта и в той же
-  // вкладке, где storage-события не бывает. Тот же участник при
-  // обновлении профиля или токена черновики сохраняет.
-  if (sessionOwnerId(raw) !== (session.user?.id ?? null)) {
+  // При смене владельца чистим личные данные до записи новой сессии.
+  // Тот же участник при обновлении профиля или токена их сохраняет.
+  const sameOwner = sessionOwnerId(raw) === session.user?.id;
+  if (!sameOwner) {
+    clearPersonalStorageKeys(storage());
     clearPersonalStorageKeys(legacyStorage());
   }
-  // Downgrade: неизвестные поля записи сессии новой версии не затираются.
-  const preserved = unknownRecordFields(raw, ['sessionToken', 'user']);
+  // Не переносим неизвестные личные поля между разными участниками.
+  const preserved = sameOwner ? unknownRecordFields(raw, ['sessionToken', 'user']) : {};
   storage()?.setItem(SESSION_KEY, JSON.stringify({ ...preserved, ...session }));
   legacyStorage()?.removeItem(SESSION_KEY);
   emitSessionChange();
@@ -254,7 +262,7 @@ export function clearSession(): void {
 /** Обновить пользователя в сохранённой сессии (после /api/me, привязки и т.п.). */
 export function updateSessionUser(user: User): void {
   const session = getSession();
-  if (session) saveSession({ sessionToken: session.sessionToken, user });
+  if (session?.user.id === user.id) saveSession({ sessionToken: session.sessionToken, user });
 }
 
 // --- HTTP ---
@@ -263,7 +271,7 @@ interface RequestOptions {
   method?: string;
   body?: unknown;
   auth?: boolean;
-  /** Таймаут запроса; auth-ручки задают его явно, остальные без таймаута. */
+  /** Таймаут запроса, включая чтение тела; по умолчанию 30 секунд. */
   timeoutMs?: number;
 }
 
@@ -277,45 +285,50 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     ...clientIdentityHeaders(),
   };
   if (options.body !== undefined) headers['content-type'] = 'application/json';
+  const token = options.auth ? getSession()?.sessionToken : undefined;
   if (options.auth) {
-    const token = getSession()?.sessionToken;
     if (!token) throw new ApiError('unauthorized', 'Сначала войдите в AnHub.', 401);
     headers.authorization = `Bearer ${token}`;
   }
 
   let response: Response;
-  const controller = options.timeoutMs ? new AbortController() : null;
-  const timer = controller
-    ? setTimeout(() => controller.abort(), options.timeoutMs)
-    : null;
+  let text: string;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 30_000);
   try {
     response = await fetch(`${gatewayUrl()}${path}`, {
       method: options.method ?? 'GET',
       headers,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-      signal: controller?.signal,
+      signal: controller.signal,
     });
+    text = await response.text();
   } catch (error) {
-    if (controller?.signal.aborted) {
+    if (controller.signal.aborted) {
       throw new ApiError('timeout', 'Сервер не ответил вовремя', 0);
     }
     throw new ApiError('network_error', 'Сеть недоступна', 0);
   } finally {
-    if (timer) clearTimeout(timer);
+    clearTimeout(timer);
   }
 
-  const text = await response.text();
   let data: unknown = null;
+  let validJson = false;
   if (text) {
     try {
       data = JSON.parse(text);
+      validJson = true;
     } catch {
       data = null;
     }
   }
 
+  // Ответ предыдущей сессии не может обновить состояние новой или очистить ее.
+  if (token && getSession()?.sessionToken !== token) {
+    throw new ApiError('session_changed', 'Сессия изменилась во время запроса');
+  }
   if (!response.ok) {
-    if (response.status === 401 && options.auth) clearSession();
+    if (response.status === 401 && token) clearSession();
     const err = (data as { error?: { code?: unknown; message?: unknown } } | null)?.error;
     const clientPolicy = (data as { clientPolicy?: unknown } | null)?.clientPolicy ?? null;
     if (response.status === 426 && clientPolicy) {
@@ -335,6 +348,9 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
       clientPolicy,
       typeof rawReturnTo === 'string' ? validateReturnTo(rawReturnTo) : null,
     );
+  }
+  if (!validJson && response.status !== 204 && response.status !== 205) {
+    throw new ApiError('invalid_response', 'Сервер вернул некорректный JSON', response.status);
   }
   return data as T;
 }
@@ -363,6 +379,9 @@ export async function handleDiscordCallback(
     '/api/auth/discord/callback',
     { method: 'POST', body: { code, state }, timeoutMs: 20_000 },
   );
+  if (typeof data?.sessionToken !== 'string' || !data.sessionToken || !validUser(data.user)) {
+    throw new ApiError('invalid_response', 'Сервер вернул некорректную сессию');
+  }
   saveSession({ sessionToken: data.sessionToken, user: data.user });
   return { user: data.user, returnTo: validateReturnTo(data.returnTo) };
 }
@@ -371,22 +390,16 @@ export async function handleDiscordCallback(
 export const handleCallback = handleDiscordCallback;
 
 export async function logout(): Promise<void> {
-  try {
-    if (getSession()) {
-      await apiRequest('/api/auth/logout', { method: 'POST', auth: true });
-    }
-  } catch {
-    // Сервер мог не услышать, но локальный выход всё равно происходит.
-  } finally {
-    // Локально выходим в любом случае: токен и личные данные не должны
-    // оставаться в браузере; каталог и пакеты PWA сохраняются.
-    try {
-      const { clearPersonalData } = await import('./personal-data');
-      await clearPersonalData();
-    } catch {
-      clearSession();
-    }
-  }
+  // Запрос захватывает старый Bearer синхронно, но локальный выход не ждёт сеть.
+  const revoke = getSession()
+    ? apiRequest('/api/auth/logout', { method: 'POST', auth: true, timeoutMs: 15_000 }).catch(() => {})
+    : Promise.resolve();
+  clearSession();
+  // Поздняя очистка не должна затронуть уже вошедшего другого участника.
+  const clean = import('./personal-data')
+    .then(({ clearPersonalCaches }) => clearPersonalCaches(() => !getSession()))
+    .catch(() => {});
+  await Promise.all([revoke, clean]);
 }
 
 // Оболочка, админка и профиль спрашивают me() при каждом монтировании:
@@ -414,14 +427,18 @@ export async function me(): Promise<User | null> {
   const promise = (async (): Promise<User | null> => {
     try {
       const data = await apiRequest<{ user: User }>('/api/me', { auth: true });
+      if (!validUser(data?.user) || data.user.id !== session.user.id) {
+        throw new ApiError('invalid_response', 'Сервер вернул некорректного пользователя');
+      }
+      if (getSession()?.sessionToken !== token) {
+        return getSession()?.user ?? null;
+      }
       updateSessionUser(data.user);
       meCache = { token, at: Date.now(), user: data.user };
       return data.user;
     } catch (error) {
-      if (error instanceof ApiError && error.status === 401) {
-        clearSession();
-        return null;
-      }
+      if (getSession()?.sessionToken !== token) return getSession()?.user ?? null;
+      if (error instanceof ApiError && error.status === 401) return null;
       throw error;
     } finally {
       if (meInflight?.token === token) meInflight = null;

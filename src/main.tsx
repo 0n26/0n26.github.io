@@ -1,6 +1,7 @@
 import { render } from 'preact';
 import './fonts.css';
 import { App } from './app/App';
+import { clientIdentity } from './app/client-identity';
 import './styles.css';
 
 // beforeinstallprompt стреляет один раз за загрузку страницы, а кнопка
@@ -26,5 +27,5 @@ render(<App />, document.getElementById('app')!);
 // предыдущую. Reload при смене контроллера нет: обновление применяется
 // по кнопке в безопасной точке или при следующем запуске.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  navigator.serviceWorker.controller?.postMessage({ type: 'anhub-pwa', action: 'boot-ok' });
+  navigator.serviceWorker.controller?.postMessage({ type: 'anhub-pwa', action: 'boot-ok', buildId: clientIdentity().buildId });
 }

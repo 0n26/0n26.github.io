@@ -144,28 +144,37 @@ export function MemberProfilePage({ memberId }: { memberId: string }) {
   const [tab, setTab] = useState('lists');
   const [economyProfile, setEconomyProfile] = useState<ProfileEconomy | null>(null);
   const hasSession = Boolean(getSession());
+  const active = useRef(true);
+  const profileRequest = useRef(0);
 
   const load = async () => {
+    if (!active.current) return;
+    const request = ++profileRequest.current;
     setError(null);
     try {
       const data = await fetchMemberProfile(memberId);
+      if (!active.current || request !== profileRequest.current) return;
+      if (data && data.card.id !== memberId) throw new Error('member id mismatch');
       setProfile(data);
       if (data) document.title = `${displayNameOf(data.card)} — AnHub`;
     } catch (e) {
-      setError(e);
+      if (active.current && request === profileRequest.current) setError(e);
     } finally {
-      setLoaded(true);
+      if (active.current && request === profileRequest.current) setLoaded(true);
     }
   };
 
   useEffect(() => {
+    active.current = true;
+    let cancelled = false;
     if (hasSession) {
       void load();
       // Фон, рамка и витрины экономики участника; ошибка прячет только их.
       fetchProfileEconomy(memberId)
-        .then(setEconomyProfile)
-        .catch(() => setEconomyProfile(null));
+        .then((data) => { if (!cancelled) setEconomyProfile(data); })
+        .catch(() => { if (!cancelled) setEconomyProfile(null); });
     }
+    return () => { cancelled = true; active.current = false; profileRequest.current += 1; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [memberId, hasSession]);
 
@@ -234,6 +243,7 @@ export function MemberProfilePage({ memberId }: { memberId: string }) {
 
   const onFriendAction = async (action: FriendAction) => {
     await performFriendAction(action, card.id);
+    if (!active.current) return;
     const friendship = friendshipAfter(action);
     setProfile((prev) => (prev
       ? { ...prev, friendship, card: { ...prev.card, friendship } }

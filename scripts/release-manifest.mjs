@@ -188,6 +188,17 @@ export function injectClientIdentity(html, manifest) {
   return `${meta}${html}`;
 }
 
+// Production CSP: static GitHub Pages cannot configure response headers.
+// Hash the actual inline boot scripts before the release manifest hashes HTML.
+// Network/media origins stay unrestricted until the live player is audited.
+export function injectBuildCsp(html) {
+  const hashes = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
+    .filter((match) => !/\bsrc\s*=/i.test(match[1]))
+    .map((match) => `'sha256-${createHash('sha256').update(match[2]).digest('base64')}'`);
+  const policy = `script-src 'self' 'wasm-unsafe-eval' ${hashes.join(' ')}; worker-src 'self' blob:; object-src 'none'; base-uri 'self'`;
+  return html.replace(/<head>/i, `<head>\n    <meta http-equiv="Content-Security-Policy" content="${policy}">`);
+}
+
 // Vite-плагин: emit release-manifest.json в generateBundle post, когда
 // известны все чанки и ассеты, включая index.html со splash.
 export function releaseManifestPlugin(meta, publicDir) {
@@ -197,8 +208,11 @@ export function releaseManifestPlugin(meta, publicDir) {
     generateBundle: {
       order: 'post',
       handler(_options, bundle) {
-        const manifest = buildReleaseManifest(bundle, publicDir, meta);
         const index = bundle['index.html'];
+        if (index?.type === 'asset' && index.source !== undefined) {
+          index.source = injectBuildCsp(toBuffer(index.source).toString('utf8'));
+        }
+        const manifest = buildReleaseManifest(bundle, publicDir, meta);
         if (index?.type === 'asset' && index.source !== undefined) {
           const html = typeof index.source === 'string'
             ? index.source

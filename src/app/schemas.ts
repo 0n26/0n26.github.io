@@ -7,7 +7,7 @@
 export const API_CONTRACT = 1;
 
 export const SCHEMA_VERSIONS = {
-  catalog: 2, // IndexedDB anhub-catalog (catalog-cache.ts)
+  catalog: 3, // IndexedDB anhub-catalog (catalog-cache.ts)
   settings: 1, // localStorage anhub.settings
   positions: 1, // localStorage anhub.watch.*
   theme: 1, // localStorage anhub-theme
