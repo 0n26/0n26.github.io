@@ -366,11 +366,20 @@ jobs:
       !startsWith(github.event.pull_request.head.ref, 'automation/') &&
       !contains(github.event.pull_request.labels.*.name, 'no-auto-merge')
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: write
       pull-requests: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      # Замечания Codex не теряются: unresolved review threads блокируют
+      # merge, Codex review на текущий head ждём до 4 минут (он асинхронный).
+      - name: Check Codex review threads before merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/check-pr-reviews.mjs "$GITHUB_REPOSITORY" "${{ github.event.pull_request.number }}" --wait-codex 240
       - name: Merge only an up-to-date branch
         env:
           GH_TOKEN: ${{ github.token }}
